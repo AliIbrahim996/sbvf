@@ -459,6 +459,26 @@ to be re-run on larger external corpora. Rule-based samples (crypto, deserializa
 misconfiguration, error handling, supply chain) use section headers rather than
 per-line markers and are reported separately by the tool.
 
+#### CI recall gate
+
+A pull request that makes detection worse should fail the build. The
+[`recall-gate` workflow](.github/workflows/recall-gate.yml) runs two offline checks (no
+clone, no network) on every PR and on `main`:
+
+1. the **detection probe**, [`tests/test_probe.py`](tests/test_probe.py): five end-to-end
+   cases a buyer demo would try (a wrong-class sanitizer, injection through a helper, a
+   PHP helper with the connection first, a Flask query parameter, a Laravel
+   `$request->input()`), plus safe-twin controls so "found everything" cannot be bought by
+   flagging everything;
+2. the **labelled benchmark** against the floors in [`benchmarks/gate.json`](benchmarks/gate.json)
+   (recall 1.00, precision 0.95): `python -m sbvf.sast.benchmark --gate benchmarks/gate.json`.
+   On a miss it exits 1 and names each missed or spurious finding. It also fails if nothing
+   was scored, so a wrong samples directory cannot pass vacuously.
+
+The measured numbers go to the job summary and a downloadable report. Changing a floor is
+a deliberate, reviewed edit to `gate.json`. The third-party benchmark below needs a network
+clone, so it is run by hand rather than gated.
+
 ### Third-party benchmark (independent apps)
 
 Because the corpus above is self-labelled, a second harness scans **real,
