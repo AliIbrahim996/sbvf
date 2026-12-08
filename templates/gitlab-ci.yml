@@ -1,0 +1,29 @@
+# SBVF merge-request review for GitLab CI (self-hosted GitLab works unchanged: the API
+# base comes from CI_API_V4_URL).
+#
+# Setup:
+#   1. Create a *project access token* with the `api` scope (role Developer) and add it
+#      as a masked CI/CD variable named SBVF_GITLAB_TOKEN. The built-in CI job token
+#      usually cannot comment on merge requests.
+#   2. Include this file, or copy the job into your .gitlab-ci.yml.
+#   3. Pin SBVF_REF to a tag/commit you trust, and mirror the repo internally if your
+#      runners are air-gapped.
+#
+# Optional variables: SBVF_FAIL_ON (none|low|medium|high|critical, default none),
+# SBVF_BASELINE (path to a baseline file), SBVF_MAX_INLINE (default 25).
+
+sbvf-review:
+  stage: test
+  image: python:3.12            # the full image includes git, which diff mode needs
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"              # diff mode needs the merge base, so no shallow clone
+    SBVF_REF: "main"
+    SBVF_FAIL_ON: "none"
+  script:
+    - pip install --quiet "git+https://github.com/AliIbrahim996/sbvf.git@${SBVF_REF}"
+    - |
+      args=(. --fail-on "$SBVF_FAIL_ON" --max-inline "${SBVF_MAX_INLINE:-25}")
+      if [ -n "$SBVF_BASELINE" ]; then args+=(--baseline "$SBVF_BASELINE"); fi
+      sbvf-review "${args[@]}"

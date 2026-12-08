@@ -1,0 +1,46 @@
+name: "SBVF review"
+description: >
+  Scan a pull request with SBVF and comment on only the new findings (inline on the
+  changed lines, plus one summary that is updated on every push).
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: "Project folder to scan, relative to the workspace."
+    default: "."
+  fail-on:
+    description: "Fail the job when a new finding at or above this severity remains: none | low | medium | high | critical."
+    default: "none"
+  baseline:
+    description: "Optional baseline file (from sbvf-scan --write-baseline) whose findings are suppressed."
+    default: ""
+  max-inline:
+    description: "Maximum inline comments per run; the rest are listed in the summary."
+    default: "25"
+  github-token:
+    description: "Token used to comment. Needs pull-requests: write."
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Review the pull request
+      shell: bash
+      env:
+        # Inputs go through the environment (not interpolated into the script) so a
+        # crafted value cannot inject shell.
+        SBVF_GITHUB_TOKEN: ${{ inputs.github-token }}
+        PYTHONPATH: ${{ github.action_path }}
+        SBVF_PATH: ${{ inputs.path }}
+        SBVF_FAIL_ON: ${{ inputs.fail-on }}
+        SBVF_BASELINE: ${{ inputs.baseline }}
+        SBVF_MAX_INLINE: ${{ inputs.max-inline }}
+      run: |
+        args=("$SBVF_PATH" --fail-on "$SBVF_FAIL_ON" --max-inline "$SBVF_MAX_INLINE")
+        if [ -n "$SBVF_BASELINE" ]; then args+=(--baseline "$SBVF_BASELINE"); fi
+        python -m sbvf.review_bot "${args[@]}"
