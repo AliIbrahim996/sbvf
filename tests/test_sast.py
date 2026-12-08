@@ -2568,5 +2568,97 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         self.assertGreaterEqual(row["recall"], 0.8)
 
 
+class TestConfidence(unittest.TestCase):
+    """Proven / likely / possible labels on findings (reviewer's confidence levels)."""
+
+    def _finding(self, **kw):
+        from sbvf.sast.model import Finding
+        base = dict(vuln="sqli", file="a.php", line=3, sink="mysqli_query", source="$_GET",
+                    framework="php-native")
+        base.update(kw)
+        return Finding(**base)
+
+    def test_taint_flow_is_likely_and_pattern_rule_is_possible(self):
+        self.assertEqual(self._finding().confidence, "likely")
+        self.assertEqual(self._finding(rule="A02-debug").confidence, "possible")
+        self.assertEqual(self._finding().to_dict()["confidence"], "likely")
+
+    def test_confidence_of_derivation_and_explicit_override(self):
+        from sbvf.sast.model import confidence_of
+        self.assertEqual(confidence_of({"rule": ""}), "likely")
+        self.assertEqual(confidence_of({"rule": "X"}), "possible")
+        self.assertEqual(confidence_of({"rule": "X", "dynamic": {"confirmed": True}}), "proven")
+        self.assertEqual(confidence_of({"dynamic": {"confirmed": False}}), "likely")
+        self.assertEqual(confidence_of({"rule": "X", "confidence": "proven"}), "proven")
+        self.assertEqual(confidence_of({"confidence": "bogus"}), "likely")   # unknown -> derived
+
+    def test_confidence_counts(self):
+        from sbvf.sast.model import confidence_counts
+        fs = [{"rule": ""}, {"rule": ""}, {"rule": "R"}, {"dynamic": {"confirmed": True}}]
+        self.assertEqual(confidence_counts(fs), {"proven": 1, "likely": 2, "possible": 1})
+
+    def test_scan_counts_include_by_confidence(self):
+        taint = scan_path(os.path.join(SAMPLES, "php_native"))["counts"]["by_confidence"]
+        self.assertTrue(taint["likely"] > 0 and taint["possible"] == 0 and taint["proven"] == 0)
+        rules = scan_path(os.path.join(SAMPLES, "misconfig_py"))["counts"]["by_confidence"]
+        self.assertTrue(rules["possible"] > 0 and rules["likely"] == 0)
+
+    def test_filter_by_confidence_keeps_at_or_above_and_recounts(self):
+        from sbvf.sast.engine import filter_by_confidence
+        res = {"findings": [
+            {"vuln": "sqli", "severity": "high", "rule": ""},
+            {"vuln": "debug_enabled", "severity": "high", "rule": "A02-debug"},
+            {"vuln": "xss", "severity": "high", "rule": "", "dynamic": {"confirmed": True}},
+        ], "counts": {}}
+        likely = filter_by_confidence(res, "likely")
+        self.assertEqual(len(likely["findings"]), 2)
+        self.assertEqual(likely["confidence_filter"], {"minimum": "likely", "hidden": 1})
+        self.assertEqual(likely["counts"]["by_confidence"], {"proven": 1, "likely": 1, "possible": 0})
+        self.assertEqual(len(filter_by_confidence(res, "proven")["findings"]), 1)
+        self.assertEqual(len(filter_by_confidence(res, "possible")["findings"]), 3)
+        with self.assertRaises(ValueError):
+            filter_by_confidence(res, "certain")
+
+    def test_post_filter_counts_keep_confidence_from_the_dicts(self):
+        # diff/baseline/bot rebuild counts from dicts; the rule must still count as possible
+        from sbvf.sast.engine import counts_of_dicts
+        c = counts_of_dicts([{"vuln": "sqli", "rule": ""}, {"vuln": "debug_enabled", "rule": "R"}])
+        self.assertEqual(c["by_confidence"], {"proven": 0, "likely": 1, "possible": 1})
+
+    def test_sarif_result_carries_confidence(self):
+        from sbvf.sast.sarif import to_sarif
+        sarif = to_sarif(scan_path(os.path.join(SAMPLES, "php_native")))
+        props = [r["properties"]["confidence"] for r in sarif["runs"][0]["results"]]
+        self.assertTrue(props and set(props) == {"likely"})
+
+    def test_fingerprint_ignores_confidence(self):
+        # an upgrade to proven must keep the finding's identity (baseline / dedupe)
+        from sbvf.sast.sarif import finding_fingerprint
+        f = self._finding().to_dict()
+        g = dict(f, confidence="proven", dynamic={"confirmed": True})
+        self.assertEqual(finding_fingerprint(f), finding_fingerprint(g))
+
+    def test_cli_min_confidence_hides_lower_levels(self):
+        import contextlib
+        import io
+        import re
+        from sbvf import scan_code
+        sample = os.path.join(SAMPLES, "misconfig_py")      # pattern rules only -> possible
+        for args, expect in (([], True), (["--min-confidence", "likely"], False)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                scan_code.main([sample, *args])
+            m = re.search(r"findings\s+: (\d+)", out.getvalue())
+            self.assertIsNotNone(m, out.getvalue())
+            self.assertEqual(int(m.group(1)) > 0, expect, args)
+        self.assertIn("hiding", out.getvalue())
+
+    def test_stored_finding_row_is_labelled_on_read(self):
+        # repository.get_scan labels rows from the stored rule id (pure check of the rule)
+        from sbvf.sast.model import confidence_of
+        self.assertEqual(confidence_of({"rule": "", "vuln": "sqli"}), "likely")
+        self.assertEqual(confidence_of({"rule": "A04-weak-hash"}), "possible")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

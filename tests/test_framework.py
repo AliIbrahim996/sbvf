@@ -332,6 +332,7 @@ class TestLiveConfirmation(unittest.TestCase):
         self.assertEqual((summary["attempted"], summary["confirmed"]), (2, 2))
         f = next(x for x in res["findings"] if x["vuln"] == "idor")
         self.assertTrue(f["dynamic"]["confirmed"])
+        self.assertEqual(f["confidence"], "proven")      # static "likely" -> reproduced live
         kinds = sorted({c["vuln"] for c in f["dynamic"]["checks"]})
         self.assertEqual(kinds, ["idor", "missing_auth"])
         # The id was enumerated in the URL path, reaching another owner's record.
@@ -344,6 +345,8 @@ class TestLiveConfirmation(unittest.TestCase):
         res = scan_path(os.path.join(_ROOT, "testbed", "sast_samples", "crypto_py"))
         confirm_findings(res["findings"], self.base)
         self.assertTrue(all("dynamic" not in f for f in res["findings"]))
+        # ...so it never becomes "proven": a pattern rule stays "possible"
+        self.assertTrue(all(f["confidence"] == "possible" for f in res["findings"]))
 
 
 if __name__ == "__main__":

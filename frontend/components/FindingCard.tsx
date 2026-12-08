@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Assessment, Finding, RankItem } from "@/lib/types";
+import { CONFIDENCE_HELP, CONFIDENCE_LABEL, confidenceOf } from "@/lib/confidence";
 import { DetectionPath } from "./DetectionPath";
 
 const IconIn = () => (
@@ -51,6 +52,9 @@ export function FindingCard({
     <article className={`finding sev-${f.severity} ${open ? "open" : ""} ${fp ? "is-fp" : ""}`}>
       <div className="fhead" onClick={() => setOpen((o) => !o)}>
         <span className={`sev sev-${f.severity}`}>{(f.severity || "").toUpperCase()}</span>
+        <span className={`conf-badge conf-${confidenceOf(f)}`} title={CONFIDENCE_HELP[confidenceOf(f)]}>
+          {CONFIDENCE_LABEL[confidenceOf(f)]}
+        </span>
         <span className="ftitle">
           {f.title || f.vuln}
           <span className="cwe">{f.cwe}</span>
