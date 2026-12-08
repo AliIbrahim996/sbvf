@@ -1,0 +1,126 @@
+"""Detection probe: five end-to-end cases a buyer demo would try, plus controls.
+
+Each case writes a tiny project to a temp folder and scans it through the public
+``scan_path`` entry point (not the analyzer classes), so it exercises framework
+detection, the lexer, taint propagation and reporting together. This is the
+regression probe from the reviewer's status check; the CI recall gate runs it, so a
+change that stops finding an obvious injection fails the build.
+
+Each positive case names the improvement it guards. The negative controls make sure
+"found everything" is not bought by flagging everything.
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from sbvf.sast import scan_path                                   # noqa: E402
+
+
+def _scan(files):
+    """Scan a project made of ``{relative path: source}``; return its findings."""
+    with tempfile.TemporaryDirectory() as root:
+        for rel, src in files.items():
+            path = os.path.join(root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+        return scan_path(root)["findings"]
+
+
+def _vulns(findings):
+    return {f["vuln"] for f in findings}
+
+
+class TestDetectionProbe(unittest.TestCase):
+    def test_1_wrong_class_sanitizer_still_reported_php(self):
+        # htmlspecialchars() stops XSS, not SQL injection (improvement 4.1).
+        found = _scan({"vuln.php": (
+            "<?php\n"
+            "$id = htmlspecialchars($_GET['id']);\n"
+            "$res = mysqli_query($conn, \"SELECT * FROM t WHERE id=\" . $id);\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_2_injection_through_a_python_helper(self):
+        # user input returned by one function, queried in another (improvement 4.2).
+        found = _scan({"app.py": (
+            "from django.http import HttpResponse\n"
+            "def get_id(request):\n"
+            "    return request.GET['id']\n"
+            "def view(request):\n"
+            "    uid = get_id(request)\n"
+            "    cursor.execute('SELECT * FROM t WHERE id=' + uid)\n"
+            "    return HttpResponse('ok')\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_3_php_helper_with_connection_first(self):
+        # query($db, $sql) shape: the tainted value is NOT the first parameter
+        # (improvement 4.2, the gap the reviewer found).
+        found = _scan({"db.php": (
+            "<?php\n"
+            "function q($c, $v) { mysqli_query($c, \"SELECT \" . $v); }\n"
+            "q($conn, $_GET['a']);\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_4_flask_query_parameter(self):
+        # Flask request.args into a query (improvement 4.5).
+        found = _scan({"app.py": (
+            "from flask import Flask, request\n"
+            "app = Flask(__name__)\n"
+            "@app.route('/user')\n"
+            "def user():\n"
+            "    name = request.args.get('name')\n"
+            "    cur.execute(\"SELECT * FROM users WHERE name='\" + name + \"'\")\n"
+            "    return 'ok'\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_5_laravel_request_input(self):
+        # $request->input() recovered as a source in a Laravel controller (4.5).
+        found = _scan({"app/Http/Controllers/UserController.php": (
+            "<?php\n"
+            "namespace " r"App\Http\Controllers" ";\n"
+            "use " r"Illuminate\Http\Request" ";\n"
+            "use " r"Illuminate\Support\Facades\DB" ";\n"
+            "class UserController extends Controller {\n"
+            "    public function show(Request $request) {\n"
+            "        return DB::select(\"select * from users where id = \" . $request->input('id'));\n"
+            "    }\n"
+            "}\n")})
+        self.assertIn("sqli", _vulns(found))
+
+
+class TestProbeControls(unittest.TestCase):
+    """The safe twins: the probe must not pass by reporting everything."""
+
+    def test_parameterized_python_query_is_clean(self):
+        found = _scan({"app.py": (
+            "from flask import Flask, request\n"
+            "app = Flask(__name__)\n"
+            "@app.route('/user')\n"
+            "def user():\n"
+            "    name = request.args.get('name')\n"
+            "    cur.execute('SELECT * FROM users WHERE name = %s', (name,))\n"
+            "    return 'ok'\n")})
+        self.assertNotIn("sqli", _vulns(found))
+
+    def test_clean_reassignment_kills_taint_php(self):
+        # the variable is overwritten with a constant before it reaches the sink (4.4)
+        found = _scan({"safe.php": (
+            "<?php\n"
+            "$id = $_GET['id'];\n"
+            "$id = 5;\n"
+            "$res = mysqli_query($conn, \"SELECT * FROM t WHERE id=\" . $id);\n")})
+        self.assertNotIn("sqli", _vulns(found))
+
+    def test_integer_cast_is_clean_php(self):
+        found = _scan({"safe.php": (
+            "<?php\n"
+            "$id = (int) $_GET['id'];\n"
+            "$res = mysqli_query($conn, \"SELECT * FROM t WHERE id=\" . $id);\n")})
+        self.assertNotIn("sqli", _vulns(found))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
