@@ -347,6 +347,41 @@ INJECTION_CLASSES = frozenset({
     "file_inclusion", "path_traversal", "open_redirect", "ssrf",
 })
 
+# How sure we are that a finding is real, in the three labels buyers understand:
+#   proven   - reproduced against the running app (a live confirmation succeeded)
+#   likely   - a static source -> sink taint flow was traced end to end
+#   possible - a pattern or heuristic match (misconfiguration, crypto, secrets,
+#              dependency manifests ...) with no traced flow
+# The label never changes a finding's identity (it is not part of the fingerprint),
+# so a finding that is later confirmed keeps the same id and just upgrades.
+CONFIDENCE_LEVELS = ("proven", "likely", "possible")
+CONFIDENCE_RANK = {"proven": 0, "likely": 1, "possible": 2}
+
+
+def confidence_of(f: dict) -> str:
+    """Confidence label for a serialized finding (a ``to_dict()`` result).
+
+    An explicit ``confidence`` wins; otherwise it is derived: a successful live
+    confirmation (``dynamic.confirmed``) -> proven, a pattern-rule finding
+    (``rule`` set) -> possible, and a taint flow (no rule) -> likely.
+    """
+    explicit = f.get("confidence")
+    if explicit in CONFIDENCE_RANK:
+        return explicit
+    dyn = f.get("dynamic")
+    if isinstance(dyn, dict) and dyn.get("confirmed"):
+        return "proven"
+    return "possible" if f.get("rule") else "likely"
+
+
+def confidence_counts(findings: list) -> dict:
+    """``{proven: n, likely: n, possible: n}`` over serialized findings."""
+    out = {level: 0 for level in CONFIDENCE_LEVELS}
+    for f in findings:
+        out[confidence_of(f)] += 1
+    return out
+
+
 # Severity ordering for sorting the report (most serious first).
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 # Breka-style remediation urgency ladder, by severity.
@@ -386,6 +421,12 @@ class Finding:
     @property
     def cwe(self) -> str:
         return VULN_INFO.get(self.vuln, {}).get("cwe", "CWE-000")
+
+    @property
+    def confidence(self) -> str:
+        """Static confidence: a pattern rule is ``possible``, a taint flow ``likely``.
+        (``proven`` is assigned by live confirmation, see sbvf.sast.confirm.)"""
+        return "possible" if self.rule else "likely"
 
     @property
     def severity(self) -> str:
@@ -434,7 +475,8 @@ class Finding:
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        d.update(cwe=self.cwe, severity=self.severity, title=self.title,
+        d.update(cwe=self.cwe, severity=self.severity, confidence=self.confidence,
+                 title=self.title,
                  location=self.location(), impact=self.impact, fix=self.fix,
                  owner=self.owner, exposure=self.exposure, action=self.action,
                  how_in=self.how_in)

@@ -69,6 +69,11 @@ def main(argv=None):
     ap.add_argument("--diff-by", choices=("line", "file"), default="line",
                     help="granularity of --diff: 'line' (default) keeps findings on "
                     "changed lines; 'file' keeps any finding in a changed file")
+    ap.add_argument("--min-confidence", choices=("possible", "likely", "proven"),
+                    default="possible",
+                    help="hide findings below this confidence: 'proven' (reproduced "
+                    "live), 'likely' (traced source->sink flow), 'possible' (pattern or "
+                    "heuristic). Default 'possible' shows everything.")
     ap.add_argument("--write-baseline", metavar="FILE",
                     help="snapshot the current findings to FILE as a baseline, then "
                     "exit (use on a known-good commit)")
@@ -113,6 +118,13 @@ def main(argv=None):
         print(f"[*] Baseline written: {n} finding(s) -> {args.write_baseline}")
         return 0
 
+    if args.min_confidence != "possible":
+        from .sast.engine import filter_by_confidence
+        result = filter_by_confidence(result, args.min_confidence)
+        cf = result["confidence_filter"]
+        print(f"[*] Confidence >= {cf['minimum']}: hiding {cf['hidden']} lower-confidence "
+              f"finding(s).")
+
     if args.baseline:
         from .sast.baseline import load_baseline, apply_baseline
         try:
@@ -149,6 +161,9 @@ def main(argv=None):
           f"(high={counts['by_severity'].get('high', 0)}, "
           f"medium={counts['by_severity'].get('medium', 0)}, "
           f"low={counts['by_severity'].get('low', 0)})")
+    conf = counts.get("by_confidence", {})
+    print("  confidence    : " + ", ".join(f"{k}={conf.get(k, 0)}"
+                                          for k in ("proven", "likely", "possible")))
     for vuln, n in sorted(counts["by_vuln"].items()):
         print(f"    - {vuln}: {n}")
 

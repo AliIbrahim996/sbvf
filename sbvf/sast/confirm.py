@@ -113,6 +113,7 @@ def confirm_findings(findings: List[dict], base_url: str, *,
                 step("confirm", f"   not reproduced: {label} at {e.path}{where}")
         if checks:
             f["dynamic"] = {"confirmed": True, "checks": checks}
+            f["confidence"] = "proven"         # reproduced against the running app
             confirmed += len(checks)         # confirmed probes, same unit as attempted
             findings_confirmed += 1
     return {"attempted": attempted, "confirmed": confirmed,

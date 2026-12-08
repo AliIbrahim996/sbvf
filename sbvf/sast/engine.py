@@ -11,7 +11,8 @@ import os
 import re
 from typing import Callable, Dict, List, Optional
 
-from .model import Finding, Step, SEVERITY_RANK, VULN_INFO
+from .model import (CONFIDENCE_LEVELS, CONFIDENCE_RANK, Finding, Step, SEVERITY_RANK, VULN_INFO,
+                    confidence_counts, confidence_of)
 from .detect import prune_dirs, iter_source_files, detect_frameworks, framework_for
 from .php import PhpAnalyzer
 from .python_analyzer import PythonAnalyzer
@@ -211,10 +212,12 @@ _ALL_TEMPLATE_EXTS = {ext for e in TEMPLATE_ENGINES.values() for ext in e["exts"
 
 def _counts(findings: List[Finding]) -> Dict:
     by_vuln, by_sev = {}, {"high": 0, "medium": 0, "low": 0}
+    by_conf = {level: 0 for level in CONFIDENCE_LEVELS}
     for f in findings:
         by_vuln[f.vuln] = by_vuln.get(f.vuln, 0) + 1
         by_sev[f.severity] = by_sev.get(f.severity, 0) + 1
-    return {"by_vuln": by_vuln, "by_severity": by_sev}
+        by_conf[f.confidence] += 1
+    return {"by_vuln": by_vuln, "by_severity": by_sev, "by_confidence": by_conf}
 
 
 def counts_of_dicts(findings: List[Dict]) -> Dict:
@@ -228,7 +231,27 @@ def counts_of_dicts(findings: List[Dict]) -> Dict:
                      line=int(d.get("line", 0) or 0), sink=d.get("sink", ""),
                      source=d.get("source", ""), framework=d.get("framework", ""))
              for d in findings]
-    return _counts(views)
+    counts = _counts(views)
+    counts["by_confidence"] = confidence_counts(findings)   # views lose rule/dynamic
+    return counts
+
+
+def filter_by_confidence(result: Dict, minimum: str) -> Dict:
+    """Keep findings at or above *minimum* confidence (proven > likely > possible).
+
+    Returns a copy with recomputed counts and a ``confidence_filter`` note recording
+    how many findings were hidden, so a caller can say so rather than hide silently.
+    """
+    if minimum not in CONFIDENCE_RANK:
+        raise ValueError(f"unknown confidence {minimum!r}; use one of {CONFIDENCE_LEVELS}")
+    limit = CONFIDENCE_RANK[minimum]
+    findings = result.get("findings", [])
+    kept = [f for f in findings if CONFIDENCE_RANK[confidence_of(f)] <= limit]
+    out = dict(result)
+    out["findings"] = kept
+    out["counts"] = counts_of_dicts(kept)
+    out["confidence_filter"] = {"minimum": minimum, "hidden": len(findings) - len(kept)}
+    return out
 
 
 def scan_path(root: str, on_step: Optional[Callable[[Step], None]] = None) -> Dict:

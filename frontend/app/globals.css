@@ -639,3 +639,23 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .nav-user-name { font-size: 13px; font-weight: 600; color: var(--ink-soft); }
 .auth-gate { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .auth-gate .btn { text-decoration: none; }
+
+/* ---- Finding confidence: proven / likely / possible ---- */
+.conf-badge {
+  flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap;
+}
+.conf-badge.conf-proven { background: var(--crit-soft); color: var(--crit); border-color: var(--crit); }
+.conf-badge.conf-likely { background: var(--accent-soft); color: var(--accent-ink); }
+.conf-badge.conf-possible { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.conf-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 4px 0 14px; }
+.conf-chips { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.conf-chip {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 6px 12px;
+  border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface);
+  color: var(--muted); transition: border-color .15s, color .15s, background .15s;
+}
+.conf-chip b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.conf-chip.on { color: var(--ink); border-color: var(--accent); background: var(--accent-soft); }
+.conf-chip:hover { border-color: var(--faint); }
+.conf-note { margin: 0; font-size: 13px; color: var(--muted); }
