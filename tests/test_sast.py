@@ -2568,5 +2568,94 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         self.assertGreaterEqual(row["recall"], 0.8)
 
 
+class TestRecallGate(unittest.TestCase):
+    """The CI recall gate: the benchmark CLI fails when recall/precision drop."""
+
+    GATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "benchmarks", "gate.json")
+
+    def _report(self, **agg):
+        base = {"samples": 3, "expected": 10, "recall": 1.0, "precision": 1.0}
+        base.update(agg)
+        return {"aggregate": base, "per_sample": []}
+
+    def _gate(self, **kw):
+        return dict({"min_recall": 1.0, "min_precision": 0.95}, **kw)
+
+    def _run(self, argv):
+        import contextlib
+        import io
+        from sbvf.sast import benchmark
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = benchmark.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_passes_at_the_floors(self):
+        from sbvf.sast.benchmark import gate_failures
+        self.assertEqual(gate_failures(self._report(precision=0.95), self._gate()), [])
+
+    def test_fails_when_recall_drops(self):
+        from sbvf.sast.benchmark import gate_failures
+        msgs = gate_failures(self._report(recall=0.97), self._gate())
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("recall", msgs[0])
+
+    def test_fails_when_precision_drops(self):
+        from sbvf.sast.benchmark import gate_failures
+        msgs = gate_failures(self._report(precision=0.9), self._gate())
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("precision", msgs[0])
+
+    def test_fails_when_nothing_was_scored(self):
+        # a wrong samples dir gives precision 1.0 vacuously; the gate must not pass it
+        from sbvf.sast.benchmark import gate_failures
+        self.assertTrue(gate_failures(self._report(samples=0, expected=0, recall=0.0),
+                                      self._gate()))
+
+    def test_load_gate_rejects_bad_files(self):
+        from sbvf.sast.benchmark import load_gate
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in (("missing", {"min_recall": 1.0}),
+                               ("range", {"min_recall": 1.5, "min_precision": 0.9}),
+                               ("bool", {"min_recall": True, "min_precision": 0.9}),
+                               ("text", {"min_recall": "1", "min_precision": 0.9})):
+                path = os.path.join(d, name + ".json")
+                with open(path, "w") as fh:
+                    json.dump(body, fh)
+                with self.assertRaises(ValueError, msg=name):
+                    load_gate(path)
+            ok = os.path.join(d, "ok.json")
+            with open(ok, "w") as fh:
+                json.dump({"min_recall": 1, "min_precision": 0.5}, fh)
+            self.assertEqual(load_gate(ok), {"min_recall": 1.0, "min_precision": 0.5})
+
+    def test_committed_floors_pass_on_the_bundled_testbed(self):
+        code, out, _ = self._run(["--gate", self.GATE])
+        self.assertEqual(code, 0, out)
+        self.assertIn("gate: PASSED", out)
+
+    def test_cli_exits_1_and_names_the_miss_when_a_labelled_vuln_is_not_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            sample = os.path.join(d, "sampleA")
+            os.makedirs(sample)
+            with open(os.path.join(sample, "app.py"), "w") as fh:
+                fh.write("x = 1  # VULN: SQL injection\n")      # labelled, but not a real flaw
+            code, out, _ = self._run([d, "--gate", self.GATE])
+        self.assertEqual(code, 1)
+        self.assertIn("gate: FAILED", out)
+        self.assertIn("missed", out)
+        self.assertIn("app.py:1", out)
+
+    def test_cli_exits_2_on_a_bad_gate_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "gate.json")
+            with open(path, "w") as fh:
+                fh.write("{not json")
+            code, _, err = self._run(["--gate", path])
+        self.assertEqual(code, 2)
+        self.assertTrue(err)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
