@@ -145,6 +145,53 @@ def run(samples_dir: str) -> Dict:
     return {"aggregate": agg, "per_sample": rows, "no_ground_truth": no_truth}
 
 
+def load_gate(path: str) -> Dict[str, float]:
+    """Read the recall/precision floors from a JSON file (``min_recall``,
+    ``min_precision``, each in 0..1). Raises ValueError on a malformed file so a
+    typo cannot silently disable the gate."""
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    gate = {}
+    for key in ("min_recall", "min_precision"):
+        val = raw.get(key) if isinstance(raw, dict) else None
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not 0 <= val <= 1:
+            raise ValueError(f"{path}: '{key}' must be a number between 0 and 1")
+        gate[key] = float(val)
+    return gate
+
+
+def gate_failures(report: Dict, gate: Dict[str, float]) -> List[str]:
+    """Why *report* misses the *gate* floors (empty list = it passes).
+
+    Also fails when nothing was scored, so a wrong samples directory (which would
+    otherwise yield a vacuous precision of 1.0) cannot pass the gate.
+    """
+    a = report["aggregate"]
+    out: List[str] = []
+    if not a["samples"] or not a["expected"]:
+        out.append("no labelled samples were scored (is the samples directory right?)")
+        return out
+    if a["recall"] < gate["min_recall"]:
+        out.append(f"recall {a['recall']:.4f} is below the floor {gate['min_recall']:.4f}")
+    if a["precision"] < gate["min_precision"]:
+        out.append(f"precision {a['precision']:.4f} is below the floor {gate['min_precision']:.4f}")
+    return out
+
+
+def _print_gate(report: Dict, failures: List[str]) -> None:
+    if not failures:
+        print("\ngate: PASSED")
+        return
+    print("\ngate: FAILED")
+    for msg in failures:
+        print(f"  - {msg}")
+    for r in report["per_sample"]:
+        for fn in r["false_negative"]:
+            print(f"  missed   [{r['sample']}] {fn}")
+        for fp in r["false_positive"]:
+            print(f"  spurious [{r['sample']}] {fp}")
+
+
 def _print(report: Dict) -> None:
     a = report["aggregate"]
     print("\n=== SBVF static-analysis precision/recall "
@@ -177,8 +224,18 @@ def main(argv=None) -> int:
                     help="directory of sample sub-projects to score "
                          "(default: the bundled testbed/sast_samples)")
     ap.add_argument("--json", metavar="OUT", help="also write the full report as JSON")
+    ap.add_argument("--gate", metavar="FILE",
+                    help="JSON file with min_recall / min_precision floors; exit 1 (and "
+                    "list what was missed) if the benchmark falls below them")
     args = ap.parse_args(argv)
 
+    gate = None
+    if args.gate:
+        try:
+            gate = load_gate(args.gate)
+        except (OSError, ValueError) as exc:
+            print(f"[x] {exc}", file=sys.stderr)
+            return 2
     report = run(args.samples_dir)
     _print(report)
     if args.json:
@@ -186,6 +243,10 @@ def main(argv=None) -> int:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
         print(f"\nreport written to {args.json}")
+    if gate:
+        failures = gate_failures(report, gate)
+        _print_gate(report, failures)
+        return 1 if failures else 0
     return 0
 
 
