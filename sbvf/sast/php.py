@@ -97,6 +97,13 @@ CMD_SINKS = re.compile(
     r"\b(system|exec|shell_exec|passthru|popen|proc_open)\s*\(")
 INCLUDE_SINKS = re.compile(r"\b(include|require)(_once)?\b")
 CODE_SINKS = re.compile(r"\b(eval|assert|create_function)\s*\(")
+# Server-side template injection (4.6): calls that compile their argument as
+# template SOURCE. A generic ->render('view', $data) is not here on purpose: its
+# first argument names a template file and the user data is only context.
+SSTI_SINKS = re.compile(
+    r"->\s*(createTemplate)\s*\(|"                        # Twig Environment::createTemplate
+    r"\b(Blade\s*::\s*render)\s*\(|"                      # Laravel 9+ inline Blade
+    r"->\s*(fetch|display)\s*\(\s*['\"](?:string|eval):")  # Smarty string:/eval: resource
 ECHO_SINKS = re.compile(r"\b(echo|print|printf|print_r|vprintf)\b")
 # IDOR (OWASP A01): an Eloquent fetch-by-id on tainted input. Static Model::find
 # is Eloquent; of the arrow forms only the Eloquent-specific names are used, so a
@@ -124,6 +131,7 @@ SINK_ARG = {
     "whereraw": 0, "selectraw": 0, "orderbyraw": 0, "havingraw": 0,
     "system": 0, "shell_exec": 0, "passthru": 0, "popen": 0, "proc_open": 0,
     "eval": 0, "assert": 0,
+    "createtemplate": 0, "render": 0, "fetch": 0, "display": 0,   # SSTI sinks only
 }
 
 
@@ -689,6 +697,16 @@ class PhpAnalyzer:
             if src:
                 return self._emit(findings, "code_injection", line, m.group(1),
                                   src, region)
+
+        # Server-side template injection: checked before echo/XSS so that
+        # `echo $twig->createTemplate($_GET['t'])->render()` is reported as SSTI.
+        m = SSTI_SINKS.search(stmt)
+        if m:
+            name = re.sub(r"\s+", "", next(g for g in m.groups() if g))
+            region = self._sink_arg(self._region_after(stmt, m), name)
+            src = self._taint_in(region, tainted, "ssti")
+            if src:
+                return self._emit(findings, "ssti", line, name, src, region)
 
         # File inclusion
         m = INCLUDE_SINKS.search(stmt)
