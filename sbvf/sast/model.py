@@ -108,6 +108,22 @@ VULN_INFO = {
             "Reject absolute/scheme-relative targets (http(s):// and //host).",
         ],
     },
+    "ssti": {
+        "cwe": "CWE-1336", "severity": "critical", "title": "Server-Side Template Injection",
+        "desc": "User input is used as the template source itself (not as data passed to a "
+                "template), so the template engine evaluates attacker-written expressions.",
+        "owner": "Backend / security engineering", "exposure": ["Systems", "Data", "Accounts"],
+        "impact": "Template expressions run on the server: an attacker can read config and "
+                  "secrets, and in Jinja2, Twig, EJS, Pug, Handlebars and most other engines "
+                  "escalate to arbitrary code execution.",
+        "fix": [
+            "Never build a template from user input; load fixed template files and pass user "
+            "values in as context variables.",
+            "If users must author templates, use a sandboxed engine (Jinja2 SandboxedEnvironment, "
+            "Twig sandbox) with a strict allow-list.",
+            "Treat template source like code: review it and keep it out of request data.",
+        ],
+    },
     "ssrf": {
         "cwe": "CWE-918", "severity": "medium", "title": "Server-Side Request Forgery",
         "desc": "User input controls the URL of an outbound server request.",
@@ -383,7 +399,7 @@ VULN_INFO = {
 # this whole set. See sbvf/sast/php.py and python_analyzer.py (improvement 4.1).
 INJECTION_CLASSES = frozenset({
     "sqli", "xss", "command_injection", "code_injection",
-    "file_inclusion", "path_traversal", "open_redirect", "ssrf",
+    "file_inclusion", "path_traversal", "open_redirect", "ssrf", "ssti",
 })
 
 # How sure we are that a finding is real, in the three labels buyers understand:
