@@ -1976,7 +1976,7 @@ class TestSecurityMisconfig(unittest.TestCase):
         misconfig_vulns = {"debug_enabled", "security_misconfig",
                            "insecure_cookie", "permissive_cors"}
         for name in os.listdir(SAMPLES):
-            if name == "misconfig_py":
+            if name in ("misconfig_py", "rules_46"):   # deliberately vulnerable to CORS
                 continue
             r = scan_path(os.path.join(SAMPLES, name))
             self.assertFalse(
@@ -2886,6 +2886,112 @@ class TestRecallGate(unittest.TestCase):
             code, _, err = self._run(["--gate", path])
         self.assertEqual(code, 2)
         self.assertTrue(err)
+
+
+class TestRules46(unittest.TestCase):
+    """Improvement 4.6: XXE, JWT verification, mass assignment, reflected CORS."""
+
+    # (file, line, expected class or None). Each positive must produce exactly
+    # that one class; each None must produce nothing.
+    CASES = [
+        # XXE: only an explicit opt-in to entity expansion / external DTDs
+        ("a.php", "$doc->loadXML($xml, LIBXML_NOENT | LIBXML_DTDLOAD);", "xxe"),
+        ("a.php", "libxml_disable_entity_loader(false);", "xxe"),
+        ("a.php", "$doc->loadXML($xml);", None),
+        ("a.py", "parser = etree.XMLParser(resolve_entities=True)", "xxe"),
+        ("a.py", "parser = etree.XMLParser(resolve_entities=False)", None),
+        ("a.py", "p.setFeature(feature_external_ges, True)", "xxe"),
+        ("a.js", "const doc = libxmljs.parseXml(xml, { noent: true });", "xxe"),
+        ("a.js", "const o = libxml2.ParseOption.XML_PARSE_NOENT | libxml2.ParseOption.XML_PARSE_DTDLOAD", "xxe"),
+        ("a.js", "const doc = libxmljs.parseXml(xml);", None),
+        # JWT
+        ("a.py", "data = jwt.decode(tok, options={\"verify_signature\": False})", "jwt_weak"),
+        ("a.py", "data = jwt.decode(tok, verify=False)", "jwt_weak"),
+        ("a.py", "data = jwt.decode(tok, key, algorithms=[\"none\"])", "jwt_weak"),
+        ("a.py", "data = jwt.decode(tok, key, algorithms=[\"HS256\"])", None),
+        ("a.js", "jwt.verify(t, k, { algorithms: ['HS256', 'none'] })", "jwt_weak"),
+        ("a.js", "jwt.verify(t, k, { ignoreExpiration: true })", "jwt_weak"),
+        ("a.js", "const p = jwt.decode(t);", None),
+        ("a.php", "$h = ['alg' => 'none', 'typ' => 'JWT'];", "jwt_weak"),
+        ("a.php", "$h = ['alg' => 'HS256', 'typ' => 'JWT'];", None),
+        # mass assignment
+        ("a.php", "protected $guarded = [];", "mass_assignment"),
+        ("a.php", "$u = User::create($request->all());", "mass_assignment"),
+        ("a.php", "$u->update($request->all());", "mass_assignment"),
+        ("a.php", "$u->fill($_POST);", "mass_assignment"),
+        ("a.php", "$u->forceFill($request->all())->save();", "mass_assignment"),
+        ("a.php", "$u = User::create($request->validated());", None),
+        ("a.php", "$u = User::create($request->only(['name']));", None),
+        ("a.php", "$u->fill(['name' => $_POST['name']]);", None),
+        ("a.py", "        fields = '__all__'", "mass_assignment"),
+        ("a.py", "u = User.objects.create(**request.POST.dict())", "mass_assignment"),
+        ("a.py", "u = User(**request.get_json())", "mass_assignment"),
+        ("a.py", "u = User(name=request.json['name'])", None),
+        ("a.js", "const u = await User.create(req.body);", "mass_assignment"),
+        ("a.js", "await User.findByIdAndUpdate(req.params.id, req.body);", "mass_assignment"),
+        ("a.js", "const u = new User(req.body);", "mass_assignment"),
+        ("a.js", "Object.assign(user, req.body);", "mass_assignment"),
+        ("a.js", "await User.create({ ...req.body });", "mass_assignment"),
+        ("a.js", "await User.create({ name: req.body.name });", None),
+        # CORS: reflected origin and an allow-everything callback
+        ("a.php", "header(\"Access-Control-Allow-Origin: \" . $_SERVER['HTTP_ORIGIN']);", "permissive_cors"),
+        ("a.php", "header('Access-Control-Allow-Origin: https://app.example.com');", None),
+        ("a.js", "res.setHeader('Access-Control-Allow-Origin', req.headers.origin);", "permissive_cors"),
+        ("a.js", "res.header('Access-Control-Allow-Origin', req.get('Origin'));", "permissive_cors"),
+        ("a.js", "app.use(cors({ origin: (origin, cb) => cb(null, true) }));", "permissive_cors"),
+        ("a.js", "app.use(cors({ origin: (origin, cb) => cb(null, allow.includes(origin)) }));", None),
+        ("a.py", "resp.headers['Access-Control-Allow-Origin'] = request.headers.get('Origin')", "permissive_cors"),
+    ]
+
+    def test_cases(self):
+        from sbvf.sast.rules import scan_text
+        for rel, line, want in self.CASES:
+            with self.subTest(line=line):
+                got = [f.vuln for f in scan_text(rel, line)]
+                self.assertEqual(got, [want] if want else [])
+
+    def test_jwt_verify_false_is_not_also_tls(self):
+        # PyJWT 1.x verify=False used to match the TLS rule; it is a JWT problem.
+        from sbvf.sast.rules import scan_text
+        self.assertEqual([f.vuln for f in scan_text("a.py", "jwt.decode(t, verify=False)")],
+                         ["jwt_weak"])
+        self.assertEqual([f.vuln for f in scan_text("a.py", "requests.get(u, verify=False)")],
+                         ["broken_tls"])
+
+    def test_existing_cors_findings_keep_their_fingerprint_inputs(self):
+        # New CORS patterns are appended, so a wildcard line still matches the
+        # original pattern first and keeps the same sink (a fingerprint input).
+        from sbvf.sast.rules import scan_text
+        f, = scan_text("a.php", "header('Access-Control-Allow-Origin: *');")
+        self.assertEqual(f.sink, "header('Access-Control-Allow-Origin: *")
+        f, = scan_text("a.js", "app.use(cors());")
+        self.assertEqual(f.sink, "cors()")
+
+    def test_metadata_for_new_classes(self):
+        from sbvf.sast.model import VULN_INFO
+        for key, cwe in (("xxe", "CWE-611"), ("jwt_weak", "CWE-347"),
+                         ("mass_assignment", "CWE-915")):
+            info = VULN_INFO[key]
+            self.assertEqual(info["cwe"], cwe)
+            for field_name in ("severity", "title", "desc", "impact", "fix", "owner", "exposure"):
+                self.assertTrue(info.get(field_name), f"{key}.{field_name}")
+
+    def test_labelled_sample_scores_perfectly(self):
+        from sbvf.sast.benchmark import benchmark_sample
+        r = benchmark_sample(os.path.join(SAMPLES, "rules_46"))
+        self.assertEqual(r["expected"], 20)
+        self.assertEqual((r["false_negative"], r["false_positive"]), ([], []))
+
+    def test_rule_findings_are_possible_confidence(self):
+        from sbvf.sast.rules import scan_text
+        f, = scan_text("a.php", "protected $guarded = [];")
+        self.assertEqual(f.confidence, "possible")
+
+    def test_marker_keywords_prefer_rule_classes_over_sql(self):
+        from sbvf.sast.benchmark import _class_of
+        self.assertEqual(_class_of("mass assignment through the SQL model"), "mass_assignment")
+        self.assertEqual(_class_of("XXE in the SOAP endpoint"), "xxe")
+        self.assertEqual(_class_of("SQL injection"), "sqli")
 
 
 if __name__ == "__main__":

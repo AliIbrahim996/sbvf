@@ -231,6 +231,9 @@ RULES: List[Rule] = [
                     r"['\"]verify(?:_peer|_peer_name)?['\"]\s*=>\s*false\b",
                     r"\bcurl_setopt\s*\([^;]*VERIFY(?:PEER|HOST)[^;]*,\s*(?:false|0)\s*\)"],
         },
+        # jwt.decode(token, verify=False) (PyJWT 1.x) disables *signature*
+        # checking, not TLS; A07-jwt-unverified reports it under the right class.
+        exclude=r"\bjwt\s*\.\s*decode\s*\(",
         message="TLS certificate/hostname verification is disabled, allowing "
                 "man-in-the-middle interception of 'secure' connections."),
     Rule(
@@ -286,12 +289,20 @@ RULES: List[Rule] = [
         patterns={
             "py": [r"['\"]Access-Control-Allow-Origin['\"]\s*[:,]\s*['\"]\*['\"]",
                    r"\bCORS\s*\(\s*app\s*\)",
-                   r"\borigins\s*=\s*\[\s*['\"]\*['\"]"],
+                   r"\borigins\s*=\s*\[\s*['\"]\*['\"]",
+                   # reflected: the request's own Origin header echoed back
+                   r"Access-Control-Allow-Origin[^#\n]*\brequest\s*\.\s*(?:headers|META)\b[^#\n]*\b(?:HTTP_)?ORIGIN\b"],
             "js": [r"\bcors\s*\(\s*\)",
                    r"\borigin\s*:\s*['\"]\*['\"]",
                    r"\borigin\s*:\s*true\b",
-                   r"['\"]Access-Control-Allow-Origin['\"]\s*,\s*['\"]\*['\"]"],
-            "php": [r"header\s*\(\s*['\"]Access-Control-Allow-Origin:\s*\*"],
+                   r"['\"]Access-Control-Allow-Origin['\"]\s*,\s*['\"]\*['\"]",
+                   # reflected: req.headers.origin / req.get('origin') echoed back
+                   r"Access-Control-Allow-Origin[^;]*\breq\s*\.\s*(?:headers\s*(?:\.\s*origin\b|\[\s*['\"]origin)|(?:get|header)\s*\(\s*['\"]origin)",
+                   # cors({ origin: (origin, cb) => cb(null, true) }) allows every origin
+                   r"\borigin\s*:\s*\(\s*\w+\s*,\s*(\w+)\s*\)\s*=>\s*\1\s*\(\s*null\s*,\s*true\s*\)"],
+            "php": [r"header\s*\(\s*['\"]Access-Control-Allow-Origin:\s*\*",
+                    # reflected: header("Access-Control-Allow-Origin: " . $_SERVER['HTTP_ORIGIN'])
+                    r"Access-Control-Allow-Origin[^;]*HTTP_ORIGIN"],
         },
         message="Cross-Origin Resource Sharing allows any origin ('*' / reflected), "
                 "letting any website read authenticated responses from this service."),
@@ -409,6 +420,73 @@ RULES: List[Rule] = [
         },
         message="An exception is caught and silently discarded (empty catch / except: pass) "
                 "or a bare/overly broad handler hides the failure."),
+
+    # ----------------------------------------------------------------------
+    # A02 - Security Misconfiguration: XML External Entities (improvement 4.6)
+    # ----------------------------------------------------------------------
+    # Only an explicit opt-in to entity expansion / external DTD loading is
+    # reported; plain parsing with today's library defaults is not.
+    Rule(
+        id="A02-xxe", vuln="xxe",
+        patterns={
+            "php": [r"\bLIBXML_(?:NOENT|DTDLOAD|DTDATTR)\b",
+                    r"\blibxml_disable_entity_loader\s*\(\s*false\b",
+                    r"->\s*(?:substituteEntities|resolveExternals)\s*=\s*true\b"],
+            "py": [r"\bresolve_entities\s*=\s*True\b",
+                   r"\bno_network\s*=\s*False\b",
+                   r"\bfeature_external_[gp]es\s*,\s*(?:True|1)\b"],
+            "js": [r"\bnoent\s*:\s*true\b",
+                   r"\bdtdload\s*:\s*true\b",
+                   # libxml2's own option names (libxml2-wasm, node-libxml)
+                   r"\bXML_PARSE_(?:NOENT|DTDLOAD)\b"],
+        },
+        message="The XML parser is configured to expand entities or load external DTDs, "
+                "so a crafted document can read local files or reach internal hosts (XXE)."),
+
+    # ----------------------------------------------------------------------
+    # A07 - Authentication Failures: JWT verification (improvement 4.6)
+    # ----------------------------------------------------------------------
+    Rule(
+        id="A07-jwt-unverified", vuln="jwt_weak",
+        patterns={
+            "py": [r"['\"]verify_signature['\"]\s*:\s*False\b",
+                   r"\bjwt\s*\.\s*decode\s*\([^#\n]*\bverify\s*=\s*False\b",
+                   r"['\"]verify_exp['\"]\s*:\s*False\b",
+                   r"\balgorithms\s*=\s*\[[^\]]*['\"]none['\"]"],
+            "js": [r"\balgorithms\s*:\s*\[[^\]]*['\"]none['\"]",
+                   r"\balgorithm\s*:\s*['\"]none['\"]",
+                   r"\bignoreExpiration\s*:\s*true\b"],
+            "php": [r"['\"]alg['\"]\s*=>\s*['\"]none['\"]",
+                    r"\ballowed_algs\b[^;]*['\"]none['\"]"],
+        },
+        message="A JSON Web Token is accepted without checking its signature or expiry, "
+                "or the 'none' algorithm is allowed, so anyone can forge a valid token."),
+
+    # ----------------------------------------------------------------------
+    # A08 - Software and Data Integrity Failures: mass assignment (4.6)
+    # ----------------------------------------------------------------------
+    # The whole request body bound onto a model, or a model that guards nothing.
+    # Binding an explicit allow-list (validated(), only([...]), a named field) is
+    # the safe form and is never reported.
+    Rule(
+        id="A08-mass-assignment", vuln="mass_assignment",
+        patterns={
+            "php": [r"\$guarded\s*=\s*(?:\[\s*\]|array\s*\(\s*\))",
+                    r"(?:->|::)\s*force(?:Fill|Create)\s*\([^;]*?(?:\$request\b|\$_(?:POST|REQUEST|GET)\b|request\s*\(\s*\)|Input::)",
+                    r"(?:->|::)\s*(?:create|fill|update|insert|make|firstOrCreate|updateOrCreate)\s*\([^;]*?"
+                    r"(?:\$request\s*->\s*(?:all|input|post|json)\s*\(\s*\)|request\s*\(\s*\)\s*->\s*all\s*\(\s*\)|"
+                    r"Input::all\s*\(\s*\)|\$_(?:POST|REQUEST)\b(?!\s*\[))"],
+            "py": [r"\bfields\s*=\s*['\"]__all__['\"]",
+                   r"\(\s*\*\*\s*request\s*\.\s*(?:POST|GET|data|json|form|args|get_json\s*\(\s*\))"],
+            "js": [r"\b(?:create|insertMany|findByIdAndUpdate|findOneAndUpdate|updateOne|updateMany|"
+                   r"update|build|upsert)\s*\([^;]*?(?:\.\.\.\s*)?\breq\s*\.\s*body\b(?!\s*[.\[])",
+                   r"\bnew\s+[A-Z][\w$]*\s*\(\s*req\s*\.\s*body\s*\)",
+                   r"\bObject\s*\.\s*assign\s*\([^;]*?,\s*req\s*\.\s*body\s*\)"],
+        },
+        exclude=r"->\s*(?:validated|safe)\s*\(|->\s*only\s*\(|\bexcept\s*\(",
+        message="The whole request body is bound onto a data model (or the model guards no "
+                "fields), so a client can set fields it should not control, such as role "
+                "or is_admin."),
 ]
 
 
