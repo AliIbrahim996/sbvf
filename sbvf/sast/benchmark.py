@@ -36,6 +36,7 @@ _MARKER = re.compile(r"VULN:\s*(.+)")
 _CLASS_KEYWORDS: List[Tuple[str, Tuple[str, ...]]] = [
     # Pattern-rule classes first: a marker such as "mass assignment via an SQL
     # model" must not be read as sqli by the broad "sql" keyword below.
+    ("ssti", ("ssti", "template injection")),
     ("xxe", ("xxe", "xml external entit")),
     ("jwt_weak", ("jwt",)),
     ("mass_assignment", ("mass assignment",)),
