@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import fitness as F
 
@@ -25,6 +25,11 @@ class Resp:
     body: str
     headers: dict
     elapsed: float
+    # The request exactly as sent (method, url, headers, form body). Captured here,
+    # at send time, because several oracles change state for a single request only
+    # (missing_auth drops cookies, idor adds a token): rebuilding it afterwards from
+    # the oracle would misreport what was actually sent. Used for proof packs.
+    request: dict = field(default_factory=dict)
 
 
 class Target:
@@ -68,14 +73,16 @@ class Target:
         self.requests += 1
         t0 = time.perf_counter()
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        sent = {"method": method, "url": url, "headers": dict(headers),
+                "body": data.decode("utf-8", "replace") if data is not None else None}
         opener = self._opener(follow_redirects)
         try:
             with opener.open(req, timeout=self.timeout) as r:
                 text = r.read().decode("utf-8", "replace")
-                return Resp(r.status, text, dict(r.headers), time.perf_counter() - t0)
+                return Resp(r.status, text, dict(r.headers), time.perf_counter() - t0, sent)
         except urllib.error.HTTPError as e:
             text = e.read().decode("utf-8", "replace")
-            return Resp(e.code, text, dict(e.headers), time.perf_counter() - t0)
+            return Resp(e.code, text, dict(e.headers), time.perf_counter() - t0, sent)
 
     def _opener(self, follow_redirects: bool) -> urllib.request.OpenerDirector:
         if follow_redirects:
@@ -112,6 +119,10 @@ class Oracle:
         self.path_template = path_template    # for where == "path"
         self._baseline = None  # cached benign response for boolean-based SQLi
         self._baseline_elapsed = 0.0          # benign timing for time-based cmd injection
+        # The exchange that first confirmed the vulnerability (for the proof pack):
+        # {"resp": Resp, "payload": str, "baseline": Resp | float | None}. Pinned on
+        # the first confirmation and never overwritten.
+        self.proof = None
 
     def _params(self, payload) -> dict:
         p = dict(self.extra)
@@ -133,6 +144,13 @@ class Oracle:
         return self.target.send("GET", self.path, query=self._params(payload),
                                 follow_redirects=follow_redirects)
 
+    def _record(self, fit: float, confirmed: bool, resp: Resp, payload,
+                baseline=None) -> tuple[float, bool]:
+        """Pass a verdict through, pinning the first confirming exchange."""
+        if confirmed and self.proof is None:
+            self.proof = {"resp": resp, "payload": payload, "baseline": baseline}
+        return fit, confirmed
+
     def evaluate(self, individual) -> tuple[float, bool]:
         payload = individual.render()
         if self.vuln == "xss":
@@ -140,21 +158,24 @@ class Oracle:
             fit, confirmed = F.xss_fitness(payload, r.body)
             if confirmed and self.selenium is not None:
                 confirmed = self.selenium.confirm_xss(self.path, self.param, payload)
-            return fit, confirmed
+            return self._record(fit, confirmed, r, payload)
         if self.vuln == "sqli":
             r = self._dispatch(payload)
             # Benign baseline, constant per endpoint, fetched once for boolean detection.
             if self._baseline is None:
                 self._baseline = self._dispatch("zzz_no_such_value")
-            return F.sqli_fitness(payload, r, self._baseline)
+            fit, confirmed = F.sqli_fitness(payload, r, self._baseline)
+            return self._record(fit, confirmed, r, payload, baseline=self._baseline)
         if self.vuln == "command_injection":
             if self._baseline_elapsed == 0.0:
                 self._baseline_elapsed = self._dispatch("127.0.0.1").elapsed
             r = self._dispatch(payload)
-            return F.command_injection_fitness(payload, r, self._baseline_elapsed)
+            fit, confirmed = F.command_injection_fitness(payload, r, self._baseline_elapsed)
+            return self._record(fit, confirmed, r, payload, baseline=self._baseline_elapsed)
         if self.vuln == "open_redirect":
             r = self._dispatch(payload, follow_redirects=False)
-            return F.open_redirect_fitness(payload, r)
+            fit, confirmed = F.open_redirect_fitness(payload, r)
+            return self._record(fit, confirmed, r, payload)
         if self.vuln == "idor":
             # Act as the low-privilege user; the payload is the object id tried.
             # Route it through _dispatch so the id lands at the configured site
@@ -166,7 +187,8 @@ class Oracle:
                 r = self._dispatch(payload)
             finally:
                 self.extra = saved
-            return F.idor_fitness(r.body, r.status, self.low_priv_token)
+            fit, confirmed = F.idor_fitness(r.body, r.status, self.low_priv_token)
+            return self._record(fit, confirmed, r, payload)
         if self.vuln == "missing_auth":
             # Public-endpoint test: request the object with NO identity. The payload
             # is a benign object id; _dispatch sends it at the configured site
@@ -178,7 +200,8 @@ class Oracle:
                 r = self._dispatch(payload)
             finally:
                 self.target.cookies = saved
-            return F.missing_auth_fitness(r.body, r.status)
+            fit, confirmed = F.missing_auth_fitness(r.body, r.status)
+            return self._record(fit, confirmed, r, payload)
         if self.vuln == "rbac":
             # Non-admin request plus an optional tampered key=value escalation vector.
             params = {"token": self.low_priv_token}
@@ -187,11 +210,13 @@ class Oracle:
                 k, v = vec.split("=", 1)
                 params[k] = v
             r = self.target.get(self.path, params)
-            return F.rbac_fitness(r.body, r.status)
+            fit, confirmed = F.rbac_fitness(r.body, r.status)
+            return self._record(fit, confirmed, r, payload)
         if self.vuln == "clickjacking":
             r = self.target.get(self.path)
             framed = None
             if self.selenium is not None:
                 framed = self.selenium.confirm_framing(self.path)
-            return F.clickjacking_fitness(r.headers, framed)
+            fit, confirmed = F.clickjacking_fitness(r.headers, framed)
+            return self._record(fit, confirmed, r, payload)
         raise ValueError(self.vuln)

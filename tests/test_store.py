@@ -165,5 +165,144 @@ class TestStoreDisabledSafe(unittest.TestCase):
         self.assertFalse(store.auth.auth_enabled())    # off without a DB
 
 
+class _FakeCursor:
+    """Records SQL; answers fetches from a script keyed on the last statement."""
+
+    def __init__(self, script):
+        self.calls, self.script, self.last, self.rowcount = [], script, "", 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+        self.last = sql
+
+    def executemany(self, sql, rows):
+        self.calls.append((sql, list(rows)))
+        self.last = sql
+
+    def fetchone(self):
+        return self.script("one", self.last)
+
+    def fetchall(self):
+        return self.script("all", self.last)
+
+
+class _FakeConn:
+    def __init__(self, cur):
+        self.cur = cur
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def cursor(self):
+        return self.cur
+
+    def execute(self, sql, params=None):
+        self.cur.execute(sql, params)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+class _FakePool:
+    def __init__(self, cur):
+        self.cur = cur
+
+    def connection(self):
+        return _FakeConn(self.cur)
+
+
+class TestRepositorySqlShape(unittest.TestCase):
+    """No database needed: check the SQL the repository builds is self-consistent.
+
+    The store tests above need a live PostgreSQL and skip in CI; these catch the
+    realistic typo class (a column added to the INSERT or SELECT but not to its
+    placeholders / row values / names list) without one.
+    """
+
+    DYN = {"confirmed": True, "checks": [{"vuln": "sqli", "proof": {"status": 500}}]}
+
+    def _run(self, fn, script=lambda kind, sql: None):
+        import re
+        from unittest import mock
+        cur = _FakeCursor(script)
+        with mock.patch.object(store.repository.db, "get_pool", return_value=_FakePool(cur)), \
+                mock.patch.object(store.repository, "_jsonb", side_effect=lambda v: v):
+            out = fn()
+        return out, cur, re
+
+    def test_findings_insert_columns_placeholders_and_rows_agree(self):
+        res = _sample_result()
+        res["findings"][0]["dynamic"] = self.DYN
+        script = lambda kind, sql: (42,) if kind == "one" else None
+        scan_id, cur, re = self._run(lambda: store.repository.save_scan(res), script)
+        self.assertEqual(scan_id, 42)
+        sql, rows = next((c for c in cur.calls if "INSERT INTO findings" in c[0]))
+        cols = [c.strip() for c in re.search(r"INSERT INTO findings \((.*?)\)", sql).group(1).split(",")]
+        placeholders = re.search(r"VALUES \((.*?)\)", sql).group(1).count("%s")
+        self.assertEqual(len(cols), placeholders)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), len(cols))
+        self.assertEqual(rows[0][cols.index("dynamic")], self.DYN)        # evidence persisted
+        self.assertEqual(rows[0][cols.index("vuln")], "sqli")
+
+    def test_unconfirmed_finding_stores_an_empty_object(self):
+        script = lambda kind, sql: (7,) if kind == "one" else None
+        _, cur, re = self._run(lambda: store.repository.save_scan(_sample_result()), script)
+        sql, rows = next((c for c in cur.calls if "INSERT INTO findings" in c[0]))
+        cols = [c.strip() for c in re.search(r"INSERT INTO findings \((.*?)\)", sql).group(1).split(",")]
+        self.assertEqual(rows[0][cols.index("dynamic")], {})
+
+    def test_get_scan_select_matches_names_and_labels_proven(self):
+        import datetime
+        import re
+        values = {"vuln": "sqli", "cwe": "CWE-89", "severity": "high", "file": "a.php",
+                  "line": 9, "col": 7, "rule": "", "exposure": ["Data"], "fix": ["Use bind"],
+                  "dynamic": self.DYN}
+
+        def script(kind, sql):
+            if "FROM scans" in sql:
+                return (1, datetime.datetime(2026, 12, 10), "root", "sample", {}, 1, {},
+                        "completed", 5, None, None)
+            if "FROM findings" in sql:
+                cols = [c.strip() for c in re.search(r"SELECT\s+(.*?)\s+FROM findings",
+                                                     sql, re.S).group(1).split(",")]
+                proven = tuple(values.get(c, f"<{c}>") for c in cols)
+                plain = tuple(({} if c == "dynamic" else values.get(c, f"<{c}>")) for c in cols)
+                return [proven, plain]
+            return None
+        scan, _, _ = self._run(lambda: store.repository.get_scan(1), script)
+        first, second = scan["findings"]
+        self.assertEqual((first["vuln"], first["column"], first["line"]), ("sqli", 7, 9))
+        self.assertEqual(first["fix"], ["Use bind"])
+        self.assertTrue(first["dynamic"]["confirmed"])
+        self.assertEqual(first["confidence"], "proven")       # survives a reload now
+        self.assertNotIn("dynamic", second)                     # API shape unchanged
+        self.assertEqual(second["confidence"], "likely")
+
+    def test_schema_declares_every_inserted_findings_column(self):
+        import re
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "sbvf", "store", "schema.sql")
+        with open(path, encoding="utf-8") as fh:
+            ddl = fh.read()
+        body = re.search(r"CREATE TABLE IF NOT EXISTS findings \((.*?)\n\);", ddl, re.S).group(1)
+        declared = {ln.split()[0] for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("--")}
+        declared |= set(re.findall(r"ALTER TABLE findings ADD COLUMN IF NOT EXISTS (\w+)", ddl))
+        inserted = {"scan_id", "idx", "exposure", "fix", "dynamic"} | {c for c, _ in store.repository._FINDING_COLS}
+        self.assertEqual(inserted - declared, set())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

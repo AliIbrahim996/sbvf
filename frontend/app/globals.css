@@ -659,3 +659,17 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .conf-chip.on { color: var(--ink); border-color: var(--accent); background: var(--accent-soft); }
 .conf-chip:hover { border-color: var(--faint); }
 .conf-note { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* ---- Proof of exploit (live-confirmed findings) ---- */
+.panel.proof { border-color: var(--crit); }
+.eyebrow.proofhead { color: var(--crit); }
+.proof-item + .proof-item { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line-strong); }
+.proof-why { margin: 0 0 8px; font-weight: 600; }
+.proof-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.proof-meta b { color: var(--ink); }
+.proof-cmd { position: relative; }
+.proof-cmd pre { padding-right: 110px; white-space: pre-wrap; word-break: break-all; }
+.proof-copy { position: absolute; top: 8px; right: 8px; }
+.proof-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 4px; }
+.proof-evidence { white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.proof-note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
