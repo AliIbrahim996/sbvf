@@ -1,0 +1,61 @@
+name: Recall gate
+
+# Fails a pull request if static-analysis detection quality drops. Two checks, both
+# offline and stdlib-only (no clone, no network):
+#   1. the detection probe (tests/test_probe.py): five end-to-end cases a buyer demo
+#      would try, plus safe-twin controls;
+#   2. the labelled benchmark (python -m sbvf.sast.benchmark) against the floors in
+#      benchmarks/gate.json. Raising a floor is a deliberate, reviewed change.
+# The third-party benchmark needs a network clone, so it is run by hand, not here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: recall-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  recall-gate:
+    name: recall gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Detection probe
+        run: python -m tests.test_probe
+      - name: Benchmark against the floors
+        run: python -m sbvf.sast.benchmark --gate benchmarks/gate.json --json results/sast_benchmark.json
+      - name: Job summary
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          path = "results/sast_benchmark.json"
+          print("### SAST recall gate")
+          if not os.path.exists(path):
+              print("The benchmark did not produce a report; see the step log.")
+          else:
+              a = json.load(open(path))["aggregate"]
+              floors = json.load(open("benchmarks/gate.json"))
+              print("| metric | measured | floor |")
+              print("|---|---|---|")
+              print(f"| recall | {a['recall']:.4f} | {floors['min_recall']:.4f} |")
+              print(f"| precision | {a['precision']:.4f} | {floors['min_precision']:.4f} |")
+              print(f"| labelled sinks | {a['expected']} | |")
+          PY
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-benchmark
+          path: results/sast_benchmark.json
+          if-no-files-found: ignore

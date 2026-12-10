@@ -48,6 +48,7 @@ all = [
 [project.scripts]
 sbvf-scan = "sbvf.scan_code:main"
 sbvf-scan-repo = "sbvf.scan_repo:main"
+sbvf-review = "sbvf.review_bot:main"
 
 [project.urls]
 Homepage = "https://github.com/AliIbrahim996/sbvf"
