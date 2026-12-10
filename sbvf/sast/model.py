@@ -274,6 +274,45 @@ VULN_INFO = {
             "If a rich format is unavoidable, sign the payload (HMAC) and verify before decoding.",
         ],
     },
+    # --- Improvement 4.6: XXE (A02), JWT (A07), mass assignment (A08) ---------
+    "xxe": {
+        "cwe": "CWE-611", "severity": "high", "title": "XML External Entity (XXE)",
+        "desc": "An XML parser is configured to expand entities or load external DTDs.",
+        "owner": "Backend / security engineering", "exposure": ["Systems", "Data"],
+        "impact": "A crafted XML document can make the parser read local files (config, "
+                  "keys, /etc/passwd), reach internal hosts (SSRF) or exhaust memory "
+                  "with nested entities.",
+        "fix": [
+            "Leave entity substitution and DTD loading off (drop LIBXML_NOENT / LIBXML_DTDLOAD, resolve_entities=True, noent: true).",
+            "In Python prefer defusedxml for untrusted XML.",
+            "Accept JSON instead of XML where the client allows it.",
+        ],
+    },
+    "jwt_weak": {
+        "cwe": "CWE-347", "severity": "high", "title": "JWT Not Properly Verified",
+        "desc": "A JSON Web Token is decoded without signature or expiry checks, or the "
+                "'none' algorithm is accepted.",
+        "owner": "Backend / auth", "exposure": ["Accounts", "Data"],
+        "impact": "Anyone can mint or replay a token with arbitrary claims (another user's "
+                  "id, an admin role) and be treated as authenticated.",
+        "fix": [
+            "Always verify the signature with the expected key and an explicit algorithm allow-list.",
+            "Never allow the 'none' algorithm; keep expiry (exp) checking on.",
+            "Use the library's verify/decode-with-key API, not a decode-only helper, for authentication.",
+        ],
+    },
+    "mass_assignment": {
+        "cwe": "CWE-915", "severity": "medium", "title": "Mass Assignment",
+        "desc": "The whole request body is bound onto a data model, or the model guards no fields.",
+        "owner": "Backend / API", "exposure": ["Accounts", "Data"],
+        "impact": "A client can set fields the form never offered, such as role, is_admin, "
+                  "owner_id or balance, escalating privileges or tampering with data.",
+        "fix": [
+            "Bind only an explicit allow-list of fields ($request->validated(), ->only([...]), named fields).",
+            "Declare $fillable on Laravel models instead of an empty $guarded.",
+            "List serializer/form fields explicitly instead of '__all__'.",
+        ],
+    },
     # --- OWASP A10: Mishandling Exceptions (sbvf/sast/rules.py) ---------------
     "error_info_leak": {
         "cwe": "CWE-209", "severity": "medium", "title": "Sensitive Data in Error Message",
