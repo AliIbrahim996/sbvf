@@ -1,4 +1,8 @@
 // Shape of a Finding as returned by the Python SAST API (model.Finding.to_dict).
+/** How sure we are a finding is real: proven (reproduced live), likely (a traced
+ *  source-to-sink flow) or possible (a pattern or heuristic match). */
+export type Confidence = "proven" | "likely" | "possible";
+
 export interface Finding {
   vuln: string;
   file: string;
@@ -9,6 +13,7 @@ export interface Finding {
   code: string;
   message: string;
   severity: "critical" | "high" | "medium" | "low";
+  confidence?: Confidence;
   cwe: string;
   title: string;
   location: string;

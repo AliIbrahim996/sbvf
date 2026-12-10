@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
+import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
 import { ActivityIcon, BackIcon } from "@/components/icons";
@@ -146,6 +147,7 @@ export default function ScanDetail({ params }: { params: { id: string } }) {
     }
   }, [id]);
 
+  const confFilter = useConfidenceFilter();
   const findings: Finding[] = scan?.findings || [];
   const high = findings.filter((f) => f.severity === "high" || f.severity === "critical").length;
   const stack = scan ? Object.values(scan.frameworks || {}).filter(Boolean).join(", ") || "—" : "—";
@@ -222,11 +224,12 @@ export default function ScanDetail({ params }: { params: { id: string } }) {
                 Export PDF
               </button>
             </div>
+            <ConfidenceFilter findings={findings} active={confFilter.active} onToggle={confFilter.toggle} />
             <div className="findings">
               {findings.length === 0 ? (
                 <div className="empty">No vulnerabilities were found in this scan.</div>
               ) : (
-                order.map((origIdx, pos) => (
+                order.filter((i) => confFilter.visible(findings[i])).map((origIdx, pos) => (
                   <FindingCard
                     key={origIdx}
                     finding={findings[origIdx]}

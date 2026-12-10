@@ -25,7 +25,7 @@ from __future__ import annotations
 import hashlib
 from typing import Dict, List
 
-from .model import VULN_INFO
+from .model import VULN_INFO, confidence_of
 
 SARIF_VERSION = "2.1.0"
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -148,7 +148,7 @@ def _result_for(f: Dict, rule_index: Dict[str, int]) -> Dict:
     }
     if vuln in rule_index:
         result["ruleIndex"] = rule_index[vuln]
-    props: Dict = {}
+    props: Dict = {"confidence": confidence_of(f)}
     if f.get("cwe"):
         props["cwe"] = f["cwe"]
     if f.get("framework"):
