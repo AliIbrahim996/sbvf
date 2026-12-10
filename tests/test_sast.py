@@ -3096,9 +3096,16 @@ class TestSSTI(unittest.TestCase):
 
     # --- shared --------------------------------------------------------------
 
-    def test_ssti_is_not_dynamically_confirmable(self):
-        from sbvf.sast.bridge import DYNAMIC_VULNS
-        self.assertNotIn("ssti", DYNAMIC_VULNS)
+    def test_ssti_is_dynamically_confirmable(self):
+        # 5.x added an SSTI oracle (arithmetic-product check), so an SSTI finding
+        # with a recoverable request parameter now becomes a live target.
+        from sbvf.sast.bridge import DYNAMIC_VULNS, derive_endpoints
+        self.assertIn("ssti", DYNAMIC_VULNS)
+        f = {"vuln": "ssti", "method": "GET", "param": "q", "framework": "php-native",
+             "file": "t.php", "line": 1, "location": "t.php:1"}
+        eps, skipped = derive_endpoints([f])
+        self.assertEqual([(e.vuln, e.path, e.param) for e in eps], [("ssti", "/t.php", "q")])
+        self.assertEqual(skipped, [])
 
     def test_ssti_metadata_and_label(self):
         from sbvf.sast.model import INJECTION_CLASSES, VULN_INFO
