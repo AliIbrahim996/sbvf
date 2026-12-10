@@ -128,6 +128,30 @@ GRAMMARS = {
         ],
         "post": ["", "/", "?", "#", "/login"],
     },
+    # Server-side template injection: an arithmetic expression wrapped in the
+    # delimiters of the common template engines. Confirmed when the *product*
+    # (SSTI_PRODUCT in fitness.py) comes back -- the engine evaluated our input as
+    # template code. Arithmetic only: no object traversal, no command execution.
+    # (A separate key: the thesis grammars above are never touched, because adding
+    # an element to them would change every seeded search trajectory.)
+    "ssti": {
+        "pre": ["", "x", " "],
+        "core": [
+            "{{1337*7331}}",        # Jinja2, Twig, Nunjucks, Tornado, Liquid-like
+            "${1337*7331}",         # Mako, FreeMarker, JS template literals, EL
+            "<%= 1337*7331 %>",     # EJS, ERB
+            "<%- 1337*7331 %>",     # EJS (unescaped)
+            "#{1337*7331}",         # Pug / Jade, Ruby interpolation
+            "{1337*7331}",          # Smarty
+            "{{=1337*7331}}",       # doT
+            "@(1337*7331)",         # Razor
+            "*{1337*7331}",         # Thymeleaf selection expression
+            "{{ 1337*7331 }}",
+            "${{1337*7331}}",
+            "[[${1337*7331}]]",     # Thymeleaf inlining
+        ],
+        "post": ["", "x", " "],
+    },
 }
 
 # Character-level transforms used for filter evasion.

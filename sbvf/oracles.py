@@ -166,6 +166,14 @@ class Oracle:
                 self._baseline = self._dispatch("zzz_no_such_value")
             fit, confirmed = F.sqli_fitness(payload, r, self._baseline)
             return self._record(fit, confirmed, r, payload, baseline=self._baseline)
+        if self.vuln == "ssti":
+            r = self._dispatch(payload)
+            # Benign baseline, fetched once: a page that already shows the product
+            # number is not evidence of template evaluation.
+            if self._baseline is None:
+                self._baseline = self._dispatch("zzz_no_such_value")
+            fit, confirmed = F.ssti_fitness(payload, r, self._baseline)
+            return self._record(fit, confirmed, r, payload, baseline=self._baseline)
         if self.vuln == "command_injection":
             if self._baseline_elapsed == 0.0:
                 self._baseline_elapsed = self._dispatch("127.0.0.1").elapsed

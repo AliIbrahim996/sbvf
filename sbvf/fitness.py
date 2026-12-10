@@ -209,3 +209,35 @@ def clickjacking_fitness(headers: dict, framed_ok: bool | None = None) -> tuple[
     if framed_ok is None:            # no browser check: missing header is a strong signal
         return 0.9, True
     return 0.0, False
+
+
+# Server-side template injection. Every SSTI grammar core asks the engine to compute
+# 1337*7331; the product is unlikely to occur on a page by chance and does not occur
+# in the payload text, so a page that merely echoes the input never contains it.
+SSTI_PRODUCT = "9801547"
+# Template-engine error signatures: a strong hint (the input reached the parser)
+# but not proof, so they only raise the gradient.
+_TEMPLATE_ERR_RE = re.compile(
+    r"TemplateSyntaxError|UndefinedError|jinja2|Twig\\Error|Twig_Error|"
+    r"freemarker|Smarty|mako\.exceptions|ejs:\d|Pug:|Handlebars|"
+    r"template.*(?:syntax|parse) error|unexpected (?:token|end of template)",
+    re.IGNORECASE)
+
+
+def ssti_fitness(payload: str, resp, baseline=None) -> tuple[float, bool]:
+    """Server-side template injection fitness.
+
+    confirmed: the product of the injected arithmetic appears in the response and
+    did NOT appear in the benign baseline response (so a page that happens to show
+    that number is not a finding). Reflection of the raw expression is not enough:
+    echoing ``{{1337*7331}}`` back is at most XSS, not template evaluation.
+    """
+    body = resp.body or ""
+    base_body = getattr(baseline, "body", "") or ""
+    if SSTI_PRODUCT in body and SSTI_PRODUCT not in base_body:
+        return 1.0, True
+    if _TEMPLATE_ERR_RE.search(body) and not _TEMPLATE_ERR_RE.search(base_body):
+        return 0.6, False          # the template parser choked on the input
+    if "1337*7331" in body:
+        return 0.3, False          # reflected, but not evaluated in this context
+    return 0.0, False

@@ -28,6 +28,7 @@ from .routes import Route, RouteKey
 _LABEL = {
     "xss": "XSS", "sqli": "SQL injection", "command_injection": "command injection",
     "open_redirect": "open redirect", "idor": "IDOR",
+    "ssti": "template injection (SSTI)",
     "missing_auth": "missing authentication (public endpoint)",
 }
 
