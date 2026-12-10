@@ -1,7 +1,10 @@
 """Static taint analysis for PHP source (native, Yii, Laravel).
 
 PHP has no parser in the Python standard library, so this module implements a
-pragmatic, quote-aware lexer: it strips comments (preserving line numbers),
+pragmatic, quote-aware lexer; when the optional ``php`` extra is installed,
+:mod:`sbvf.sast.php_ast` supplies function boundaries, parameters and call
+arguments from the tree-sitter grammar instead (improvement 4.3). The lexer
+strips comments (preserving line numbers),
 splits the source into statements while respecting string literals and heredocs,
 and tracks tainted variables across assignments. A statement that pushes an
 unsanitized tainted value into a dangerous sink (SQL query, echo, shell command,
@@ -18,6 +21,7 @@ from __future__ import annotations
 import re
 from typing import Callable, List, Optional, Tuple
 
+from . import php_ast
 from .model import INJECTION_CLASSES, Finding
 
 
@@ -104,6 +108,25 @@ _PHP_IDOR_GUARD = re.compile(
     r"auth\(\)\s*->|Auth::|\$request->user\(|->where\(\s*['\"](?:user_id|owner_id|owner|user)['\"]|"
     r"\bpolicy\b|->authorize\(|Gate::|->can\(|->middleware\(|->user_id\b")
 
+# Which argument of a call-style sink carries the dangerous value (4.3). Only that
+# argument is checked, so a tainted connection handle or a bound-parameter array
+# (``DB::select("... ?", [$_GET['id']])``) is not mistaken for an injected query.
+# A callable picks the index from the argument count; a sink not listed here is
+# checked across its whole argument list, as before.
+def _pg_query_arg(n: int) -> int:
+    return 1 if n >= 2 else 0          # pg_query([$conn,] $query)
+
+
+SINK_ARG = {
+    "mysqli_query": 1, "mysql_query": 0, "pg_query": _pg_query_arg,
+    "query": 0, "exec": 0, "prepare": 0, "createcommand": 0,
+    "select": 0, "statement": 0, "insert": 0, "update": 0, "raw": 0,
+    "whereraw": 0, "selectraw": 0, "orderbyraw": 0, "havingraw": 0,
+    "system": 0, "shell_exec": 0, "passthru": 0, "popen": 0, "proc_open": 0,
+    "eval": 0, "assert": 0,
+}
+
+
 # A concrete superglobal access, used to recover the request parameter + method
 # (e.g. $_GET['id'] -> param "id", method "GET") so the dynamic search can target it.
 SUPERGLOBAL_KEY = re.compile(
@@ -138,6 +161,9 @@ class PhpAnalyzer:
         self._rel = rel_path
         self._lines = source.splitlines()
         self._on_source = on_source
+        # Structural facts from tree-sitter when available (4.3); None -> lexer.
+        self._tree = None if rel_path.endswith(".blade.php") else php_ast.parse(source)
+        self.parser_used = "treesitter" if self._tree is not None else "lexer"
         tainted = {}            # "$var" -> source description
         self._sanitized = {}    # "$var" -> frozenset of classes it is already safe for
         self._origin = {}       # "$var" -> (param, method) of its originating input
@@ -215,6 +241,8 @@ class PhpAnalyzer:
 
     def _extract_functions(self, source: str):
         """{name: (params, body_text)} for each user-defined PHP function."""
+        if getattr(self, "_tree", None) is not None:
+            return {f.name: (f.params, f.body) for f in self._tree.functions()}
         funcs = {}
         for m in re.finditer(r"function\s+(\w+)\s*\(([^)]*)\)[^{;]*\{", source):
             params = [pm.group(1) for pm in re.finditer(r"(\$\w+)", m.group(2))]
@@ -320,6 +348,27 @@ class PhpAnalyzer:
             args.append("".join(buf).strip())
         return args
 
+    def _call_args(self, region: str):
+        """Argument texts of a ``(...)`` region: the real grammar when tree-sitter
+        is on, else the quote/paren-aware splitter."""
+        if getattr(self, "_tree", None) is not None:
+            args = php_ast.split_args(region)
+            if args is not None:
+                return args
+        inner = region[1:-1] if region.endswith(")") else region[1:]
+        return self._split_args(inner)
+
+    def _sink_arg(self, region: str, sink: str) -> str:
+        """Narrow a call sink's argument region to the dangerous argument (4.3).
+        Falls back to the whole region for an unlisted sink, a non-call form, or
+        too few arguments."""
+        pick = SINK_ARG.get(re.sub(r"^.*(?:->|::)", "", sink).strip().lower())
+        if pick is None or not region.startswith("("):
+            return region
+        args = self._call_args(region)
+        idx = pick(len(args)) if callable(pick) else pick
+        return args[idx] if idx < len(args) else region
+
     def _check_helper_sinks(self, line, stmt, live, findings):
         """4.2: a call to a local helper that funnels a parameter into a sink."""
         if stmt.lstrip().startswith("function"):
@@ -331,7 +380,7 @@ class PhpAnalyzer:
             open_idx = stmt.find("(", m.start())
             if open_idx == -1:
                 continue
-            args = self._split_args(self._arg_region(stmt, open_idx)[1:-1])
+            args = self._call_args(self._arg_region(stmt, open_idx))
             for pname, vuln in s["sink_params"]:
                 try:
                     idx = s["params"].index(pname)
@@ -395,6 +444,9 @@ class PhpAnalyzer:
     def _compute_guard_ranges(self, source: str):
         """[(start_line, end_line, guarded_bool)] for each PHP function body, so an
         ownership/authz check in one method does not suppress IDOR in another."""
+        if getattr(self, "_tree", None) is not None:
+            return [(f.start_line, f.end_line, bool(_PHP_IDOR_GUARD.search(f.span)))
+                    for f in self._tree.functions()]
         ranges = []
         for m in re.finditer(r"function\s+\w+\s*\([^)]*\)[^{;]*\{", source):
             depth, i, n = 0, m.end() - 1, len(source)
@@ -415,6 +467,8 @@ class PhpAnalyzer:
 
     def _compute_func_ranges(self, source: str):
         """[(name, start_line, end_line)] for each PHP function/method body."""
+        if getattr(self, "_tree", None) is not None:
+            return [(f.name, f.start_line, f.end_line) for f in self._tree.functions()]
         ranges = []
         for m in re.finditer(r"function\s+(\w+)\s*\([^)]*\)[^{;]*\{", source):
             depth, i, n = 0, m.end() - 1, len(source)
@@ -612,7 +666,7 @@ class PhpAnalyzer:
         # SQL injection
         m = SQLI_SINKS.search(stmt)
         if m:
-            region = self._region_after(stmt, m)
+            region = self._sink_arg(self._region_after(stmt, m), m.group(0).strip("( "))
             src = self._taint_in(region, tainted, "sqli")
             if src and self._is_dynamic(region):
                 return self._emit(findings, "sqli", line, m.group(0).strip("("),
@@ -621,7 +675,7 @@ class PhpAnalyzer:
         # Command injection
         m = CMD_SINKS.search(stmt)
         if m:
-            region = self._region_after(stmt, m)
+            region = self._sink_arg(self._region_after(stmt, m), m.group(1))
             src = self._taint_in(region, tainted, "command_injection")
             if src:
                 return self._emit(findings, "command_injection", line,
@@ -630,7 +684,7 @@ class PhpAnalyzer:
         # Code injection
         m = CODE_SINKS.search(stmt)
         if m:
-            region = self._region_after(stmt, m)
+            region = self._sink_arg(self._region_after(stmt, m), m.group(1))
             src = self._taint_in(region, tainted, "code_injection")
             if src:
                 return self._emit(findings, "code_injection", line, m.group(1),
