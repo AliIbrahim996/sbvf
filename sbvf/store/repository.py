@@ -62,12 +62,14 @@ def save_scan(result: Dict, *, target: str = "", scan_type: str = "sample",
                 )
                 scan_id = cur.fetchone()[0]
 
-                cols = ["scan_id", "idx", "exposure", "fix"] + [c for c, _ in _FINDING_COLS]
+                cols = (["scan_id", "idx", "exposure", "fix", "dynamic"]
+                        + [c for c, _ in _FINDING_COLS])
                 placeholders = ",".join(["%s"] * len(cols))
                 sql = f"INSERT INTO findings ({','.join(cols)}) VALUES ({placeholders})"
                 rows = []
                 for i, f in enumerate(findings):
-                    row = [scan_id, i, _jsonb(f.get("exposure", [])), _jsonb(f.get("fix", []))]
+                    row = [scan_id, i, _jsonb(f.get("exposure", [])), _jsonb(f.get("fix", [])),
+                           _jsonb(f.get("dynamic") or {})]
                     row += [f.get(key) for _, key in _FINDING_COLS]
                     rows.append(row)
                 if rows:
@@ -147,17 +149,19 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
             cur.execute(
                 """SELECT vuln, cwe, severity, title, file, line, col, sink, source,
                           param, method, function, framework, rule, code, message,
-                          how_in, impact, owner, action, exposure, fix
+                          how_in, impact, owner, action, exposure, fix, dynamic
                    FROM findings WHERE scan_id = %s ORDER BY idx""", (scan_id,))
             names = ["vuln", "cwe", "severity", "title", "file", "line", "column", "sink",
                      "source", "param", "method", "function", "framework", "rule", "code",
-                     "message", "how_in", "impact", "owner", "action", "exposure", "fix"]
+                     "message", "how_in", "impact", "owner", "action", "exposure", "fix",
+                     "dynamic"]
             findings = []
             for fr in cur.fetchall():
                 d = dict(zip(names, fr))
                 d["location"] = f"{d['file']}:{d['line']}" if d.get("file") else ""
-                # Derived from the stored rule id; live confirmation (proven) is not
-                # persisted yet, so a reloaded scan shows likely/possible only.
+                if not d.get("dynamic"):
+                    d.pop("dynamic", None)     # keep the API shape when not confirmed
+                # proven when the stored evidence says so, else derived from the rule
                 d["confidence"] = confidence_of(d)
                 findings.append(d)
             scan["findings"] = findings

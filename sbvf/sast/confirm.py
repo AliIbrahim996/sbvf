@@ -68,6 +68,7 @@ def confirm_findings(findings: List[dict], base_url: str, *,
     from ..oracles import Target
     from ..oracles import Oracle
     from ..algorithms import ALGORITHMS
+    from ..proof import build_proof
 
     algo = ALGORITHMS.get(algorithm) or ALGORITHMS["GA"]
 
@@ -103,10 +104,13 @@ def confirm_findings(findings: List[dict], base_url: str, *,
                 step("confirm", f"   could not test {label} at {e.path}{where}: {exc}")
                 continue
             if res.confirmed:
-                checks.append({
+                check = {
                     "vuln": e.vuln, "path": e.path, "param": e.param,
                     "method": e.method, "where": e.where, "algorithm": res.algorithm,
-                    "evals": res.evals_to_first, "payload": res.best_payload})
+                    "evals": res.evals_to_first, "payload": res.best_payload}
+                if o.proof:                     # the exchange that proved it
+                    check["proof"] = build_proof(e.vuln, o.proof, param=e.param)
+                checks.append(check)
                 step("confirm", f"   CONFIRMED {label}: {e.method} {e.path}{where} "
                                 f"in {res.evals_to_first} request(s)")
             else:
