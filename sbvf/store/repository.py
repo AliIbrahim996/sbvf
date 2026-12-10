@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from sbvf.sast.model import confidence_of
+
 from . import db
 
 _SEARCH_WORD = re.compile(r"[A-Za-z0-9]+")
@@ -154,6 +156,9 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
             for fr in cur.fetchall():
                 d = dict(zip(names, fr))
                 d["location"] = f"{d['file']}:{d['line']}" if d.get("file") else ""
+                # Derived from the stored rule id; live confirmation (proven) is not
+                # persisted yet, so a reloaded scan shows likely/possible only.
+                d["confidence"] = confidence_of(d)
                 findings.append(d)
             scan["findings"] = findings
             return scan

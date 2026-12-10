@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
+import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
 import { exportPdf } from "@/lib/pdf";
@@ -37,6 +38,7 @@ export default function ScanPage() {
   const esRef = useRef<EventSource | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
 
+  const confFilter = useConfidenceFilter();
   const highCount = findings.filter((f) => f.severity === "high" || f.severity === "critical").length;
 
   useEffect(() => () => esRef.current?.close(), []);
@@ -323,11 +325,12 @@ export default function ScanPage() {
           Each finding opens to show <b className="k-in">how it got in</b>,{" "}
           <b className="k-imp">business impact</b>, and <b className="k-fix">how to close it</b>.
         </p>
+        <ConfidenceFilter findings={findings} active={confFilter.active} onToggle={confFilter.toggle} />
         <div className="findings">
           {findings.length === 0 ? (
             <div className="empty">No scan yet. Press Scan to analyze the source code.</div>
           ) : (
-            findings.map((f, i) => <FindingCard key={i} finding={f} defaultOpen={i === 0} />)
+            findings.filter(confFilter.visible).map((f, i) => <FindingCard key={i} finding={f} defaultOpen={i === 0} />)
           )}
         </div>
       </div>

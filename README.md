@@ -145,6 +145,36 @@ python -m sbvf.scan_code path/to/project --sarif results.sarif   # GitHub code s
 python -m sbvf.scan_code https://github.com/user/project
 ```
 
+#### Confidence levels (proven / likely / possible)
+
+Every finding carries one of three labels, so a first scan is not buried in noise:
+
+| Label | Meaning | Where it comes from |
+|---|---|---|
+| **Proven** | Reproduced against the running app | a live confirmation succeeded (the dashboard's "Confirm live" option) |
+| **Likely** | A source-to-sink flow was traced in the code | a taint finding (SQLi, XSS, command injection, IDOR, ...) |
+| **Possible** | A pattern or heuristic match; verify before acting | a rule finding (misconfiguration, crypto, hard-coded secrets, dependency manifests) |
+
+The label is part of every finding (`confidence`), the scan counts (`by_confidence`),
+the SARIF output (`properties.confidence`) and the CLI summary. It is **not** part of the
+finding's fingerprint, so a finding that is later confirmed keeps its identity and just
+upgrades (baselines and de-duplication are unaffected).
+
+```bash
+python -m sbvf.scan_code path/to/project                          # everything (default)
+python -m sbvf.scan_code path/to/project --min-confidence likely  # proven + likely only
+```
+
+The dashboard shows a badge on each finding and filter chips with counts. It **defaults to
+Proven + Likely**, and always says how many findings the filter is hiding ("Showing 32 of
+57 - 25 hidden by the filter"), so nothing disappears silently. The CLI default stays
+"show everything" so existing exit-code and CI behaviour does not change.
+
+Judgement calls worth knowing: hard-coded secrets are *possible* (a pattern match, even
+though the literal is certain), and IDOR is *likely* (a traced flow, though the missing
+ownership check is a negative inference). Proven is not persisted yet: a scan reloaded from
+history shows likely/possible, because live-confirmation evidence is not stored today.
+
 #### SARIF output (GitHub code scanning / GitLab SAST)
 
 `--sarif FILE` writes a **SARIF 2.1.0** log so findings surface as inline
