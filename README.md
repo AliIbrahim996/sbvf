@@ -247,6 +247,61 @@ mode compose: `--baseline b.json --diff origin/main` reports findings that are
 both new since the baseline and on changed lines. The exit code still reflects
 the findings that remain after filtering, so CI gates on regressions only.
 
+#### Pull/merge request review bot (GitHub and GitLab)
+
+`sbvf-review` comments on a pull or merge request with **only the new findings**: one
+inline comment per finding on a changed line, plus a single summary comment that is
+**edited in place** on every push. Re-running never duplicates a comment (each carries
+a hidden fingerprint marker, so a finding that merely moved lines is still recognised).
+It is the glue over diff mode, baseline mode and the finding fingerprint, with no new
+dependency (stdlib HTTP only).
+
+```bash
+python -m sbvf.review_bot . --base origin/main --dry-run     # preview locally, post nothing
+sbvf-review . --fail-on high                                 # in CI
+```
+
+It defaults to **comment-only**; `--fail-on high` (or `medium` / `low` / `critical`)
+also fails the job while a new finding at or above that severity remains. Other flags:
+`--baseline FILE` (also suppress known findings), `--max-inline N` (default 25; the
+rest are listed in the summary), `--diff-by file`, `--require-post`.
+
+**GitHub** — use the composite action (needs `fetch-depth: 0` and `pull-requests: write`):
+
+```yaml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  sbvf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.sha }}" }
+      - uses: AliIbrahim996/sbvf@main        # pin a tag/commit in real use
+        with: { fail-on: high }
+```
+
+**GitLab, including self-hosted** — include or copy [`templates/gitlab-ci.yml`](templates/gitlab-ci.yml).
+The API base comes from `CI_API_V4_URL`, so no extra setup is needed for a self-managed
+instance. Create a **project access token with the `api` scope** and store it as the
+masked variable `SBVF_GITLAB_TOKEN` (the built-in job token usually cannot comment).
+Merge-request pipelines must use `GIT_DEPTH: "0"`.
+
+Behaviour worth knowing:
+- An inline comment on a line the platform does not consider part of the diff is
+  refused (GitHub 422, GitLab 400); that finding moves to the summary instead of
+  failing the run. Findings beyond `--max-inline` go there too.
+- On a fork pull request GitHub gives a read-only token, so posting fails: the bot warns
+  and prints the findings in the job log, and the build is **not** failed unless you
+  pass `--require-post`. A missing token is a configuration error (exit 2).
+- Tokens are read from the environment only (`SBVF_GITHUB_TOKEN` / `GITHUB_TOKEN`,
+  `SBVF_GITLAB_TOKEN`), sent only in a request header, and never printed; redirects are
+  refused so a header cannot be forwarded to another host.
+- Findings that were fixed are not auto-resolved yet, and two identical flows on
+  different lines share one fingerprint, so only the first is annotated.
+- Do not enable the bot on this repository's own CI: `testbed/` is deliberately
+  vulnerable and any change touching it would be flooded with comments.
+
 The target is **either a local folder or a remote repository URL**. Remote
 repositories must be public and hosted on **GitHub, GitLab or Bitbucket**
 (`https://` only; other hosts, SSH, credentials and ports are rejected). They
@@ -433,6 +488,26 @@ measure "no regressions on known cases", not generalisation — the harness is m
 to be re-run on larger external corpora. Rule-based samples (crypto, deserialization,
 misconfiguration, error handling, supply chain) use section headers rather than
 per-line markers and are reported separately by the tool.
+
+#### CI recall gate
+
+A pull request that makes detection worse should fail the build. The
+[`recall-gate` workflow](.github/workflows/recall-gate.yml) runs two offline checks (no
+clone, no network) on every PR and on `main`:
+
+1. the **detection probe**, [`tests/test_probe.py`](tests/test_probe.py): five end-to-end
+   cases a buyer demo would try (a wrong-class sanitizer, injection through a helper, a
+   PHP helper with the connection first, a Flask query parameter, a Laravel
+   `$request->input()`), plus safe-twin controls so "found everything" cannot be bought by
+   flagging everything;
+2. the **labelled benchmark** against the floors in [`benchmarks/gate.json`](benchmarks/gate.json)
+   (recall 1.00, precision 0.95): `python -m sbvf.sast.benchmark --gate benchmarks/gate.json`.
+   On a miss it exits 1 and names each missed or spurious finding. It also fails if nothing
+   was scored, so a wrong samples directory cannot pass vacuously.
+
+The measured numbers go to the job summary and a downloadable report. Changing a floor is
+a deliberate, reviewed edit to `gate.json`. The third-party benchmark below needs a network
+clone, so it is run by hand rather than gated.
 
 ### Third-party benchmark (independent apps)
 
