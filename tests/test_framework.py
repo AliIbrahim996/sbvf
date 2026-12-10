@@ -161,6 +161,39 @@ class TestIntegration(unittest.TestCase):
         o = Oracle(t, "/xss/reflect_raw", "q", "xss")
         res = ALGORITHMS["GA"](o, budget=200, seed=0)
         self.assertTrue(res.confirmed)
+        # proof-of-exploit pack: the exchange that confirmed it, ready to replay
+        from sbvf.proof import build_proof
+        p = build_proof("xss", o.proof, param="q")
+        self.assertEqual(p["status"], 200)
+        self.assertIn("/xss/reflect_raw", p["curl"])
+        self.assertIn(str(o.proof["payload"]), p["evidence"])
+        self.assertRegex(p["timestamp"], r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")
+
+    def test_sqli_proof_carries_the_baseline(self):
+        o = Oracle(Target(self.base), "/sqli/error", "name", "sqli")
+        self.assertTrue(ALGORITHMS["CS"](o, budget=200, seed=0).confirmed)
+        from sbvf.proof import build_proof
+        p = build_proof("sqli", o.proof, param="name")
+        self.assertIn("baseline", p)
+        self.assertIn("length", p)
+
+    def test_proof_pins_the_first_confirmation_and_redacts_cookies(self):
+        class _Ind:
+            def __init__(self, text):
+                self.text = text
+
+            def render(self):
+                return self.text
+        o = Oracle(Target(self.base, cookies={"sess": "sess-placeholder"}),
+                   "/xss/reflect_raw", "q", "xss")
+        self.assertTrue(o.evaluate(_Ind("<script>alert(1)</script>"))[1])
+        self.assertTrue(o.evaluate(_Ind("<img src=x onerror=alert(1)>"))[1])
+        self.assertEqual(o.proof["payload"], "<script>alert(1)</script>")    # never overwritten
+        self.assertIn("Cookie", o.proof["resp"].request["headers"])          # captured as sent
+        from sbvf.proof import build_proof
+        p = build_proof("xss", o.proof, param="q")
+        self.assertNotIn("sess-placeholder", repr(p))
+        self.assertIn("sess=<redacted>", p["curl"])
 
     def test_no_false_positive_on_safe_xss(self):
         t = Target(self.base)
@@ -339,6 +372,13 @@ class TestLiveConfirmation(unittest.TestCase):
         idor = next(c for c in f["dynamic"]["checks"] if c["vuln"] == "idor")
         self.assertEqual(idor["where"], "path")
         self.assertEqual(idor["payload"], "2")
+        # every confirmed check carries a proof; the low-priv token is redacted
+        for c in f["dynamic"]["checks"]:
+            self.assertIn("proof", c)
+            self.assertEqual(c["proof"]["status"], 200)
+            self.assertIn("/orders/", c["proof"]["curl"])
+        self.assertIn("owner=", idor["proof"]["evidence"])
+        self.assertIn("token=<redacted>", idor["proof"]["curl"])
 
     def test_code_level_finding_gets_no_confirmation(self):
         # A weak-crypto finding has no HTTP signal, so confirmation leaves it alone.
@@ -347,6 +387,83 @@ class TestLiveConfirmation(unittest.TestCase):
         self.assertTrue(all("dynamic" not in f for f in res["findings"]))
         # ...so it never becomes "proven": a pattern rule stays "possible"
         self.assertTrue(all(f["confidence"] == "possible" for f in res["findings"]))
+
+
+class TestProofPack(unittest.TestCase):
+    """The proof builder (sbvf/proof.py): shell-safe, redacted, minimal."""
+
+    HOSTILE = "x'; $(touch pwned) \"`id`\" @/etc/passwd"
+
+    def _resp(self, request, body="", status=200, headers=None, elapsed=0.05):
+        from sbvf.oracles import Resp
+        return Resp(status, body, headers or {}, elapsed, request)
+
+    def test_curl_round_trips_a_hostile_payload_exactly(self):
+        import shlex
+        import urllib.parse
+        from sbvf.proof import curl_command
+        for method, req in (
+                ("GET", {"method": "GET", "headers": {}, "body": None,
+                         "url": "http://127.0.0.1:1/q?" + urllib.parse.urlencode({"q": self.HOSTILE})}),
+                ("POST", {"method": "POST", "url": "http://127.0.0.1:1/q", "headers": {},
+                          "body": urllib.parse.urlencode({"q": self.HOSTILE})})):
+            argv = shlex.split(curl_command(req, keep="q"))
+            self.assertEqual(argv[:4], ["curl", "-i", "-X", method])
+            if method == "GET":
+                got = urllib.parse.parse_qs(urllib.parse.urlsplit(argv[-1]).query)["q"][0]
+            else:
+                self.assertIn("--data-raw", argv)        # never --data: '@' would read a file
+                got = urllib.parse.parse_qs(argv[argv.index("--data-raw") + 1])["q"][0]
+            self.assertEqual(got, self.HOSTILE)
+
+    def test_credentials_are_redacted_but_names_and_payload_kept(self):
+        from sbvf.proof import curl_command
+        cmd = curl_command({"method": "GET", "body": None,
+                            "url": "http://127.0.0.1:1/a?session_id=s-value&q=payload",
+                            "headers": {"Cookie": "sid=sess-placeholder; theme=dark",
+                                        "Authorization": "Bearer auth-placeholder"}}, keep="q")
+        for secret in ("sess-placeholder", "auth-placeholder", "s-value"):
+            self.assertNotIn(secret, cmd)
+        self.assertIn("sid=<redacted>", cmd)
+        self.assertIn("session_id=<redacted>", cmd)
+        self.assertIn("q=payload", cmd)
+
+    def test_injected_parameter_is_never_redacted(self):
+        from sbvf.proof import redact_pairs
+        self.assertEqual(redact_pairs("token=abc", keep="token"), "token=abc")
+        self.assertEqual(redact_pairs("token=abc"), "token=<redacted>")
+
+    def test_excerpt_is_capped_and_centred_on_the_payload(self):
+        from sbvf.proof import excerpt
+        self.assertEqual(excerpt("short", "x"), "short")
+        body = "a" * 2000 + "PAYLOAD" + "b" * 2000
+        ex = excerpt(body, "PAYLOAD", limit=100)
+        self.assertIn("PAYLOAD", ex)
+        self.assertTrue(ex.startswith("…") and ex.endswith("…"))
+        self.assertLessEqual(len(ex), 102)
+        self.assertEqual(len(excerpt("z" * 900, "absent", limit=100)), 101)
+
+    def test_per_class_fields_and_timestamp(self):
+        from datetime import datetime, timezone
+        from sbvf.proof import build_proof
+        req = {"method": "GET", "url": "http://127.0.0.1:1/r?next=evil", "headers": {}, "body": None}
+        when = datetime(2026, 12, 10, 8, 0, 0, tzinfo=timezone.utc)
+        redir = build_proof("open_redirect", {"resp": self._resp(req, status=302,
+                            headers={"Location": "https://evil.example"}), "payload": "evil"}, now=when)
+        self.assertEqual(redir["location"], "https://evil.example")
+        self.assertEqual(redir["timestamp"], "2026-12-10T08:00:00Z")
+        cmd = build_proof("command_injection", {"resp": self._resp(req, elapsed=3.2),
+                          "payload": "x", "baseline": 0.01})
+        self.assertEqual((cmd["elapsed_ms"], cmd["baseline_ms"]), (3200, 10))
+        click = build_proof("clickjacking", {"resp": self._resp(req, body="<html>"), "payload": ""})
+        self.assertIn("X-Frame-Options: absent", click["evidence"])
+
+    def test_response_headers_are_not_stored(self):
+        from sbvf.proof import build_proof
+        req = {"method": "GET", "url": "http://127.0.0.1:1/", "headers": {}, "body": None}
+        p = build_proof("xss", {"resp": self._resp(req, body="<p>x</p>",
+                        headers={"Set-Cookie": "sid=sess-placeholder"}), "payload": "x"})
+        self.assertNotIn("sess-placeholder", repr(p))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Assessment, Finding, RankItem } from "@/lib/types";
 import { CONFIDENCE_HELP, CONFIDENCE_LABEL, confidenceOf } from "@/lib/confidence";
 import { DetectionPath } from "./DetectionPath";
+import { ProofPanel } from "./ProofPanel";
 
 const IconIn = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -86,6 +87,7 @@ export function FindingCard({
       {open && (
         <div className="fbody">
           <DetectionPath finding={f} />
+          <ProofPanel finding={f} />
           <section className="panel">
             <div className="eyebrow">
               <IconIn /> How it got in

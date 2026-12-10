@@ -31,6 +31,23 @@ export interface Finding {
 }
 
 /** Result of live-confirming a finding against a running app (optional). */
+/** Evidence that a live probe reproduced a finding (sbvf/proof.py). The curl line
+ *  is POSIX shell, every argument quoted, with cookie/credential values redacted. */
+export interface ProofPack {
+  curl: string;
+  method: string;
+  url: string;
+  status: number;
+  why: string;
+  evidence: string;
+  elapsed_ms: number;
+  timestamp: string;
+  location?: string;
+  baseline_ms?: number;
+  baseline?: { status: number; length: number };
+  length?: number;
+}
+
 export interface DynamicCheck {
   vuln: string;
   path: string;
@@ -40,6 +57,7 @@ export interface DynamicCheck {
   algorithm: string;
   evals: number | null;
   payload: string;
+  proof?: ProofPack;
 }
 export interface DynamicConfirmation {
   confirmed: boolean;

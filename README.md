@@ -172,8 +172,36 @@ Proven + Likely**, and always says how many findings the filter is hiding ("Show
 
 Judgement calls worth knowing: hard-coded secrets are *possible* (a pattern match, even
 though the literal is certain), and IDOR is *likely* (a traced flow, though the missing
-ownership check is a negative inference). Proven is not persisted yet: a scan reloaded from
-history shows likely/possible, because live-confirmation evidence is not stored today.
+ownership check is a negative inference). A proven finding keeps its label and its evidence when the
+scan is reloaded from history (see the proof-of-exploit pack below).
+
+#### Proof of exploit (live-confirmed findings)
+
+When live confirmation reproduces a finding against the running app (the dashboard's
+"Confirm live" option), SBVF keeps the exchange that proved it and attaches a **proof
+pack** to that check:
+
+- the exact request as a **copy-pasteable `curl` command** (POSIX shell syntax);
+- the HTTP **status** and a **response excerpt** (at most 500 characters, centred on the
+  payload), plus per class: the redirect `Location`, the timing against a benign
+  **baseline** for command injection, or the baseline status/length for SQL injection;
+- **why** that response proves the vulnerability, and a UTC **timestamp**.
+
+It is shown in the finding card (with a "Copy curl" button), included in the PDF export,
+summarised in SARIF (`properties.proof`: curl, status, reason, timestamp, without the
+excerpt) and **stored with the scan**, so a proven finding stays proven in history.
+
+Safety rules applied in one place ([`sbvf/proof.py`](sbvf/proof.py)):
+- every curl argument is shell-quoted and the body uses `--data-raw`, so pasting the
+  command runs curl, never the attack payload;
+- cookie and `Authorization` values, and query/body fields named like credentials (token,
+  session, key, secret, password), are shown as `<redacted>`: add your own session to
+  replay. Response headers are not stored (except `Location`);
+- the evidence is rendered as text everywhere, never as HTML.
+
+The excerpt is the target's own response: for IDOR it is another user's record. Proof packs
+are stored and exported like the findings themselves, so treat them with the same care. A
+headless-browser screenshot for XSS is not included yet.
 
 #### SARIF output (GitHub code scanning / GitLab SAST)
 
