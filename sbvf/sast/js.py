@@ -558,6 +558,13 @@ _CODE = re.compile(
     r"\bnew\s+vm\s*\.\s*(Script)\s*\(|"
     r"\b(?:mathjs|math)\s*\.\s*(eval|evaluate)\s*\(|"                 # math.js expression RCE
     r"\b(?:serialize|nodeSerialize|serializer)\s*\.\s*(unserialize)\s*\(")  # node-serialize RCE
+# Server-side template injection (4.6): engines compiling their FIRST argument as
+# template source. res.render(view, data) is not here: its first argument names a
+# view file and the request data is only context.
+_SSTI = re.compile(
+    r"(?<![\w$.])((?:ejs|pug|jade|Handlebars|handlebars|hbs|doT|dot|_|lodash|swig|eta)"
+    r"\s*\.\s*(?:render|compile|template))\s*\(|"
+    r"(?<![\w$])([\w$]+\s*\.\s*renderString)\s*\(")          # nunjucks env.renderString
 _PATH = re.compile(
     r"\b(?:fs|fsp|fse|fs\s*\.\s*promises)\s*\.\s*(readFile|readFileSync|createReadStream|"
     r"writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|readdir|readdirSync|"
@@ -974,6 +981,11 @@ class JsAnalyzer:
             src = self._taint_in(region, sc)
             if src:
                 return emit("code_injection", m, self._sink_name(m), src, region)
+        for m in _SSTI.finditer(t):                                   # template injection
+            region, args = args_of(m)
+            src = self._taint_in(args[0], sc) if args else None
+            if src:
+                return emit("ssti", m, re.sub(r"\s+", "", m.group(1) or m.group(2)), src, args[0])
         for m in _PATH.finditer(t):                                   # path traversal
             region, args = args_of(m)
             if m.group(2) and re.search(r"\broot\s*:", region):

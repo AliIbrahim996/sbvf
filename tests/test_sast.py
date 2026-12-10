@@ -2994,5 +2994,125 @@ class TestRules46(unittest.TestCase):
         self.assertEqual(_class_of("SQL injection"), "sqli")
 
 
+class TestSSTI(unittest.TestCase):
+    """Improvement 4.6: server-side template injection as a taint class. Only the
+    template-SOURCE argument is a sink; user data passed as context is not."""
+
+    def _py(self, src):
+        return [(f.vuln, f.sink) for f in
+                PythonAnalyzer("flask").analyze("a.py", textwrap.dedent(src))]
+
+    def _js(self, src):
+        return [(f.vuln, f.sink) for f in
+                JsAnalyzer("express").analyze("a.js", textwrap.dedent(src))]
+
+    def _php(self, src):
+        return [(f.vuln, f.sink) for f in
+                PhpAnalyzer("php-native").analyze("a.php", textwrap.dedent(src))]
+
+    # --- Python --------------------------------------------------------------
+
+    def test_python_template_source_from_request(self):
+        got = self._py("""
+            from flask import request, render_template_string
+            from jinja2 import Environment, Template as T
+            def a():
+                return render_template_string(request.args["t"])
+            def b():
+                return T(request.form["t"]).render()
+            def c():
+                return Environment().from_string(request.args["t"]).render()
+        """)
+        self.assertEqual([v for v, _ in got], ["ssti", "ssti", "ssti"])
+        self.assertEqual(got[1][1], "T")
+
+    def test_python_context_values_and_string_template_are_clean(self):
+        got = self._py("""
+            from string import Template
+            from flask import request, render_template_string
+            def a():
+                return render_template_string("Hi {{n}}", n=request.args["n"])
+            def b():
+                return Template(request.args["t"]).substitute()
+        """)
+        self.assertNotIn("ssti", [v for v, _ in got])
+
+    def test_python_universal_sanitizer_still_universal(self):
+        # "ssti" joined INJECTION_CLASSES; an int() cast must stay a full sanitizer.
+        got = self._py("""
+            from flask import request, render_template_string
+            def a():
+                n = int(request.args["n"])
+                return render_template_string("x" + str(n))
+        """)
+        self.assertEqual(got, [])
+
+    # --- JavaScript ----------------------------------------------------------
+
+    def test_js_engines_compile_request_source(self):
+        got = self._js("""
+            const express = require('express');
+            const app = express();
+            app.get('/a', (req, res) => { const o = ejs.render(req.query.t, {}); res.json({o}); });
+            app.get('/b', (req, res) => { const f = pug.compile(req.body.src); res.json({}); });
+            app.get('/c', (req, res) => { const f = Handlebars.compile(req.query.t); res.json({}); });
+            app.get('/d', (req, res) => { const o = env.renderString(req.query.t, {}); res.json({o}); });
+            app.get('/e', (req, res) => { const f = _.template(req.query.t); res.json({}); });
+        """)
+        self.assertEqual([v for v, _ in got], ["ssti"] * 5)
+
+    def test_js_render_with_context_is_not_ssti(self):
+        got = self._js("""
+            const express = require('express');
+            const app = express();
+            app.get('/a', (req, res) => { res.render('page', { x: req.query.x }); });
+            app.get('/b', (req, res) => { const o = ejs.render('<p><%= x %></p>', { x: req.query.x }); res.json({o}); });
+        """)
+        self.assertNotIn("ssti", [v for v, _ in got])
+
+    # --- PHP -----------------------------------------------------------------
+
+    def test_php_twig_blade_smarty_sources(self):
+        got = self._php("""<?php
+            $t = $_GET['t'];
+            $p = $twig->createTemplate($t);
+            $h = Blade::render($_POST['body'], []);
+            $smarty->display('string:' . $_GET['t']);
+        """)
+        self.assertEqual(got, [("ssti", "createTemplate"), ("ssti", "Blade::render"),
+                               ("ssti", "display")])
+
+    def test_php_file_templates_are_not_ssti(self):
+        got = self._php("""<?php
+            $html = $twig->render('page.twig', ['n' => $_GET['n']]);
+            $smarty->display('index.tpl');
+            $data = Blade::render('<p>{{ $n }}</p>', ['n' => $_GET['n']]);
+        """)
+        self.assertNotIn("ssti", [v for v, _ in got])
+
+    def test_php_ssti_reported_before_echo_xss(self):
+        got = self._php("<?php echo $twig->createTemplate($_GET['t'])->render([]);")
+        self.assertEqual([v for v, _ in got], ["ssti"])
+
+    # --- shared --------------------------------------------------------------
+
+    def test_ssti_is_not_dynamically_confirmable(self):
+        from sbvf.sast.bridge import DYNAMIC_VULNS
+        self.assertNotIn("ssti", DYNAMIC_VULNS)
+
+    def test_ssti_metadata_and_label(self):
+        from sbvf.sast.model import INJECTION_CLASSES, VULN_INFO
+        self.assertIn("ssti", INJECTION_CLASSES)
+        self.assertEqual(VULN_INFO["ssti"]["cwe"], "CWE-1336")
+        f, = PhpAnalyzer("php-native").analyze("a.php", "<?php $twig->createTemplate($_GET['t']);")
+        self.assertEqual(f.confidence, "likely")
+
+    def test_labelled_sample_scores_perfectly(self):
+        from sbvf.sast.benchmark import benchmark_sample
+        r = benchmark_sample(os.path.join(SAMPLES, "ssti"))
+        self.assertEqual(r["expected"], 9)
+        self.assertEqual((r["false_negative"], r["false_positive"]), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

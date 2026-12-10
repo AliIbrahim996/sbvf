@@ -399,6 +399,7 @@ class PythonAnalyzer:
         self._lines = source.splitlines()
         self._rel = rel_path
         self._on_source = on_source
+        self._template_names = _template_class_names(tree)
         findings: List[Finding] = []
 
         # Inter-procedural summaries (improvement 4.2): learn, for every function
@@ -884,6 +885,14 @@ class PythonAnalyzer:
             if src:
                 return self._emit(findings, "code_injection", node, fname, src, scope)
 
+        # Server-side template injection (4.6): user input as the template SOURCE.
+        # Only the first argument is the template; values passed as context
+        # (render_template_string("Hi {{n}}", n=request.args["n"])) are data.
+        if self._is_template_sink(fname, last):
+            src = dyn_tainted(pos[:1], "ssti")
+            if src:
+                return self._emit(findings, "ssti", node, fname, src, scope)
+
         # XSS / HTML response
         if last in ("HttpResponse", "HttpResponseBadRequest", "HTMLResponse",
                     "mark_safe", "Markup", "format_html"):
@@ -940,6 +949,16 @@ class PythonAnalyzer:
                     return self._emit(findings, vuln, node,
                                       f"{fname}() -> {vuln} sink", src, scope)
 
+    def _is_template_sink(self, fname: str, last: str) -> bool:
+        """A call that compiles its first argument as template source."""
+        if last in ("render_template_string", "from_string"):
+            return True
+        if fname in _TEMPLATE_QUALIFIED:
+            return True
+        # A bare Template(...) only when it was imported from a template engine,
+        # so string.Template (plain $-substitution, no code) is never a sink.
+        return fname in getattr(self, "_template_names", ())
+
     def _emit(self, findings, vuln, node, sink, source, scope):
         line = getattr(node, "lineno", 0)
         code = self._lines[line - 1] if 0 < line <= len(self._lines) else ""
@@ -957,3 +976,21 @@ class PythonAnalyzer:
         findings.append(f)
         if self._on_source:
             self._on_source(source, line)
+
+
+# Template engines whose Template class compiles its argument as template source
+# (Jinja2/Mako/Tornado/Django). string.Template is deliberately absent.
+_TEMPLATE_MODULES = ("jinja2", "mako.template", "tornado.template", "django.template")
+_TEMPLATE_QUALIFIED = frozenset(f"{m}.Template" for m in _TEMPLATE_MODULES) | {"template.Template"}
+
+
+def _template_class_names(tree) -> frozenset:
+    """Local names bound to a template engine's Template class by
+    ``from jinja2 import Template [as T]`` (and the Mako/Tornado/Django forms)."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in _TEMPLATE_MODULES:
+            for alias in node.names:
+                if alias.name == "Template":
+                    names.add(alias.asname or alias.name)
+    return frozenset(names)

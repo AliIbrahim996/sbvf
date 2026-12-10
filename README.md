@@ -126,8 +126,21 @@ untrusted user input from sources to dangerous sinks, and reports findings with
 Supported stacks: **PHP** (native, Yii, Laravel), **Python** (native, FastAPI,
 Django, Flask) and **Node.js** (native `http`, Express, NestJS — `.js`/`.ts`). Detected
 classes include SQL injection, XSS, command/code injection, file inclusion, path
-traversal, open redirect, SSRF and **IDOR / broken object-level access control**
-(each mapped to a CWE).
+traversal, open redirect, SSRF, **server-side template injection** and **IDOR /
+broken object-level access control** (each mapped to a CWE).
+
+SSTI (CWE-1336) is reported when request data becomes the template *source*:
+- Flask `render_template_string(...)`, Jinja2/Mako/Tornado `Template(...)` and
+  `Environment().from_string(...)` (`string.Template` excluded);
+- `ejs`/`pug`/`Handlebars`/`lodash`/`doT` `render`/`compile`/`template`, and
+  nunjucks `renderString`;
+- Twig `createTemplate`, Laravel `Blade::render` and Smarty `string:`/`eval:`
+  resources.
+
+Passing user values to a fixed template as context
+(`render_template_string("Hi {{n}}", n=...)`, `res.render(view, data)`,
+`$twig->render('page.twig', [...])`) is not reported. SSTI findings are static
+only; live confirmation does not cover them yet.
 
 Configuration-style weaknesses are found by pattern rules, reported with
 `possible` confidence:
@@ -543,10 +556,10 @@ on their safe counterparts). Reproduce it with:
 py -3.12 -m sbvf.sast.benchmark --json results/sast_benchmark.json
 ```
 
-Current result over the labelled corpus (11 samples, 58 marked lines across PHP
+Current result over the labelled corpus (12 samples, 67 marked lines across PHP
 native/Yii/Laravel, Python native/Django/FastAPI/Flask, Node Express/NestJS, a
-Django IDOR case, and `rules_46` for XXE, JWT, mass assignment and CORS in PHP,
-Python and JS):
+Django IDOR case, `rules_46` for XXE, JWT, mass assignment and CORS, and `ssti`
+for template injection, the last two in PHP, Python and JS):
 
 | metric | value |
 |---|---|
