@@ -45,6 +45,28 @@ jobs:
       - name: Run ${{ matrix.suite }}
         run: python -m tests.${{ matrix.suite }}
 
+  # The PHP analyzer can use tree-sitter (the optional `php` extra). The matrix
+  # above stays dependency-free and so exercises the stdlib lexer; this job
+  # installs the extra and forces the tree-sitter path, so both are covered.
+  php-treesitter:
+    name: py test_sast (tree-sitter PHP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the php extra
+        run: python -m pip install "tree-sitter>=0.23" "tree-sitter-php>=0.23"
+      - name: Run test_sast and test_probe on the tree-sitter path
+        env:
+          SBVF_PHP_PARSER: treesitter
+        run: |
+          python -m tests.test_sast
+          python -m tests.test_probe
+
   frontend-build:
     name: frontend build
     runs-on: ubuntu-latest
