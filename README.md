@@ -49,12 +49,14 @@ The core scanner needs no install — run it straight from a checkout with
 pip install .                 # core scanner, standard library only
 pip install ".[store]"        # + PostgreSQL persistence (psycopg)
 pip install ".[ai]"           # + AI-agents providers (Anthropic, OpenAI)
+pip install ".[php]"          # + tree-sitter PHP grammar (more accurate PHP structure)
 pip install ".[all]"          # everything
 ```
 
 The optional extras match the opt-in layers: `store` is only needed when
 `DATABASE_URL` is configured, and `ai` only when an LLM provider is enabled (the
-local Ollama provider needs neither). Once installed:
+local Ollama provider needs neither), and `php` only for the tree-sitter PHP
+parser described under *PHP parsing* below. Once installed:
 
 ```bash
 sbvf-scan path/to/app --json report.json     # static scan of a source tree
@@ -342,6 +344,29 @@ Besides Django/FastAPI/PHP, stdlib `http.server` apps are understood too
 (`self.path`/`self.headers` as sources, `self.wfile.write` and `Location`
 headers as sinks) — e.g. scanning `https://github.com/stamparm/DSVW` reports
 SQLi, command/code injection, path traversal, XSS and an open redirect.
+
+#### PHP parsing (lexer or tree-sitter)
+
+PHP is analysed by a quote- and heredoc-aware lexer that needs nothing beyond
+the standard library. With the optional `php` extra installed
+(`pip install ".[php]"`), SBVF uses the tree-sitter PHP grammar for the parts a
+lexer can only approximate: where each function and method starts and ends (a
+`"}"` inside a string or comment no longer cuts a body short), its full
+parameter list (typed, by-reference, variadic, and defaults such as
+`$a = array()`), and the arguments of each call. Taint tracking and the reported
+line, sink and code are the same in both modes, so baselines and PR-bot comments
+are unaffected by switching. `SBVF_PHP_PARSER=auto|lexer|treesitter` picks the
+mode (`auto` is the default and uses tree-sitter when installed; `treesitter`
+fails loudly if it is missing). A file the grammar cannot parse cleanly falls
+back to the lexer on its own, and Blade templates always use the lexer.
+
+In both modes, multi-argument sinks are checked only at the argument that
+carries the danger: the query of `mysqli_query($conn, $query)` or
+`pg_query([$conn,] $query)`, the SQL of `DB::select($sql, $bindings)` /
+`whereRaw($sql, $bindings)`, and the command of `exec($cmd, $output)`. A tainted
+connection or a bound-parameter array is no longer reported as injection, and a
+connection argument written with quotes (`$GLOBALS["___mysqli_ston"]`, as in
+DVWA) no longer hides a tainted query.
 
 For Node.js, `sbvf/sast/js.py` is a JS/TS lexer (template literals, regex
 literals, ASI, decorators, block vs object-literal braces) plus a scoped taint

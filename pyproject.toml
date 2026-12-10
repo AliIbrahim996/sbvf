@@ -38,11 +38,19 @@ ai = [
     "anthropic>=0.40",
     "openai>=1.50",
 ]
+# Grammar-accurate PHP structure (sbvf/sast/php_ast.py): function boundaries,
+# parameters and call arguments via tree-sitter. Without it the stdlib lexer runs.
+php = [
+    "tree-sitter>=0.23",
+    "tree-sitter-php>=0.23",
+]
 all = [
     "psycopg[binary]>=3.2",
     "psycopg_pool>=3.2",
     "anthropic>=0.40",
     "openai>=1.50",
+    "tree-sitter>=0.23",
+    "tree-sitter-php>=0.23",
 ]
 
 [project.scripts]

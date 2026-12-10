@@ -487,6 +487,129 @@ class TestInterproceduralPhp(unittest.TestCase):
         self.assertEqual([f for f in self._php(src) if f.vuln == "sqli"], [])
 
 
+from unittest import mock                                    # noqa: E402
+from sbvf.sast import php_ast                                 # noqa: E402
+
+
+def _php_with(mode, src, path="x.php", fw="php-native"):
+    """Analyze *src* with SBVF_PHP_PARSER forced to *mode*; returns (findings, analyzer)."""
+    with mock.patch.dict(os.environ, {"SBVF_PHP_PARSER": mode}):
+        a = PhpAnalyzer(fw)
+        return a.analyze(path, src), a
+
+
+class TestPhpSinkArgPosition(unittest.TestCase):
+    """4.3: only the dangerous argument of a multi-argument sink is checked, so a
+    tainted connection handle or a bound-parameter array is not an injection.
+    Runs on whichever parser is active (lexer in the stdlib CI matrix)."""
+
+    def _php(self, src, fw="php-native"):
+        return PhpAnalyzer(fw).analyze("x.php", src)
+
+    def test_tainted_connection_constant_query_is_clean(self):
+        src = "<?php mysqli_query($_GET['c'], \"SELECT 1\");"
+        self.assertEqual([f for f in self._php(src) if f.vuln == "sqli"], [])
+
+    def test_tainted_query_argument_reported_with_param(self):
+        src = "<?php mysqli_query($conn, \"SELECT * FROM t WHERE id=\" . $_GET['id']);"
+        sq = [f for f in self._php(src) if f.vuln == "sqli"]
+        self.assertEqual(len(sq), 1)
+        self.assertEqual((sq[0].param, sq[0].method), ("id", "GET"))
+
+    def test_laravel_bound_parameters_are_clean(self):
+        src = ("<?php $rows = DB::select(\"select * from users where id = ?\", "
+               "[$_GET['id']]);")
+        self.assertEqual([f for f in self._php(src, "laravel") if f.vuln == "sqli"], [])
+
+    def test_laravel_raw_concatenation_still_reported(self):
+        src = "<?php $rows = DB::select(\"select * from users where id = \" . $_GET['id']);"
+        self.assertIn("sqli", {f.vuln for f in self._php(src, "laravel")})
+
+    def test_pg_query_one_and_two_argument_forms(self):
+        self.assertIn("sqli", {f.vuln for f in self._php(
+            "<?php pg_query(\"SELECT \" . $_GET['x']);")})
+        self.assertIn("sqli", {f.vuln for f in self._php(
+            "<?php pg_query($db, \"SELECT \" . $_GET['x']);")})
+        self.assertNotIn("sqli", {f.vuln for f in self._php(
+            "<?php pg_query($_GET['db'], \"SELECT 1\");")})
+
+    def test_exec_output_argument_is_not_the_command(self):
+        src = "<?php $out = $_GET['o']; exec(\"ls -l\", $out);"
+        self.assertNotIn("command_injection", {f.vuln for f in self._php(src)})
+        src = "<?php exec(\"ls \" . $_GET['d'], $out);"
+        self.assertIn("command_injection", {f.vuln for f in self._php(src)})
+
+
+class TestPhpParserMode(unittest.TestCase):
+    """SBVF_PHP_PARSER selection; runs without tree-sitter installed."""
+
+    def test_lexer_mode_never_uses_treesitter(self):
+        _f, a = _php_with("lexer", "<?php echo 1;")
+        self.assertEqual(a.parser_used, "lexer")
+
+    def test_invalid_mode_rejected(self):
+        with self.assertRaises(ValueError):
+            _php_with("bogus", "<?php echo 1;")
+
+    def test_forced_treesitter_without_extra_raises(self):
+        if php_ast.available():
+            self.skipTest("tree-sitter is installed")
+        with self.assertRaises(RuntimeError):
+            _php_with("treesitter", "<?php echo 1;")
+
+
+@unittest.skipUnless(php_ast.available(), "tree-sitter extra not installed (pip install sbvf[php])")
+class TestPhpTreeSitter(unittest.TestCase):
+    """4.3: structure the brace-counting lexer gets wrong, recovered by tree-sitter."""
+
+    def _ts(self, src, path="x.php"):
+        return _php_with("treesitter", src, path)
+
+    def test_brace_inside_string_does_not_truncate_function(self):
+        # The lexer ends run() at the "}" inside the string, so the sink below it
+        # is lost from the summary and the call site is missed.
+        src = ("<?php\nfunction run($c, $v) {\n    $banner = \"}\";\n"
+               "    mysqli_query($c, \"SELECT * FROM t WHERE id=\" . $v);\n}\n"
+               "run($conn, $_GET['id']);\n")
+        findings, a = self._ts(src)
+        self.assertEqual(a.parser_used, "treesitter")
+        self.assertIn(("sqli", 6), {(f.vuln, f.line) for f in findings})
+
+    def test_default_value_parameter_does_not_hide_later_params(self):
+        # The lexer's \([^)]*\) stops at array(), so $v is never a parameter.
+        src = ("<?php\nfunction q($opts = array(), $v = null) {\n"
+               "    mysqli_query($c, \"SELECT * FROM t WHERE id=\" . $v);\n}\n"
+               "q([], $_GET['id']);\n")
+        findings, _a = self._ts(src)
+        self.assertIn(("sqli", 5), {(f.vuln, f.line) for f in findings})
+
+    def test_typed_and_variadic_params(self):
+        src = "<?php function f(?int $a, array &$b = [], string ...$rest): void { }"
+        with mock.patch.dict(os.environ, {"SBVF_PHP_PARSER": "treesitter"}):
+            fns = php_ast.parse(src).functions()
+        self.assertEqual([(f.name, f.params) for f in fns], [("f", ["$a", "$b", "$rest"])])
+
+    def test_function_range_ignores_braces_in_comments(self):
+        src = ("<?php\nclass C {\n  // } stray\n  public function show($id) {\n"
+               "    /* { */ $x = 1;\n  }\n  public function other() { }\n}\n")
+        _f, a = self._ts(src)
+        self.assertEqual(a._func_ranges, [("show", 4, 6), ("other", 7, 7)])
+
+    def test_split_args_handles_escaped_quotes(self):
+        with mock.patch.dict(os.environ, {"SBVF_PHP_PARSER": "treesitter"}):
+            args = php_ast.split_args('($c, "a, \\"b)" . $v /* note */)')
+        self.assertEqual(args, ["$c", '"a, \\"b)" . $v'])
+
+    def test_parse_error_falls_back_to_lexer(self):
+        findings, a = self._ts("<?php mysqli_query($c, \"SELECT \" . $_GET['id']); function (")
+        self.assertEqual(a.parser_used, "lexer")
+        self.assertIn("sqli", {f.vuln for f in findings})
+
+    def test_blade_templates_stay_on_lexer(self):
+        _f, a = self._ts("<p>{!! $x !!}</p>", path="v.blade.php")
+        self.assertEqual(a.parser_used, "lexer")
+
+
 class TestParamRecovery(unittest.TestCase):
     """The PHP analyzer records the request parameter + method behind each finding,
     both directly and through an intermediate variable."""
