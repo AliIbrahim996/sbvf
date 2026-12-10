@@ -361,16 +361,17 @@ CONFIDENCE_RANK = {"proven": 0, "likely": 1, "possible": 2}
 def confidence_of(f: dict) -> str:
     """Confidence label for a serialized finding (a ``to_dict()`` result).
 
-    An explicit ``confidence`` wins; otherwise it is derived: a successful live
-    confirmation (``dynamic.confirmed``) -> proven, a pattern-rule finding
-    (``rule`` set) -> possible, and a taint flow (no rule) -> likely.
+    Evidence wins: a successful live confirmation (``dynamic.confirmed``) is always
+    ``proven``, even if a static label was set earlier. Otherwise an explicit valid
+    ``confidence`` is used, else it is derived: a pattern-rule finding (``rule``
+    set) -> possible, a taint flow (no rule) -> likely.
     """
-    explicit = f.get("confidence")
-    if explicit in CONFIDENCE_RANK:
-        return explicit
     dyn = f.get("dynamic")
     if isinstance(dyn, dict) and dyn.get("confirmed"):
         return "proven"
+    explicit = f.get("confidence")
+    if explicit in CONFIDENCE_RANK:
+        return explicit
     return "possible" if f.get("rule") else "likely"
 
 

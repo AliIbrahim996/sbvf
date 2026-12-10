@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS findings (
     fix        jsonb NOT NULL DEFAULT '[]'::jsonb
 );
 
+-- Live-confirmation evidence per finding (proof-of-exploit pack): {} when the
+-- finding was not confirmed, else {"confirmed": true, "checks": [...]} with a
+-- redacted curl line, status, response excerpt and timestamp per check.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS dynamic jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- Append-only audit / change log of every meaningful event.
 CREATE TABLE IF NOT EXISTS activity_log (
     id          BIGSERIAL PRIMARY KEY,

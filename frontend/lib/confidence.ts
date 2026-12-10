@@ -20,8 +20,8 @@ export const DEFAULT_CONFIDENCE: Confidence[] = ["proven", "likely"];
 /** Confidence of a finding. Mirrors the backend rule (sbvf/sast/model.py
  *  confidence_of) so a finding without an explicit label still gets the right one. */
 export function confidenceOf(f: Finding): Confidence {
+  if (f.dynamic?.confirmed) return "proven"; // evidence always wins
   if (f.confidence && CONFIDENCE_LEVELS.includes(f.confidence)) return f.confidence;
-  if (f.dynamic?.confirmed) return "proven";
   return f.rule ? "possible" : "likely";
 }
 

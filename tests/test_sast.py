@@ -2591,6 +2591,9 @@ class TestConfidence(unittest.TestCase):
         self.assertEqual(confidence_of({"dynamic": {"confirmed": False}}), "likely")
         self.assertEqual(confidence_of({"rule": "X", "confidence": "proven"}), "proven")
         self.assertEqual(confidence_of({"confidence": "bogus"}), "likely")   # unknown -> derived
+        # evidence beats a stale static label
+        self.assertEqual(confidence_of({"confidence": "likely", "dynamic": {"confirmed": True}}),
+                         "proven")
 
     def test_confidence_counts(self):
         from sbvf.sast.model import confidence_counts
@@ -2630,6 +2633,19 @@ class TestConfidence(unittest.TestCase):
         sarif = to_sarif(scan_path(os.path.join(SAMPLES, "php_native")))
         props = [r["properties"]["confidence"] for r in sarif["runs"][0]["results"]]
         self.assertTrue(props and set(props) == {"likely"})
+
+    def test_sarif_carries_proof_summary_without_evidence(self):
+        from sbvf.sast.sarif import to_sarif
+        f = self._finding().to_dict()
+        f["dynamic"] = {"confirmed": True, "checks": [{"vuln": "sqli", "proof": {
+            "curl": "curl -i -X GET 'http://127.0.0.1:1/?q=1'", "status": 500,
+            "why": "changed", "timestamp": "2026-12-10T08:00:00Z",
+            "evidence": "other-user-record-placeholder"}}]}
+        props = to_sarif({"findings": [f]})["runs"][0]["results"][0]["properties"]
+        self.assertEqual(props["confidence"], "proven")
+        self.assertEqual(props["proof"][0]["status"], 500)
+        self.assertNotIn("evidence", props["proof"][0])
+        self.assertNotIn("other-user-record-placeholder", repr(props))
 
     def test_fingerprint_ignores_confidence(self):
         # an upgrade to proven must keep the finding's identity (baseline / dedupe)

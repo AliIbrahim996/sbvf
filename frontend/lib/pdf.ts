@@ -40,6 +40,19 @@ export function exportPdf(scan: ScanResult) {
     return l === "critical" || l === "high" ? "s-high" : l === "medium" ? "s-medium" : "s-low";
   };
 
+  // Proof of exploit for live-confirmed findings. Every value goes through esc():
+  // this HTML is written into a document, and the evidence can hold an XSS payload.
+  const proofBlock = (f: Finding) => {
+    const proofs = f.dynamic?.confirmed ? (f.dynamic.checks || []).map((c) => c.proof).filter(Boolean) : [];
+    if (!proofs.length) return "";
+    return `<div class="rb rproof"><div class="rh in">Proof of exploit</div>${proofs
+      .map((p) => `<p>${esc(p!.why)}</p>
+        <p class="rown">HTTP <b>${esc(String(p!.status))}</b> &middot; reproduced ${esc(p!.timestamp)}</p>
+        <pre>${esc(p!.curl)}</pre>
+        ${p!.evidence ? `<pre>${esc(p!.evidence)}</pre>` : ""}`)
+      .join("")}</div>`;
+  };
+
   const section = (f: Finding, i: number) => `
     <section class="rf ${sevClass(f.severity)}">
       <div class="rf-head">
@@ -52,6 +65,7 @@ export function exportPdf(scan: ScanResult) {
         <span><b>Location</b> ${esc(f.location || "")}</span>
         <span><b>Path</b> ${esc(f.source || "")} &rarr; ${esc(f.sink || "")}</span>
       </div>
+      ${proofBlock(f)}
       <div class="rb"><div class="rh in">How it got in</div><p>${esc(f.how_in || f.message || "")}</p>
         ${f.code ? `<pre>${esc(f.code.trim())}</pre>` : ""}</div>
       <div class="rb"><div class="rh imp">Business impact</div>

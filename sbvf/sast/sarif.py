@@ -155,6 +155,14 @@ def _result_for(f: Dict, rule_index: Dict[str, int]) -> Dict:
         props["framework"] = f["framework"]
     if f.get("function"):
         props["function"] = f["function"]
+    # Proof-of-exploit summary for live-confirmed findings. The response excerpt is
+    # deliberately left out: SARIF is uploaded to code-scanning services, and for
+    # IDOR the excerpt is another user's record. The curl line is already redacted.
+    dyn = f.get("dynamic") if isinstance(f.get("dynamic"), dict) else {}
+    proofs = [{k: c["proof"].get(k) for k in ("curl", "status", "why", "timestamp")}
+              for c in dyn.get("checks", []) if isinstance(c, dict) and c.get("proof")]
+    if dyn.get("confirmed") and proofs:
+        props["proof"] = proofs
     if props:
         result["properties"] = props
     return result
