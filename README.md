@@ -129,6 +129,24 @@ classes include SQL injection, XSS, command/code injection, file inclusion, path
 traversal, open redirect, SSRF and **IDOR / broken object-level access control**
 (each mapped to a CWE).
 
+Configuration-style weaknesses are found by pattern rules, reported with
+`possible` confidence:
+- **XXE** (CWE-611): an explicit opt-in to entity expansion or external DTD
+  loading, such as `LIBXML_NOENT`/`LIBXML_DTDLOAD`, `XML_PARSE_NOENT`,
+  `resolve_entities=True`, or libxmljs `noent: true`.
+- **JWT accepted without verification** (CWE-347): signature or expiry checks
+  turned off, or the `none` algorithm allowed.
+- **Mass assignment** (CWE-915): the whole request body bound onto a model
+  (`User::create($request->all())`, `Model.create(req.body)`,
+  `Model(**request.POST)`), an empty Laravel `$guarded`, or a serializer with
+  `fields = "__all__"`. Binding an allow-list (`validated()`, `only([...])`,
+  named fields) is not reported.
+- **Permissive CORS** (CWE-942): a `*` origin, an origin header echoed back
+  unchecked, or a CORS callback that approves every origin.
+
+The dashboard hides `possible` findings by default; tick *Possible* in its
+confidence filter to see these.
+
 IDOR (OWASP **A01**) is found by a different rule from the taint classes: a
 request-controlled id reaching a by-id data fetch (Django `.objects.get`,
 SQLAlchemy `query().get`, Mongoose/Sequelize/TypeORM `findById`/`findOne`,
@@ -525,9 +543,10 @@ on their safe counterparts). Reproduce it with:
 py -3.12 -m sbvf.sast.benchmark --json results/sast_benchmark.json
 ```
 
-Current result over the labelled injection corpus (10 samples, 38 marked sinks
-across PHP native/Yii/Laravel, Python native/Django/FastAPI/Flask, Node
-Express/NestJS, and a Django IDOR case):
+Current result over the labelled corpus (11 samples, 58 marked lines across PHP
+native/Yii/Laravel, Python native/Django/FastAPI/Flask, Node Express/NestJS, a
+Django IDOR case, and `rules_46` for XXE, JWT, mass assignment and CORS in PHP,
+Python and JS):
 
 | metric | value |
 |---|---|
