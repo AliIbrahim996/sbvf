@@ -466,5 +466,142 @@ class TestProofPack(unittest.TestCase):
         self.assertNotIn("sess-placeholder", repr(p))
 
 
+
+class _TemplateApp(BaseHTTPRequestHandler):
+    """Tiny stand-ins for template-rendering endpoints (SSTI oracle tests).
+
+    /render.php  evaluates {{ a*b }} in the input (Jinja-style SSTI, vulnerable)
+    /dollar.php  evaluates ${a*b} only (a different engine, vulnerable)
+    /echo.php    HTML-escapes and echoes the input (safe: reflection only)
+    /static.php  echoes escaped input on a page that always shows the product
+                 number (safe: the number is in the baseline too)
+    /error.php   reports a template syntax error for {{ but never evaluates (safe)
+    """
+
+    def log_message(self, *a):
+        pass
+
+    def _out(self, text, code=200):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        import html as _html
+        import urllib.parse as up
+        u = up.urlparse(self.path)
+        q = up.parse_qs(u.query).get("q", [""])[0]
+        mul = lambda m: str(int(m.group(1)) * int(m.group(2)))   # noqa: E731
+        if u.path == "/render.php":
+            return self._out("<p>Hello " + re.sub(r"\{\{\s*(\d+)\*(\d+)\s*\}\}", mul, q) + "</p>")
+        if u.path == "/dollar.php":
+            return self._out("<p>" + re.sub(r"\$\{(\d+)\*(\d+)\}", mul, q) + "</p>")
+        if u.path == "/echo.php":
+            return self._out("<p>" + _html.escape(q) + "</p>")
+        if u.path == "/static.php":
+            return self._out("<p>order 9801547: " + _html.escape(q) + "</p>")
+        if u.path == "/error.php":
+            if "{{" in q:
+                return self._out("<p>TemplateSyntaxError: unexpected end of template</p>", 500)
+            return self._out("<p>" + _html.escape(q) + "</p>")
+        return self._out("<p>not found</p>", 404)
+
+
+class TestSSTIOracle(unittest.TestCase):
+    """Live confirmation of server-side template injection (5.x)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), _TemplateApp)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        time.sleep(0.2)
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def _search(self, path, algo="GA", budget=120, seed=0):
+        o = Oracle(Target(self.base), path, "q", "ssti")
+        return o, ALGORITHMS[algo](o, budget=budget, seed=seed)
+
+    def test_fitness_requires_the_product_not_in_baseline(self):
+        from sbvf.oracles import Resp
+        hit = Resp(200, "<p>9801547</p>", {}, 0.01)
+        self.assertEqual(fitness.ssti_fitness("{{1337*7331}}", hit,
+                                              Resp(200, "<p></p>", {}, 0.01)), (1.0, True))
+        # the number was already on the page: not evidence of evaluation
+        self.assertFalse(fitness.ssti_fitness("{{1337*7331}}", hit, hit)[1])
+        # an echo of the expression is reflection, not evaluation
+        echo = Resp(200, "<p>{{1337*7331}}</p>", {}, 0.01)
+        self.assertEqual(fitness.ssti_fitness("{{1337*7331}}", echo, None), (0.3, False))
+
+    def test_every_core_computes_the_same_product(self):
+        self.assertEqual(str(1337 * 7331), fitness.SSTI_PRODUCT)
+        for core in GRAMMARS["ssti"]["core"]:
+            self.assertIn("1337*7331", core)
+            self.assertNotIn(fitness.SSTI_PRODUCT, core)
+            # arithmetic only: no object traversal or shell access in the payloads
+            self.assertNotRegex(core, r"__|class|import|system|exec|popen|config")
+
+    def test_thesis_grammars_are_untouched(self):
+        # The thesis results are seeded searches over these exact lists; adding an
+        # element to any of them would silently change every reported number.
+        import hashlib
+        import json
+        from sbvf.individual import TRANSFORMS
+
+        def fp(x):
+            return hashlib.sha256(json.dumps(x).encode()).hexdigest()[:16]
+        self.assertEqual({k: fp(GRAMMARS[k]) for k in
+                          ("xss", "sqli", "clickjacking", "idor", "rbac")},
+                         {"xss": "5f9fa7a6f9e3e0f0", "sqli": "f9c751286bcf0e8d",
+                          "clickjacking": "c957ab7173c1c16b", "idor": "ecc459d7f4d7c966",
+                          "rbac": "2e7c566a76b418e5"})
+        self.assertEqual(fp(TRANSFORMS), "3ba83cff186e0f03")
+
+    def test_jinja_style_endpoint_confirmed_with_proof(self):
+        o, res = self._search("/render.php")
+        self.assertTrue(res.confirmed)
+        self.assertIn("1337*7331", res.best_payload)
+        from sbvf.proof import build_proof
+        p = build_proof("ssti", o.proof, param="q")
+        self.assertEqual(p["expected"], "9801547")
+        self.assertIn("9801547", p["evidence"])
+        self.assertIn("/render.php", p["curl"])
+        self.assertIn("length", p)
+        self.assertIn("baseline", p)
+
+    def test_other_engine_syntax_found_by_the_search(self):
+        for algo in ("GA", "CS", "RS"):
+            self.assertTrue(self._search("/dollar.php", algo, budget=200)[1].confirmed, algo)
+
+    def test_safe_twins_are_not_confirmed(self):
+        for path in ("/echo.php", "/static.php", "/error.php"):
+            o, res = self._search(path, budget=150)
+            self.assertFalse(res.confirmed, path)
+            self.assertIsNone(o.proof, path)
+        # a template error raises the gradient but never confirms
+        self.assertEqual(self._search("/error.php", budget=150)[1].best_fitness, 0.6)
+
+    def test_static_finding_proven_end_to_end(self):
+        def finding(file):
+            return {"vuln": "ssti", "method": "GET", "param": "q", "framework": "php-native",
+                    "file": file, "line": 3, "location": f"{file}:3",
+                    "confidence": "likely"}
+        vuln, safe = finding("render.php"), finding("echo.php")
+        summary = confirm_findings([vuln, safe], self.base, budget=120)
+        self.assertEqual((summary["attempted"], summary["confirmed"]), (2, 1))
+        self.assertEqual(vuln["confidence"], "proven")
+        check = vuln["dynamic"]["checks"][0]
+        self.assertEqual((check["vuln"], check["path"]), ("ssti", "/render.php"))
+        self.assertEqual(check["proof"]["expected"], "9801547")
+        self.assertNotIn("dynamic", safe)
+        self.assertEqual(safe["confidence"], "likely")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
