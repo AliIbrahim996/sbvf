@@ -124,27 +124,35 @@ def command_injection_fitness(payload: str, resp, baseline_elapsed: float = 0.0
     return gradient, False
 
 
-def open_redirect_fitness(payload: str, resp) -> tuple[float, bool]:
+def open_redirect_fitness(payload: str, resp, own_host: str | None = None
+                          ) -> tuple[float, bool]:
     """Open-redirect fitness.
 
     confirmed: the response is a redirect (3xx) or a meta refresh whose target is
     the attacker-controlled location carried by the payload -- an absolute URL or
     a scheme-relative ``//host`` pointing off-site. A same-path reflection that is
-    not used as a redirect target does not count.
+    not used as a redirect target does not count, and neither does a redirect to
+    *own_host* (the scanned app itself), even when it shares the payload's domain.
     """
     loc = (resp.headers.get("Location") or resp.headers.get("location") or "").strip()
     target = payload.strip()
     want = _redirect_host(target)          # the off-site host the payload points at
     off_site = want is not None
+    own = (own_host or "").lower().rstrip(".") or None
+
+    def _lands(url: str) -> bool:
+        got = _redirect_host(url)
+        return off_site and got != own and _host_matches(got, want)
+
     if resp.status in (301, 302, 303, 307, 308) and loc:
         # Confirmed only when the redirect goes to the payload's host. Any other
         # absolute Location (e.g. the app's own login page) is not attacker-controlled.
-        if off_site and _host_matches(_redirect_host(loc), want):
+        if _lands(loc):
             return 1.0, True
         return 0.5, False
     # meta-refresh fallback (some apps redirect in HTML rather than a header)
     m = re.search(r"url=([^\"'>\s]+)", resp.body, re.I)
-    if m and off_site and _host_matches(_redirect_host(m.group(1)), want):
+    if m and _lands(m.group(1)):
         return 1.0, True
     return (0.3 if off_site else 0.0), False
 
@@ -161,7 +169,12 @@ def _redirect_host(url: str) -> str | None:
     m = _ABS_URL_RE.match(u)
     if not m:
         return None
-    host = m.group(1).rsplit("@", 1)[-1].split(":", 1)[0].strip().lower().rstrip(".")
+    host = m.group(1).rsplit("@", 1)[-1].strip()
+    if host.startswith("["):                      # IPv6 literal: [::1]:8080
+        host = host[1:].split("]", 1)[0]
+    else:
+        host = host.split(":", 1)[0]
+    host = host.lower().rstrip(".")
     return host or None
 
 
