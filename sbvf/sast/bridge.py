@@ -19,7 +19,7 @@ targets, because the dynamic oracle confirms a vulnerability by actually sending
 request and inspecting the response:
 
 * the vulnerability class must be one the oracle checks -- ``xss``, ``sqli``,
-  ``command_injection``, ``open_redirect`` or ``idor`` (each IDOR endpoint is also
+  ``command_injection``, ``open_redirect``, ``ssti`` or ``idor`` (each IDOR endpoint is also
   probed for missing authentication, i.e. a public endpoint);
 * the input must be a recoverable request parameter -- a GET/REQUEST query
   parameter, a URL *path* segment on a routed framework, or a POST body (cookies
@@ -51,7 +51,8 @@ PATH_SENTINEL = "__SBVF__"       # must match sbvf.oracles.Oracle.PATH_SENTINEL
 # by enumerating object ids as a low-privilege user, and every IDOR endpoint is also
 # probed for missing authentication (is the same sensitive data served with no
 # identity at all -> a public endpoint, CWE-306).
-DYNAMIC_VULNS = {"xss", "sqli", "command_injection", "open_redirect", "idor"}
+DYNAMIC_VULNS = {"xss", "sqli", "command_injection", "open_redirect", "idor",
+                 "ssti"}
 # Input methods the search can drive, mapped to (http method, injection site).
 INPUT_METHODS = {
     "GET": ("GET", "query"), "REQUEST": ("GET", "query"),

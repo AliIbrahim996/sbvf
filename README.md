@@ -139,8 +139,16 @@ SSTI (CWE-1336) is reported when request data becomes the template *source*:
 
 Passing user values to a fixed template as context
 (`render_template_string("Hi {{n}}", n=...)`, `res.render(view, data)`,
-`$twig->render('page.twig', [...])`) is not reported. SSTI findings are static
-only; live confirmation does not cover them yet.
+`$twig->render('page.twig', [...])`) is not reported.
+
+Live confirmation covers SSTI. The search sends an arithmetic expression
+(`1337*7331`) wrapped in the delimiters of the common engines: `{{ }}`, `${ }`,
+`<% %>`, `#{ }`, `{ }`, `@( )`, `*{ }` and a few more. A finding is proven when the
+response contains the computed product (`9801547`) and the benign baseline response
+did not. A page that only echoes the expression back is not counted. The payloads
+are arithmetic only, with no object traversal or command execution. Engines that
+cannot do arithmetic in an expression (Django templates, Handlebars) stay
+static-only.
 
 Configuration-style weaknesses are found by pattern rules, reported with
 `possible` confidence:

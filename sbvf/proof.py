@@ -49,6 +49,8 @@ WHY = {
                          "benign request, so it ran on the server.",
     "open_redirect": "The response redirects to the attacker-controlled URL in its "
                      "Location header.",
+    "ssti": "The server evaluated the injected template expression: the response "
+            "contains its computed result, which the benign request did not.",
     "idor": "Another owner's record was returned to a low-privilege identity.",
     "missing_auth": "Protected data was returned to a request with no credentials.",
     "rbac": "Admin-only content was returned to a non-admin identity.",
@@ -154,6 +156,16 @@ def build_proof(vuln: str, pinned: Dict, param: Optional[str] = None,
     elif vuln == "sqli" and baseline is not None and hasattr(baseline, "status"):
         proof["baseline"] = {"status": baseline.status, "length": len(baseline.body or "")}
         proof["length"] = len(resp.body or "")
+    elif vuln == "ssti":
+        # The payload text is not in the response (it was evaluated), so centre
+        # the excerpt on the computed result instead.
+        from .fitness import SSTI_PRODUCT
+        proof["expected"] = SSTI_PRODUCT
+        proof["evidence"] = excerpt(resp.body, SSTI_PRODUCT)
+        if baseline is not None and hasattr(baseline, "status"):
+            proof["baseline"] = {"status": baseline.status,
+                                 "length": len(baseline.body or "")}
+            proof["length"] = len(resp.body or "")
     elif vuln == "clickjacking":
         xfo = _header(resp.headers, "X-Frame-Options") or "absent"
         csp = _header(resp.headers, "Content-Security-Policy") or "absent"

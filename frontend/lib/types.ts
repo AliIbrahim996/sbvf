@@ -46,6 +46,7 @@ export interface ProofPack {
   baseline_ms?: number;
   baseline?: { status: number; length: number };
   length?: number;
+  expected?: string;  // SSTI: the computed result found in the response
 }
 
 export interface DynamicCheck {

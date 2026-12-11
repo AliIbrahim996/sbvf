@@ -58,6 +58,7 @@ export function ProofPanel({ finding }: { finding: Finding }) {
             {p.baseline_ms != null && <span>baseline {p.baseline_ms} ms</span>}
             {p.baseline && <span>baseline HTTP {p.baseline.status}, {p.baseline.length} bytes vs {p.length} bytes</span>}
             {p.location && <span>Location: <code>{p.location}</code></span>}
+            {p.expected && <span>computed result <code>{p.expected}</code> in the response</span>}
             <span title={p.timestamp}>reproduced {fmtWhen(p.timestamp)}</span>
           </div>
           <div className="proof-cmd">
