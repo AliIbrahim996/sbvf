@@ -216,6 +216,30 @@ though the literal is certain), and IDOR is *likely* (a traced flow, though the 
 ownership check is a negative inference). A proven finding keeps its label and its evidence when the
 scan is reloaded from history (see the proof-of-exploit pack below).
 
+#### What live confirmation accepts as proof
+
+Live confirmation runs the oracle in strict mode, which adds cross-checks so that
+"proven" means the payload itself caused the effect:
+
+- **XSS:** the executable markup must be missing from a benign response to the same
+  endpoint. A page that always ships `<script>alert(1)</script>` is not proof.
+- **SQL injection, error-based:** the database error must be missing from the benign
+  response. Strict mode also recognises more drivers: MySQL/MariaDB, SQL Server, the
+  PostgreSQL drivers, JDBC and SQLite exceptions.
+- **SQL injection, boolean-based:** the changed response must reproduce on a second
+  request, the benign response must be stable, and the difference must remain after
+  every reflection of the payload is removed. A page that only echoes the input is
+  not counted.
+- **Command injection, timing-based:** the delay must reproduce while a fresh benign
+  request stays fast. A single slow response can be network jitter.
+- **Open redirect:** the redirect must point to the payload's own off-site host.
+  Redirecting to the app's login page or to a look-alike host is not counted.
+
+These cross-checks cost a few extra requests per confirmation. The research
+experiments (`sbvf.experiment`) keep the original oracle, so the thesis numbers are
+reproducible. The open-redirect and timing rules apply in both modes, since neither
+class is part of the thesis benchmark.
+
 #### Proof of exploit (live-confirmed findings)
 
 When live confirmation reproduces a finding against the running app (the dashboard's
