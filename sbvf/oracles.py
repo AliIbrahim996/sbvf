@@ -8,7 +8,10 @@ explicitly.
 """
 from __future__ import annotations
 
+import html
+import re
 import time
+from collections import Counter
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,6 +86,13 @@ class Target:
         except urllib.error.HTTPError as e:
             text = e.read().decode("utf-8", "replace")
             return Resp(e.code, text, dict(e.headers), time.perf_counter() - t0, sent)
+        except TimeoutError:
+            # The server accepted the request but its answer outlasted the timeout
+            # (e.g. an injected `sleep`): a response that took at least that long,
+            # not a crash. Status 0 + elapsed lets time-based oracles judge it.
+            # Connect timeouts arrive wrapped in URLError and still raise, so an
+            # unreachable host never looks like timing evidence.
+            return Resp(0, "", {}, time.perf_counter() - t0, sent)
 
     def _opener(self, follow_redirects: bool) -> urllib.request.OpenerDirector:
         if follow_redirects:
@@ -106,8 +116,14 @@ class Oracle:
     def __init__(self, target: Target, path: str, param: str | None, vuln: str,
                  selenium_checker=None, low_priv_token: str = "u1",
                  extra: dict | None = None, method: str = "GET",
-                 where: str = "query", path_template: str | None = None):
+                 where: str = "query", path_template: str | None = None,
+                 strict: bool = False):
         self.target = target
+        # strict=True (used by live confirmation of static findings, never by the
+        # thesis experiments) adds cross-checks before an XSS / SQLi verdict counts:
+        # the evidence must be absent from a benign response and must reproduce.
+        # They cost extra requests, so the default keeps the research oracle exact.
+        self.strict = strict
         self.path = path
         self.param = param
         self.vuln = vuln
@@ -151,38 +167,115 @@ class Oracle:
             self.proof = {"resp": resp, "payload": payload, "baseline": baseline}
         return fit, confirmed
 
+    # -- strict-mode cross-checks (live confirmation only) --------------------
+    _BENIGN = "zzz_no_such_value"
+
+    def _benign(self) -> Resp:
+        """Benign response for this endpoint, fetched once and cached."""
+        if self._baseline is None:
+            self._baseline = self._dispatch(self._BENIGN)
+        return self._baseline
+
+    def _xss_is_new(self, body: str) -> bool:
+        """True when the response carries an XSS proof the benign page does not.
+        A page that already contains e.g. ``<script>alert(1)</script>`` is not
+        evidence that *our* payload was injected."""
+        found = Counter(m.group(0) for m in F.XSS_PROOF_RE.finditer(body))
+        base = Counter(m.group(0) for m in F.XSS_PROOF_RE.finditer(self._benign().body))
+        return bool(found - base)      # counts, so a second copy of a static proof is new
+
+    @staticmethod
+    def _strip(body: str, payload: str) -> str:
+        """Body with every reflection of the payload removed, so pages that echo
+        the input are compared on what the query returned, not on the echo.
+        Covers the raw, URL-encoded and HTML-escaped forms (PHP writes ' as
+        &#039;, Python as &#x27;, others as &#39;)."""
+        esc = html.escape(payload, quote=False).replace('"', "&quot;")
+        forms = {payload, urllib.parse.quote(payload), urllib.parse.quote_plus(payload),
+                 html.escape(payload)}
+        forms |= {esc.replace("'", q) for q in ("&#039;", "&#39;", "&#x27;", "&apos;")}
+        out = body or ""
+        for form in sorted(forms, key=len, reverse=True):   # longest first
+            if form:
+                out = out.replace(form, "")
+        return out
+
+    # Per-request noise (CSRF tokens, nonces, session ids, timestamps) that would
+    # make two otherwise identical responses differ.
+    _VOLATILE_RE = re.compile(r"[0-9a-fA-F]{16,}|[A-Za-z0-9+/_-]{32,}={0,2}|\b\d{9,}\b")
+
+    @classmethod
+    def _norm(cls, body: str) -> str:
+        return cls._VOLATILE_RE.sub("", body or "")
+
+    def _strict_sqli(self, payload: str, r: Resp, fit: float,
+                     confirmed: bool) -> tuple[float, bool]:
+        base = self._benign()
+        if confirmed and F.SQL_ERR_RE.search(r.body):
+            # Error-based: the error must be caused by the payload, not always shown.
+            if F.SQL_ERR_RE.search(base.body):
+                return 0.5, False
+            return fit, True
+        if confirmed:
+            # Boolean-based: the changed result must be stable on a second try,
+            # the benign response must be stable too, and the difference must
+            # survive removing the reflected payload.
+            again = self._dispatch(payload)
+            base2 = self._dispatch(self._BENIGN)
+            first = self._norm(self._strip(r.body, payload))
+            benign = self._norm(self._strip(base.body, self._BENIGN))
+            stable = (first == self._norm(self._strip(again.body, payload))
+                      and benign == self._norm(self._strip(base2.body, self._BENIGN)))
+            if stable and first != benign:
+                return fit, True
+            return 0.5, False
+        # Database error signatures beyond the research set (MySQL, SQL Server,
+        # PostgreSQL drivers, JDBC, ...): confirmed only when the benign request
+        # does not show the same error.
+        if F.STRICT_SQL_ERR_RE.search(r.body) and not F.STRICT_SQL_ERR_RE.search(base.body):
+            return 1.0, True
+        return fit, False
+
     def evaluate(self, individual) -> tuple[float, bool]:
         payload = individual.render()
         if self.vuln == "xss":
             r = self._dispatch(payload)
             fit, confirmed = F.xss_fitness(payload, r.body)
+            if confirmed and self.strict and not self._xss_is_new(r.body):
+                fit, confirmed = 0.5, False    # the "proof" was already on the page
             if confirmed and self.selenium is not None:
                 confirmed = self.selenium.confirm_xss(self.path, self.param, payload)
             return self._record(fit, confirmed, r, payload)
         if self.vuln == "sqli":
             r = self._dispatch(payload)
             # Benign baseline, constant per endpoint, fetched once for boolean detection.
-            if self._baseline is None:
-                self._baseline = self._dispatch("zzz_no_such_value")
-            fit, confirmed = F.sqli_fitness(payload, r, self._baseline)
+            fit, confirmed = F.sqli_fitness(payload, r, self._benign())
+            if self.strict:
+                fit, confirmed = self._strict_sqli(payload, r, fit, confirmed)
             return self._record(fit, confirmed, r, payload, baseline=self._baseline)
         if self.vuln == "ssti":
             r = self._dispatch(payload)
             # Benign baseline, fetched once: a page that already shows the product
             # number is not evidence of template evaluation.
-            if self._baseline is None:
-                self._baseline = self._dispatch("zzz_no_such_value")
-            fit, confirmed = F.ssti_fitness(payload, r, self._baseline)
+            fit, confirmed = F.ssti_fitness(payload, r, self._benign())
             return self._record(fit, confirmed, r, payload, baseline=self._baseline)
         if self.vuln == "command_injection":
             if self._baseline_elapsed == 0.0:
                 self._baseline_elapsed = self._dispatch("127.0.0.1").elapsed
             r = self._dispatch(payload)
             fit, confirmed = F.command_injection_fitness(payload, r, self._baseline_elapsed)
+            if confirmed and F.CMDI_MARKER not in r.body:
+                # Timing-only evidence: one slow response can be network jitter, so
+                # the delay must reproduce while a fresh benign request stays fast.
+                again = self._dispatch(payload)
+                benign = self._dispatch("127.0.0.1").elapsed
+                if not F.command_injection_fitness(payload, again, benign)[1]:
+                    fit, confirmed = 0.5, False
             return self._record(fit, confirmed, r, payload, baseline=self._baseline_elapsed)
         if self.vuln == "open_redirect":
             r = self._dispatch(payload, follow_redirects=False)
-            fit, confirmed = F.open_redirect_fitness(payload, r)
+            own = urllib.parse.urlsplit(self.target.base).hostname
+            fit, confirmed = F.open_redirect_fitness(payload, r, own_host=own)
             return self._record(fit, confirmed, r, payload)
         if self.vuln == "idor":
             # Act as the low-privilege user; the payload is the object id tried.
