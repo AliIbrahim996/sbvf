@@ -126,7 +126,13 @@ GRAMMARS = {
             "//example.com/%2f..", "/\\example.com", "https:/example.com",
             "//example.com%2f", "////example.com", "//example.com\\@x",
         ],
-        "post": ["", "/", "?", "#", "/login"],
+        # The "{SELF}" / "{DECOY}" posts bypass a filter that allows a redirect only
+        # when the target *contains* an allow-listed URL: the browser still lands on
+        # example.com, but the query/fragment carries an allowed string. {SELF} is the
+        # scanned app's own origin (filters that allow same-site); {DECOY} is an
+        # operator-supplied allow-listed URL (resolved by the oracle, else skipped).
+        "post": ["", "/", "?", "#", "/login",
+                 "/?url={SELF}", "/?next={DECOY}", "#{DECOY}", "/?redir={SELF}"],
     },
     # Server-side template injection: an arithmetic expression wrapped in the
     # delimiters of the common template engines. Confirmed when the *product*

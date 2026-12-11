@@ -117,8 +117,12 @@ class Oracle:
                  selenium_checker=None, low_priv_token: str = "u1",
                  extra: dict | None = None, method: str = "GET",
                  where: str = "query", path_template: str | None = None,
-                 strict: bool = False):
+                 strict: bool = False, redirect_decoy: str | None = None):
         self.target = target
+        # An allow-listed URL that an open-redirect filter accepts as a substring
+        # (operator-supplied, app-specific). Fills the {DECOY} slot in the
+        # open_redirect grammar; without it those payloads are skipped.
+        self.redirect_decoy = redirect_decoy
         # strict=True (used by live confirmation of static findings, never by the
         # thesis experiments) adds cross-checks before an XSS / SQLi verdict counts:
         # the evidence must be absent from a benign response and must reproduce.
@@ -236,6 +240,19 @@ class Oracle:
             return 1.0, True
         return fit, False
 
+    def _resolve_redirect(self, payload: str):
+        """Fill the open-redirect bypass placeholders. Returns the payload with
+        {SELF} -> the scanned app's own origin and {DECOY} -> the configured
+        allow-listed URL, or None when a {DECOY} slot has no decoy to fill it."""
+        if "{DECOY}" in payload:
+            if not self.redirect_decoy:
+                return None
+            payload = payload.replace("{DECOY}", self.redirect_decoy)
+        if "{SELF}" in payload:
+            base = self.target.base if "//" in self.target.base else "//" + self.target.base
+            payload = payload.replace("{SELF}", base)
+        return payload
+
     def evaluate(self, individual) -> tuple[float, bool]:
         payload = individual.render()
         if self.vuln == "xss":
@@ -273,8 +290,11 @@ class Oracle:
                     fit, confirmed = 0.5, False
             return self._record(fit, confirmed, r, payload, baseline=self._baseline_elapsed)
         if self.vuln == "open_redirect":
-            r = self._dispatch(payload, follow_redirects=False)
             own = urllib.parse.urlsplit(self.target.base).hostname
+            payload = self._resolve_redirect(payload)
+            if payload is None:          # {DECOY} slot with no decoy configured
+                return 0.1, False        # not usable; don't spend a request on it
+            r = self._dispatch(payload, follow_redirects=False)
             fit, confirmed = F.open_redirect_fitness(payload, r, own_host=own)
             return self._record(fit, confirmed, r, payload)
         if self.vuln == "idor":

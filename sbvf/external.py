@@ -33,6 +33,8 @@ class ExternalEndpoint:
     method: str = "GET"        # GET | POST
     where: str = "query"       # query | body | path
     path_template: str | None = None  # for where == "path": sentinel-marked URL
+    decoy: str | None = None   # open_redirect: an allow-listed URL to bypass a
+                               # substring allow-list (fills the grammar's {DECOY})
 
 
 # --- Known injection points for DSVW (Damn Small Vulnerable Web, @stamparm) -------
@@ -96,7 +98,8 @@ def run_external(base_url: str, endpoints, runs: int, budget: int,
             for seed in seeds:
                 t = Target(base_url, allow_remote=allow_remote, cookies=cookies)
                 o = Oracle(t, e.path, e.param, e.vuln, extra=e.extra,
-                           method=e.method, where=e.where, path_template=e.path_template)
+                           method=e.method, where=e.where, path_template=e.path_template,
+                           redirect_decoy=e.decoy)
                 res = method(o, budget, seed)
                 if res.confirmed:
                     confirmed += 1
