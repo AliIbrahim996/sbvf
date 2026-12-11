@@ -603,5 +603,172 @@ class TestSSTIOracle(unittest.TestCase):
         self.assertEqual(safe["confidence"], "likely")
 
 
+
+class _HardeningApp(BaseHTTPRequestHandler):
+    """Endpoints that fooled the pre-5.x oracles, plus real vulnerable controls.
+
+    /login_redirect  ignores ?next= and always redirects to its own login page
+    /static_alert    escapes the input, but the page always ships an alert script
+    /echo_found      escapes and echoes the input after "found:" (no database)
+    /mssql           SQL Server-style error when the input has a quote (vulnerable)
+    /always_error    shows an SQLSTATE error on every request (not input-driven)
+    """
+
+    def log_message(self, *a):
+        pass
+
+    def _out(self, text, code=200, headers=None):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        import html as _html
+        import urllib.parse as up
+        u = up.urlparse(self.path)
+        qs = up.parse_qs(u.query)
+        q = qs.get("q", [""])[0]
+        port = self.server.server_address[1]
+        if u.path == "/login_redirect":
+            return self._out("", 302, {"Location": f"http://127.0.0.1:{port}/login"})
+        if u.path == "/static_alert":
+            return self._out("<script>alert(1)</script><p>" + _html.escape(q) + "</p>")
+        if u.path == "/echo_found":
+            return self._out("<p>found: " + _html.escape(q) + "</p>")
+        if u.path == "/mssql":
+            if "'" in q:
+                return self._out("<p>Unclosed quotation mark after the character string</p>", 500)
+            return self._out("<p>no rows</p>")
+        if u.path == "/always_error":
+            return self._out("<p>SQLSTATE[HY000] maintenance</p><p>" + _html.escape(q) + "</p>")
+        return self._out("<p>not found</p>", 404)
+
+
+class _Fixed:
+    def __init__(self, text):
+        self.text = text
+
+    def render(self):
+        return self.text
+
+
+class TestOracleHardening(unittest.TestCase):
+    """5.x oracle hardening: fewer false confirmations, real bugs still found."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), _HardeningApp)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.bank = ThreadingHTTPServer(("127.0.0.1", 0), app.H)
+        threading.Thread(target=cls.bank.serve_forever, daemon=True).start()
+        time.sleep(0.2)
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+        cls.bank_base = f"http://127.0.0.1:{cls.bank.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in (cls.srv, cls.bank):
+            s.shutdown()
+            s.server_close()
+
+    def _search(self, base, path, param, vuln, strict, algo="GA", budget=120):
+        o = Oracle(Target(base), path, param, vuln, strict=strict)
+        return o, ALGORITHMS[algo](o, budget=budget, seed=0)
+
+    # --- open redirect -------------------------------------------------------
+
+    def test_redirect_must_go_to_the_payload_host(self):
+        from sbvf.oracles import Resp
+
+        def verdict(loc, payload="//example.com"):
+            return fitness.open_redirect_fitness(payload, Resp(302, "", {"Location": loc}, 0.0))[1]
+        self.assertTrue(verdict("//example.com"))
+        self.assertTrue(verdict("https://www.example.com/x"))
+        self.assertTrue(verdict("//eXaMpLe.cOm%2F", "//eXaMpLe.cOm%2F"))
+        self.assertTrue(verdict("/\\example.com", "/\\example.com"))
+        self.assertFalse(verdict("http://127.0.0.1:8080/login"))      # app's own login page
+        self.assertFalse(verdict("/login"))                           # relative
+        self.assertFalse(verdict("https://example.com.attacker.test/"))  # look-alike host
+
+    def test_fixed_login_redirect_is_not_an_open_redirect(self):
+        for algo in ("RS", "GA", "CS"):
+            o, res = self._search(self.base, "/login_redirect", "next", "open_redirect",
+                                  False, algo, budget=40)
+            self.assertFalse(res.confirmed, algo)
+            self.assertIsNone(o.proof, algo)
+
+    # --- command injection timing ------------------------------------------
+
+    def _cmdi_oracle(self, delays):
+        """Oracle whose responses take the given times, in order (no network)."""
+        from sbvf.oracles import Resp
+        o = Oracle(Target(self.base), "/x", "host", "command_injection")
+        seq = iter(delays)
+        o._dispatch = lambda payload, follow_redirects=True: Resp(200, "ok", {}, next(seq))
+        return o
+
+    def test_one_slow_response_is_not_enough(self):
+        # baseline fast, payload slow once (jitter), then the repeat is fast
+        o = self._cmdi_oracle([0.05, 1.8, 0.05, 0.05])
+        self.assertEqual(o.evaluate(_Fixed("; sleep 3")), (0.5, False))
+        self.assertIsNone(o.proof)
+
+    def test_reproducible_delay_is_confirmed(self):
+        o = self._cmdi_oracle([0.05, 3.0, 3.0, 0.05])
+        self.assertTrue(o.evaluate(_Fixed("; sleep 3"))[1])
+        self.assertIsNotNone(o.proof)
+
+    # --- XSS ---------------------------------------------------------------
+
+    def test_alert_already_on_the_page_is_not_proof(self):
+        # the research oracle accepts it (unchanged for the thesis) ...
+        self.assertTrue(self._search(self.base, "/static_alert", "q", "xss", False)[1].confirmed)
+        # ... the strict oracle used by live confirmation does not
+        o, res = self._search(self.base, "/static_alert", "q", "xss", True, budget=60)
+        self.assertFalse(res.confirmed)
+        self.assertIsNone(o.proof)
+
+    def test_strict_still_confirms_real_xss(self):
+        for path in ("/xss/reflect_raw", "/xss/reflect_lt", "/xss/attr"):
+            res = self._search(self.bank_base, path, "q", "xss", True, budget=200)[1]
+            self.assertTrue(res.confirmed, path)
+
+    # --- SQL injection -----------------------------------------------------
+
+    def test_reflected_payload_is_not_a_boolean_difference(self):
+        self.assertTrue(self._search(self.base, "/echo_found", "q", "sqli", False)[1].confirmed)
+        o, res = self._search(self.base, "/echo_found", "q", "sqli", True, budget=60)
+        self.assertFalse(res.confirmed)
+        self.assertIsNone(o.proof)
+
+    def test_strict_still_confirms_real_sqli(self):
+        for path in ("/sqli/error", "/sqli/blind"):
+            res = self._search(self.bank_base, path, "name", "sqli", True, "CS", budget=200)[1]
+            self.assertTrue(res.confirmed, path)
+        self.assertFalse(self._search(self.bank_base, "/sqli/safe", "name", "sqli",
+                                      True, "RS", budget=200)[1].confirmed)
+
+    def test_more_database_error_signatures(self):
+        self.assertFalse(self._search(self.base, "/mssql", "q", "sqli", False)[1].confirmed)
+        self.assertTrue(self._search(self.base, "/mssql", "q", "sqli", True)[1].confirmed)
+        # an error that is on every page is not caused by the payload
+        self.assertFalse(self._search(self.base, "/always_error", "q", "sqli", True,
+                                      budget=60)[1].confirmed)
+
+    def test_live_confirmation_uses_the_strict_oracle(self):
+        def finding(file, vuln):
+            return {"vuln": vuln, "method": "GET", "param": "q", "framework": "php-native",
+                    "file": file, "line": 1, "location": f"{file}:1", "confidence": "likely"}
+        fs = [finding("static_alert", "xss"), finding("echo_found", "sqli"),
+              finding("mssql", "sqli")]
+        summary = confirm_findings(fs, self.base, budget=60)
+        self.assertEqual(summary["findings"], 1)
+        self.assertEqual([f.get("confidence") for f in fs], ["likely", "likely", "proven"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

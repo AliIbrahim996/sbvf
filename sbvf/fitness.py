@@ -19,6 +19,18 @@ SQL_ERRORS = [
 ]
 SQL_ERR_RE = re.compile("|".join(SQL_ERRORS), re.IGNORECASE)
 
+# Extra database-error signatures used only by the strict (live-confirmation)
+# oracle. Kept separate from SQL_ERRORS so the thesis experiments are unchanged.
+STRICT_SQL_ERRORS = [
+    r"Warning: mysqli?_", r"MySqlException", r"MariaDB server version",
+    r"SQLSTATE\[\w+\]", r"Unclosed quotation mark", r"Microsoft OLE DB Provider",
+    r"ODBC SQL Server Driver", r"System\.Data\.SqlClient", r"pg_query\(\)",
+    r"psycopg2?\.errors", r"PG::SyntaxError", r"unterminated quoted string",
+    r"quoted string not properly terminated", r"SQLiteException",
+    r"org\.postgresql\.util\.PSQLException", r"java\.sql\.SQLException",
+]
+STRICT_SQL_ERR_RE = re.compile("|".join(STRICT_SQL_ERRORS), re.IGNORECASE)
+
 # Proof of XSS execution. Each pattern requires a *literal* unescaped "<", so escaped
 # text such as "&lt;img onerror=alert(1)&gt;" does NOT match. This is what distinguishes
 # a real injection from safely-encoded output.
@@ -122,16 +134,39 @@ def open_redirect_fitness(payload: str, resp) -> tuple[float, bool]:
     """
     loc = (resp.headers.get("Location") or resp.headers.get("location") or "").strip()
     target = payload.strip()
-    off_site = re.match(r"(?:https?:)?//|https?:\\\\|/\\", target) is not None
+    want = _redirect_host(target)          # the off-site host the payload points at
+    off_site = want is not None
     if resp.status in (301, 302, 303, 307, 308) and loc:
-        if loc == target or (off_site and target in loc) or loc.startswith(("//", "http")):
+        # Confirmed only when the redirect goes to the payload's host. Any other
+        # absolute Location (e.g. the app's own login page) is not attacker-controlled.
+        if off_site and _host_matches(_redirect_host(loc), want):
             return 1.0, True
         return 0.5, False
     # meta-refresh fallback (some apps redirect in HTML rather than a header)
     m = re.search(r"url=([^\"'>\s]+)", resp.body, re.I)
-    if m and off_site and target in m.group(1):
+    if m and off_site and _host_matches(_redirect_host(m.group(1)), want):
         return 1.0, True
     return (0.3 if off_site else 0.0), False
+
+
+# An absolute or scheme-relative URL as a browser reads it: backslashes count as
+# slashes and "https:/host" is still off-site.
+_ABS_URL_RE = re.compile(r"^\s*(?:https?:/*|/{2,})([^/?#]+)", re.IGNORECASE)
+
+
+def _redirect_host(url: str) -> str | None:
+    """Host an absolute / scheme-relative *url* points to, or None if it is relative."""
+    from urllib.parse import unquote
+    u = unquote(unquote(url or "")).replace("\\", "/")
+    m = _ABS_URL_RE.match(u)
+    if not m:
+        return None
+    host = m.group(1).rsplit("@", 1)[-1].split(":", 1)[0].strip().lower().rstrip(".")
+    return host or None
+
+
+def _host_matches(got: str | None, want: str) -> bool:
+    return bool(got) and (got == want or got.endswith("." + want))
 
 
 def idor_fitness(body: str, status: int, my_token: str) -> tuple[float, bool]:
