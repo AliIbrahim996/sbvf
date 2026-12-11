@@ -643,6 +643,9 @@ class _HardeningApp(BaseHTTPRequestHandler):
             if "'" in q:
                 return self._out("<p>Unclosed quotation mark after the character string</p>", 500)
             return self._out("<p>no rows</p>")
+        if u.path == "/slow":
+            time.sleep(1.0)
+            return self._out("<p>late</p>")
         if u.path == "/always_error":
             return self._out("<p>SQLSTATE[HY000] maintenance</p><p>" + _html.escape(q) + "</p>")
         return self._out("<p>not found</p>", 404)
@@ -758,6 +761,59 @@ class TestOracleHardening(unittest.TestCase):
         # an error that is on every page is not caused by the payload
         self.assertFalse(self._search(self.base, "/always_error", "q", "sqli", True,
                                       budget=60)[1].confirmed)
+
+    # --- review follow-ups --------------------------------------------------
+
+    def _stub(self, vuln, bodies):
+        """Strict oracle answering from a function of the payload (no network)."""
+        from sbvf.oracles import Resp
+        o = Oracle(Target(self.base), "/x", "q", vuln, strict=True)
+        o._dispatch = lambda payload, follow_redirects=True: Resp(200, bodies(payload), {}, 0.0)
+        return o
+
+    def test_redirect_to_own_host_or_ipv6_is_handled(self):
+        from sbvf.oracles import Resp
+
+        def verdict(loc, payload="//example.com", own=None):
+            r = Resp(302, "", {"Location": loc}, 0.0)
+            return fitness.open_redirect_fitness(payload, r, own_host=own)[1]
+        # the app is itself served under the payload's domain and redirects home
+        self.assertFalse(verdict("http://app.example.com/login", own="app.example.com"))
+        self.assertTrue(verdict("http://evil.example.com/", own="app.example.com"))
+        self.assertEqual(fitness._redirect_host("http://[::1]:8080/x"), "::1")
+        self.assertFalse(verdict("http://[::1]:8080/login", "//[fe80::1]/"))
+
+    def test_php_escaped_echo_is_stripped(self):
+        payload = "' or 1=1-- -"
+        for echoed in ("&#039; or 1=1-- -", "&#39; or 1=1-- -", "%27+or+1%3D1--+-"):
+            self.assertEqual(Oracle._strip("found: " + echoed, payload), "found: ")
+        # a PHP page that echoes the input after "found:" (no database behind it)
+        o = self._stub("sqli", lambda p: "<p>found: %s</p>" % p.replace("'", "&#039;"))
+        self.assertFalse(o.evaluate(_Fixed("' or 1=1-- -"))[1])
+
+    def test_boolean_sqli_survives_per_request_tokens(self):
+        import secrets
+
+        def page(p):
+            token = secrets.token_hex(16)
+            rows = "<p>rows: 3</p>" if "1=1" in p else "<p>rows: 0</p>"
+            return f'<input name="csrf" value="{token}">{rows}'
+        self.assertTrue(self._stub("sqli", page).evaluate(_Fixed("' or 1=1-- -"))[1])
+
+    def test_second_copy_of_a_static_proof_is_new(self):
+        static = "<script>alert(1)</script>"
+
+        def page(p):
+            return static + "<p>" + (p if p != Oracle._BENIGN else "") + "</p>"
+        o = self._stub("xss", page)
+        self.assertTrue(o.evaluate(_Fixed("<script>alert(1)</script>"))[1])
+
+    def test_a_timed_out_request_is_a_slow_response_not_a_crash(self):
+        r = Target(self.base, timeout=0.3).get("/slow")
+        self.assertEqual(r.status, 0)
+        self.assertGreaterEqual(r.elapsed, 0.3)
+        with self.assertRaises(Exception):          # other network errors still raise
+            Target("http://127.0.0.1:1", timeout=0.3).get("/")
 
     def test_live_confirmation_uses_the_strict_oracle(self):
         def finding(file, vuln):
