@@ -661,6 +661,25 @@ class TestDeriveEndpoints(unittest.TestCase):
         eps, _ = derive_endpoints(findings, strip_prefix="public")
         self.assertEqual(eps[0].path, "/search.php")
 
+    def test_time_based_twin_added_only_for_sqli(self):
+        # Strict live confirmation pairs every SQLi endpoint with a time-based
+        # (blind) twin; other classes are untouched. The twin is NOT a research
+        # class (it is added here, after derive_endpoints), so the experiments and
+        # the external runner never drive it.
+        from sbvf.sast.confirm import _with_time_based
+        eps = [ExternalEndpoint("/a", "id", "sqli", method="GET", where="query"),
+               ExternalEndpoint("/b", "q", "xss", method="GET", where="query")]
+        out = _with_time_based(eps)
+        got = {(e.path, e.vuln) for e in out}
+        self.assertIn(("/a", "sqli"), got)
+        self.assertIn(("/a", "sqli_time"), got)       # twin for the SQLi point
+        self.assertNotIn(("/b", "sqli_time"), got)    # no twin for XSS
+        self.assertEqual(len(out), 3)
+        # the twin inherits the endpoint's location/param/method
+        twin = next(e for e in out if e.vuln == "sqli_time")
+        self.assertEqual((twin.path, twin.param, twin.method, twin.where),
+                         ("/a", "id", "GET", "query"))
+
 
 class TestLaravelRoutes(unittest.TestCase):
     """Improvement 4.5: Laravel route recovery (routes/web.php) + request-param

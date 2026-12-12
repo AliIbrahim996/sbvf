@@ -140,6 +140,38 @@ def command_injection_fitness(payload: str, resp, baseline_elapsed: float = 0.0
     return gradient, False
 
 
+# Seconds the time-based SQLi grammar (individual.py "sqli_time") asks the database
+# to sleep. Written literally into every core, and used here as the delay to detect.
+# A strict-only class: the thesis experiments never use it.
+SQLI_TIME_DELAY = 3.0
+# A payload is only time-based evidence if it actually carries a delay primitive, so
+# a slow response to a payload that has none (network jitter) can never confirm.
+_SLEEP_PRIMITIVE_RE = re.compile(
+    r"sleep\s*\(|pg_sleep\s*\(|waitfor\s+delay|benchmark\s*\(", re.IGNORECASE)
+
+
+def sqli_time_fitness(payload: str, resp, baseline_elapsed: float = 0.0,
+                      delay: float = SQLI_TIME_DELAY) -> tuple[float, bool]:
+    """Time-based (blind) SQL-injection fitness.
+
+    confirmed: the payload carries a database delay primitive (SLEEP / pg_sleep /
+    WAITFOR DELAY) AND the response is at least ``delay`` seconds slower than a
+    benign baseline -- the database paused because it executed the injected sleep.
+    This proves injection with no visible data or error, so it catches blind points
+    the boolean/error oracles miss. The fitness rises with the observed extra delay
+    so the search has a gradient to climb; a payload with no delay primitive scores
+    0 regardless of how slow the response was (jitter is not evidence)."""
+    if not _SLEEP_PRIMITIVE_RE.search(payload or ""):
+        return 0.0, False
+    if not baseline_elapsed or delay <= 0:
+        return 0.0, False
+    extra = resp.elapsed - baseline_elapsed
+    gradient = max(0.0, min(1.0, extra / delay))
+    # A clear majority of the asked-for delay is reproduced -> confirmed. The margin
+    # tolerates jitter without letting a sub-second blip through.
+    return (1.0, True) if extra >= delay * 0.6 else (min(gradient, 0.95), False)
+
+
 def open_redirect_fitness(payload: str, resp, own_host: str | None = None
                           ) -> tuple[float, bool]:
     """Open-redirect fitness.
