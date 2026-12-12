@@ -10,11 +10,13 @@ All targets are expected to run locally (the usual ethical constraint applies).
 from __future__ import annotations
 
 import http.cookiejar
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from .authscan import AuthSession, LoginRecipe
 from .external import ExternalEndpoint
 
 _TOKEN_RE = re.compile(r"user_token'?\s*value='?([0-9a-f]{20,})", re.IGNORECASE)
@@ -76,6 +78,64 @@ def dvwa_prepare(base: str = "http://127.0.0.1:8081",
     return cookies
 
 
+def _env_creds(prefix: str, default_user: str, default_pass: str) -> tuple[str, str]:
+    """Read credentials from the environment (never argv/results), with a lab default.
+
+    e.g. prefix="DVWA" reads DVWA_USER / DVWA_PASS."""
+    return (os.environ.get(f"{prefix}_USER", default_user),
+            os.environ.get(f"{prefix}_PASS", default_pass))
+
+
+def dvwa_login_recipe(user: str | None = None, password: str | None = None) -> LoginRecipe:
+    """A form-login recipe for DVWA: scrape the anti-CSRF ``user_token`` from the
+    login page, post the credentials, and pin ``security=low``. A response that shows
+    the login form again means the session was lost (triggers re-login)."""
+    if user is None or password is None:
+        eu, ep = _env_creds("DVWA", "admin", "password")
+        user, password = user or eu, password or ep
+    return LoginRecipe(
+        path="/login.php",
+        credentials={"username": user, "password": password, "Login": "Login"},
+        kind="form",
+        csrf_field="user_token",
+        csrf_regex=r"user_token'?\s*value='?([0-9a-f]{20,})",
+        extra_cookies={"security": "low"},
+        logged_out_body=r"name=['\"]username['\"]",
+        login_redirect="/login.php",
+    )
+
+
+def dvwa_session(base: str = "http://127.0.0.1:8081",
+                 user: str | None = None, password: str | None = None) -> AuthSession:
+    """A logged-in :class:`AuthSession` for DVWA, after resetting its database.
+
+    Unlike :func:`dvwa_prepare` (which returns a static cookie dict), this session
+    re-authenticates automatically if DVWA drops the session mid-scan."""
+    u, p = (user, password)
+    if u is None or p is None:
+        eu, ep = _env_creds("DVWA", "admin", "password")
+        u, p = u or eu, p or ep
+    dvwa_prepare(base, u, p)          # one-time login + create/reset database
+    return AuthSession(base, dvwa_login_recipe(u, p)).login()
+
+
+# OWASP Juice Shop JSON login -> Bearer token. POST /rest/user/login {email,password}
+# returns {"authentication": {"token": "...", ...}}; the token rides in an
+# Authorization: Bearer header. Register the user first (or set JUICE_USER/JUICE_PASS).
+def juice_login_recipe(email: str | None = None, password: str | None = None) -> LoginRecipe:
+    if email is None or password is None:
+        ee, ep = _env_creds("JUICE", "admin@juice-sh.op", "admin123")
+        email, password = email or ee, password or ep
+    return LoginRecipe(
+        path="/rest/user/login",
+        credentials={"email": email, "password": password},
+        kind="json",
+        token_json_path="authentication.token",
+        header="Authorization",
+        header_template="Bearer {token}",
+    )
+
+
 # DVWA GET injection points (require the authenticated session cookies above).
 DVWA = {
     "base": "http://127.0.0.1:8081",
@@ -119,17 +179,19 @@ def main(argv=None):
     ap.add_argument("--budget", type=int, default=60)
     args = ap.parse_args(argv)
 
-    def show(title, base, eps, cookies=None):
+    def show(title, base, eps, cookies=None, auth=None):
         print(f"\n=== {title} ===")
-        for row in run_external(base, eps, args.runs, args.budget, cookies=cookies):
+        for row in run_external(base, eps, args.runs, args.budget,
+                                cookies=cookies, auth=auth):
             print(f"[{row['vuln']}] {row['path']}?{row['param']}=  ({row['note']})")
             for m, d in row["methods"].items():
                 print(f"   {m:7} {d['detections']}/{d['runs']}  "
                       f"median_evals={d['median_evals']}")
 
     if args.app in ("dvwa", "all"):
+        # Authenticated session with automatic re-login (resets the DB, logs in).
         show("DVWA (authenticated, security=low)", DVWA["base"],
-             DVWA["endpoints"], dvwa_prepare(DVWA["base"]))
+             DVWA["endpoints"], auth=dvwa_session(DVWA["base"]))
     if args.app in ("juice", "all"):
         show("OWASP Juice Shop", JUICE_SHOP["base"], JUICE_SHOP["endpoints"])
 
