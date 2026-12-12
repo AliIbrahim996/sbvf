@@ -47,6 +47,8 @@ WHY = {
             "(a database error or a different result).",
     "command_injection": "The injected command delayed the response compared with a "
                          "benign request, so it ran on the server.",
+    "sqli_time": "The injected SQL made the database pause, so the response was far "
+                 "slower than a benign request: the query executed the injection.",
     "open_redirect": "The response redirects to the attacker-controlled URL in its "
                      "Location header.",
     "ssti": "The server evaluated the injected template expression: the response "
@@ -151,7 +153,7 @@ def build_proof(vuln: str, pinned: Dict, param: Optional[str] = None,
     }
     if vuln == "open_redirect":
         proof["location"] = _header(resp.headers, "Location") or ""
-    elif vuln == "command_injection" and isinstance(baseline, (int, float)):
+    elif vuln in ("command_injection", "sqli_time") and isinstance(baseline, (int, float)):
         proof["baseline_ms"] = int(round(baseline * 1000))
     elif vuln == "sqli" and baseline is not None and hasattr(baseline, "status"):
         proof["baseline"] = {"status": baseline.status, "length": len(baseline.body or "")}

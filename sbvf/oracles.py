@@ -317,6 +317,21 @@ class Oracle:
             if self.strict:
                 fit, confirmed = self._strict_sqli(payload, r, fit, confirmed)
             return self._record(fit, confirmed, r, payload, baseline=self._baseline)
+        if self.vuln == "sqli_time":
+            # Time-based (blind) SQLi, strict live confirmation only. Compare the
+            # payload's response time against a benign baseline, fetched once.
+            if self._baseline_elapsed == 0.0:
+                self._baseline_elapsed = self._dispatch(self._BENIGN).elapsed
+            r = self._dispatch(payload)
+            fit, confirmed = F.sqli_time_fitness(payload, r, self._baseline_elapsed)
+            if confirmed:
+                # One slow response can be jitter: the delay must reproduce while a
+                # fresh benign request stays fast (same guard as time-based cmdi).
+                again = self._dispatch(payload)
+                benign = self._dispatch(self._BENIGN).elapsed
+                if not F.sqli_time_fitness(payload, again, benign)[1]:
+                    fit, confirmed = 0.5, False
+            return self._record(fit, confirmed, r, payload, baseline=self._baseline_elapsed)
         if self.vuln == "ssti":
             r = self._dispatch(payload)
             # Benign baseline, fetched once: a page that already shows the product

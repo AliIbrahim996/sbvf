@@ -29,6 +29,7 @@ _LABEL = {
     "xss": "XSS", "sqli": "SQL injection", "command_injection": "command injection",
     "open_redirect": "open redirect", "idor": "IDOR",
     "ssti": "template injection (SSTI)",
+    "sqli_time": "time-based SQL injection",
     "missing_auth": "missing authentication (public endpoint)",
 }
 
@@ -43,6 +44,24 @@ def _where_suffix(param: Optional[str], where: str) -> str:
 
 class TargetUnreachable(RuntimeError):
     """The base URL could not be reached (the app is probably not running)."""
+
+
+def _with_time_based(eps):
+    """Add a time-based (blind) SQLi probe alongside every ordinary SQLi endpoint.
+
+    Strict live confirmation also tries a timing oracle: a database that pauses for
+    the injected ``SLEEP(3)`` proves the injection even on a blind point where the
+    boolean/error checks see no visible change. This twin is created only here, so
+    the ``sqli_time`` grammar is never exercised by the research experiments. The
+    time probe is appended after the ordinary one, so a cheaper boolean/error
+    confirmation is found first and the slow timing probe only runs when needed.
+    """
+    from dataclasses import replace
+    out = list(eps)
+    for e in list(eps):
+        if e.vuln == "sqli":
+            out.append(replace(e, vuln="sqli_time", note=f"time-based {e.note}"))
+    return out
 
 
 def confirm_findings(findings: List[dict], base_url: str, *,
@@ -94,10 +113,16 @@ def confirm_findings(findings: List[dict], base_url: str, *,
     attempted = confirmed = findings_confirmed = 0
     for f in findings:
         eps, _ = derive_endpoints([f], strip_prefix, routes or {})
+        eps = _with_time_based(eps)
         if not eps:
             continue
         checks = []
+        confirmed_sqli = set()
         for e in eps:
+            # The time-based twin is a fallback: if the ordinary SQLi probe on the
+            # same endpoint already confirmed, skip the slow timing scan.
+            if e.vuln == "sqli_time" and (e.path, e.param, e.method, e.where) in confirmed_sqli:
+                continue
             attempted += 1
             label = _LABEL.get(e.vuln, e.vuln)
             where = _where_suffix(e.param, e.where)
@@ -111,6 +136,8 @@ def confirm_findings(findings: List[dict], base_url: str, *,
                 step("confirm", f"   could not test {label} at {e.path}{where}: {exc}")
                 continue
             if res.confirmed:
+                if e.vuln == "sqli":
+                    confirmed_sqli.add((e.path, e.param, e.method, e.where))
                 check = {
                     "vuln": e.vuln, "path": e.path, "param": e.param,
                     "method": e.method, "where": e.where, "algorithm": res.algorithm,

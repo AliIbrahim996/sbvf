@@ -671,6 +671,14 @@ class _HardeningApp(BaseHTTPRequestHandler):
         if u.path == "/slow":
             time.sleep(1.0)
             return self._out("<p>late</p>")
+        if u.path == "/time_sqli":
+            # Blind time-based point: the page never changes, but a payload carrying
+            # a SLEEP/pg_sleep/WAITFOR primitive makes the "database" pause. Real
+            # sleep so the search drives genuine timing over HTTP.
+            import re as _re
+            if _re.search(r"sleep\s*\(|pg_sleep\s*\(|waitfor\s+delay", q, _re.I):
+                time.sleep(2.0)
+            return self._out("<p>ok</p>")
         if u.path == "/always_error":
             return self._out("<p>SQLSTATE[HY000] maintenance</p><p>" + _html.escape(q) + "</p>")
         return self._out("<p>not found</p>", 404)
@@ -749,6 +757,58 @@ class TestOracleHardening(unittest.TestCase):
         o = self._cmdi_oracle([0.05, 3.0, 3.0, 0.05])
         self.assertTrue(o.evaluate(_Fixed("; sleep 3"))[1])
         self.assertIsNotNone(o.proof)
+
+    # --- time-based (blind) SQL injection ----------------------------------
+
+    def test_sqli_time_fitness_needs_a_delay_primitive(self):
+        from sbvf.oracles import Resp
+        slow = Resp(200, "", {}, 3.2)
+        # a payload that carries SLEEP and ran slow -> confirmed
+        self.assertEqual(
+            fitness.sqli_time_fitness("1' OR SLEEP(3)-- ", slow, 0.05), (1.0, True))
+        # the same slow response, but no delay primitive -> jitter, never confirmed
+        self.assertEqual(
+            fitness.sqli_time_fitness("1' OR 1=1-- ", slow, 0.05), (0.0, False))
+        # a delay primitive but a fast response -> not confirmed (small gradient)
+        fit, ok = fitness.sqli_time_fitness("1' OR SLEEP(3)-- ", Resp(200, "", {}, 0.06), 0.05)
+        self.assertFalse(ok)
+        self.assertLess(fit, 0.6)
+
+    def _time_oracle(self, delays):
+        """sqli_time oracle whose responses take the given times, in order."""
+        from sbvf.oracles import Resp
+        o = Oracle(Target(self.base), "/x", "id", "sqli_time", strict=True)
+        seq = iter(delays)
+        o._dispatch = lambda payload, follow_redirects=True: Resp(200, "ok", {}, next(seq))
+        return o
+
+    def test_sqli_time_one_slow_response_is_not_enough(self):
+        # baseline fast, payload slow once (jitter), repeat fast -> rejected
+        o = self._time_oracle([0.05, 2.4, 0.05, 0.05])
+        self.assertEqual(o.evaluate(_Fixed("1' OR SLEEP(3)-- ")), (0.5, False))
+        self.assertIsNone(o.proof)
+
+    def test_sqli_time_reproducible_delay_is_confirmed(self):
+        o = self._time_oracle([0.05, 3.0, 3.0, 0.05])
+        self.assertTrue(o.evaluate(_Fixed("1' OR SLEEP(3)-- "))[1])
+        self.assertIsNotNone(o.proof)
+        # the pinned baseline is the benign elapsed (a float) -> timing proof
+        from sbvf.proof import build_proof
+        p = build_proof("sqli_time", o.proof, param="id")
+        self.assertIn("baseline_ms", p)
+        self.assertIn("slower", p["why"])
+
+    def test_sqli_time_confirmed_live_over_http(self):
+        o, res = self._search(self.base, "/time_sqli", "q", "sqli_time", True,
+                              algo="GA", budget=80)
+        self.assertTrue(res.confirmed)
+        self.assertRegex(res.best_payload.lower(), r"sleep\(|pg_sleep\(|waitfor delay")
+        self.assertIsNotNone(o.proof)
+
+    def test_sqli_time_is_strict_only_not_a_research_class(self):
+        # The thesis experiments and the external runner must never drive it.
+        from sbvf.sast.bridge import DYNAMIC_VULNS
+        self.assertNotIn("sqli_time", DYNAMIC_VULNS)
 
     # --- XSS ---------------------------------------------------------------
 
