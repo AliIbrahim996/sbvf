@@ -1,7 +1,5 @@
 name: "SBVF review"
-description: >
-  Scan a pull request with SBVF and comment on only the new findings (inline on the
-  changed lines, plus one summary that is updated on every push).
+description: "Scan a pull request with SBVF and comment inline on only the new findings, plus a summary updated on each push."
 branding:
   icon: shield
   color: blue
