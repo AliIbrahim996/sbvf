@@ -108,13 +108,48 @@ else and is intended solely for a local lab instance you are authorized to test.
 ### Bundled real-app targets (DVWA, OWASP Juice Shop)
 
 ```bash
-docker compose --profile labs up -d dvwa juice-shop   # DVWA :8081, Juice Shop :3000
+docker compose --profile labs up -d dvwa juice-shop   # DVWA :8081, Juice Shop :3002
 python -m sbvf.integrations --app all --runs 15 --budget 60
 ```
 
 `sbvf/integrations.py` logs into DVWA (resets its DB, selects the "low" security level)
 and targets Juice Shop's SQL-injectable product-search API. Observed result: the search
 methods find the flaws in ~2 evaluations versus ~9–10 for the fixed-list Static baseline.
+
+### Authenticated scanning
+
+Many real vulnerabilities live behind a login. An `AuthSession` logs in once, carries the
+session cookie and/or a bearer token into every request the oracle sends, and — if the
+app drops the session mid-scan — re-authenticates and retries the request automatically
+(capped, so a truly broken login fails loudly instead of silently scanning logged-out).
+
+A login is described declaratively with a `LoginRecipe`:
+
+```python
+from sbvf.authscan import AuthSession, LoginRecipe
+from sbvf.external import run_external, ExternalEndpoint
+
+# Form login that scrapes an anti-CSRF token, then carries the session cookie:
+recipe = LoginRecipe(
+    path="/login", kind="form",
+    credentials={"username": "scanner", "password": "..."},
+    csrf_field="user_token", csrf_regex=r"user_token'?\s*value='?([0-9a-f]{20,})",
+    logged_out_body=r"name=['\"]username['\"]",   # this body == session lost -> re-login
+)
+auth = AuthSession("http://127.0.0.1:8081", recipe)
+run_external("http://127.0.0.1:8081",
+             [ExternalEndpoint("/account", "id", "idor")],
+             runs=5, budget=60, auth=auth)
+```
+
+A JSON login that returns a bearer token is the same shape with `kind="json"` and
+`token_json_path="authentication.token"` (the token is sent as `Authorization: Bearer …`).
+Ready-made recipes for the labs: `integrations.dvwa_session()` (form + CSRF, resets the DB)
+and `integrations.juice_login_recipe()` (JSON → bearer). Credentials are read from the
+environment (`DVWA_USER`/`DVWA_PASS`, `JUICE_USER`/`JUICE_PASS`), never from the command
+line, and never stored in scan parameters or results. The confirmation stage
+(`confirm_findings(..., auth=…)`) accepts the same session, so proof-of-exploit runs behind
+authentication too; credential headers and cookies are redacted from the proof pack.
 
 ## Static source-code analysis (SAST)
 
