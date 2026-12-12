@@ -265,6 +265,12 @@ Live confirmation runs the oracle in strict mode, which adds cross-checks so tha
   request, the benign response must be stable, and the difference must remain after
   every reflection of the payload is removed. A page that only echoes the input is
   not counted.
+- **SQL injection, time-based (blind):** alongside the boolean/error checks, strict
+  mode also tries a payload that asks the database to pause (`SLEEP` / `pg_sleep` /
+  `WAITFOR DELAY`). A response that is seconds slower than a benign one — reproduced
+  so a single slow response cannot be jitter — proves injection even on a blind point
+  that shows no data or error. This probe runs only as a fallback, when the
+  boolean/error check did not already confirm the same endpoint.
 - **Command injection, timing-based:** the delay must reproduce while a fresh benign
   request stays fast. A single slow response can be network jitter.
 - **Open redirect:** the redirect must point to the payload's own off-site host.
@@ -273,7 +279,9 @@ Live confirmation runs the oracle in strict mode, which adds cross-checks so tha
 These cross-checks cost a few extra requests per confirmation. The research
 experiments (`sbvf.experiment`) keep the original oracle, so the thesis numbers are
 reproducible. The open-redirect and timing rules apply in both modes, since neither
-class is part of the thesis benchmark.
+class is part of the thesis benchmark. Time-based SQL injection uses a **separate**
+payload grammar that strict confirmation alone drives, so the thesis `sqli` grammar —
+and every seeded search trajectory built on it — is untouched.
 
 #### Proof of exploit (live-confirmed findings)
 
@@ -284,7 +292,8 @@ pack** to that check:
 - the exact request as a **copy-pasteable `curl` command** (POSIX shell syntax);
 - the HTTP **status** and a **response excerpt** (at most 500 characters, centred on the
   payload), plus per class: the redirect `Location`, the timing against a benign
-  **baseline** for command injection, or the baseline status/length for SQL injection;
+  **baseline** for command injection and time-based SQL injection, or the baseline
+  status/length for boolean/error SQL injection;
 - **why** that response proves the vulnerability, and a UTC **timestamp**.
 
 It is shown in the finding card (with a "Copy curl" button), included in the PDF export,
