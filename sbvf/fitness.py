@@ -85,13 +85,29 @@ def sqli_fitness(payload: str, resp_main, resp_baseline=None) -> tuple[float, bo
     return gradient, False
 
 
+_POSITIVE_WORDS_RE = re.compile(
+    r"\b(?:welcome|exists?|valid user|user found|logged[\s-]?in|"
+    r"authenticat\w*|access granted)\b", re.IGNORECASE)
+# Negations that turn an otherwise-affirmative page into a "no match" answer, so a
+# boolean-blind FALSE branch ("User ID is MISSING", "does not exist") is not read
+# as positive.
+_NEGATION_RE = re.compile(
+    r"\b(?:missing|invalid|denied|not found|no such|does ?n'?t|do ?not|"
+    r"doesn|no user|not exist\w*)\b", re.IGNORECASE)
+
+
 def _looks_positive(body: str) -> bool:
-    """Heuristic that a SQL response indicates matched rows / successful auth."""
+    """Heuristic that a SQL response indicates matched rows / successful auth.
+
+    Recognises row counts ("found: 3"), a "welcome" page, and word-answer boolean
+    oracles ("User ID exists in the database") -- the last guarded by _NEGATION_RE
+    so the FALSE branch of a blind oracle ("... is MISSING ...") reads as negative.
+    """
     b = body.lower()
-    if "welcome" in b:
-        return True
     m = re.search(r"(?:rows?|found)[^0-9]*(\d+)", b)
-    return bool(m and int(m.group(1)) > 0)
+    if m and int(m.group(1)) > 0:
+        return True
+    return bool(_POSITIVE_WORDS_RE.search(b) and not _NEGATION_RE.search(b))
 
 
 # A harmless, unique token the command-injection grammar asks the shell to echo.

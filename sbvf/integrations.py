@@ -89,11 +89,18 @@ DVWA = {
 
 # OWASP Juice Shop: the product-search endpoint is SQL-injectable over GET and returns
 # SQLite error text in its JSON body, which the error-based oracle detects. No auth.
+# Port 3002 matches docker-compose (3000 is taken by the SBVF dashboard).
+# /redirect allows a target only when it *contains* an allow-listed URL as a
+# substring, so the decoy carries one of Juice Shop's allow-listed links while the
+# browser still lands on example.com.
+_JUICE_DECOY = "https://github.com/juice-shop/juice-shop"
 JUICE_SHOP = {
-    "base": "http://127.0.0.1:3000",
+    "base": "http://127.0.0.1:3002",
     "endpoints": [
         ExternalEndpoint("/rest/products/search", "q", "sqli", "vulnerable",
                          "REST product search SQLi"),
+        ExternalEndpoint("/redirect", "to", "open_redirect", "vulnerable",
+                         "allow-list bypass redirect", decoy=_JUICE_DECOY),
     ],
 }
 
