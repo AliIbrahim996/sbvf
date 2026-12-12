@@ -9,7 +9,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **Time-based (blind) SQL injection** in strict live confirmation — a payload that
+  makes the database pause (`SLEEP` / `pg_sleep` / `WAITFOR DELAY`) confirms injection
+  on blind points that show no data or error, run as a fallback when the
+  boolean/error check did not already confirm the endpoint. Uses a separate payload
+  grammar, so the thesis experiments are unchanged.
 
 ## [1.0.0] - 2026-12-12
 
