@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to SBVF are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+How releases are cut is described in [Releasing](README.md#releasing).
+
+## [Unreleased]
+
+_Nothing yet._
+
+## [1.0.0] - 2026-12-12
+
+First tagged release. SBVF pairs a search-based dynamic vulnerability finder (the
+thesis contribution) with a static analyzer, live exploit confirmation, a dashboard
+and CI/CD integrations.
+
+### Added
+
+- **Search-based detection engine** — Random Search, Genetic Algorithm and Cuckoo
+  Search over a per-vulnerability payload grammar, compared head-to-head against a
+  fixed-payload static baseline under a shared evaluation budget.
+- **Static analyzer (SAST)** — inter-procedural taint analysis for PHP, Python and
+  JavaScript with class-aware sanitizers and flow-sensitive taint killing; route
+  recovery for Django, Flask, Laravel, Express, NestJS and FastAPI; an optional
+  tree-sitter PHP parser.
+- **Vulnerability classes** — SQL injection, XSS, command and code injection, path
+  traversal, file inclusion, open redirect, SSRF, IDOR, plus rule-based XXE, weak JWT
+  verification, mass assignment, permissive CORS and server-side template injection.
+- **Live confirmation** — connect to a running app and reproduce static findings with
+  the search engine; a strict oracle mode adds cross-checks (benign-baseline diffing
+  and reproduction) so a "proven" verdict means the payload itself caused the effect.
+- **Proof-of-exploit pack** — each confirmed finding carries a copy-pasteable `curl`
+  command, a response excerpt, a baseline and a timestamp, with secrets redacted.
+- **Authenticated scanning** — declarative login recipes (form or JSON), CSRF scraping,
+  bearer-token extraction and automatic re-login, opt-in per target.
+- **Confidence labels** — proven / likely / possible, surfaced in the CLI, dashboard,
+  reports and SARIF.
+- **CI/CD integrations** — SARIF 2.1.0 output for GitHub code scanning, diff mode and
+  baseline mode (report only new findings), a merge/pull-request review bot for GitHub
+  and GitLab, and a composite GitHub Action.
+- **Benchmarks** — a labelled precision/recall benchmark over the in-repo testbed with
+  a CI recall gate, and a third-party benchmark against real vulnerable apps (DVNA and
+  DSVW).
+- **Dashboard** — a Next.js frontend for running scans, browsing findings and live
+  confirmation, with multi-user accounts behind an opt-in flag.
+- **Packaging** — `pyproject.toml` with a stdlib-only core and optional `[store]` and
+  `[ai]` extras; `sbvf-scan`, `sbvf-scan-repo` and `sbvf-review` console scripts.
+- **Security hardening** — Host/Origin guards and bounded parameters on the server,
+  secret redaction in findings, git-credential scrubbing, and a clone size cap for
+  remote-repository scans.
+
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.0.0...HEAD
+[1.0.0]: https://github.com/AliIbrahim996/sbvf/releases/tag/1.0.0

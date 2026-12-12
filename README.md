@@ -584,6 +584,29 @@ curl -sc $C -X POST localhost:8080/api/auth/register \
 curl -sb $C localhost:8080/api/scans        # only alice's scans
 ```
 
+## Releasing
+
+Every release ships with a changelog. [`CHANGELOG.md`](CHANGELOG.md) is the single
+source of truth (format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning: [SemVer](https://semver.org/spec/v2.0.0.html)). To cut a release:
+
+1. Move the accumulated **`## [Unreleased]`** entries into a new
+   **`## [X.Y.Z] - YYYY-MM-DD`** section (add a fresh empty `Unreleased`).
+2. Bump `__version__` in [`sbvf/__init__.py`](sbvf/__init__.py) to `X.Y.Z`
+   (`pyproject.toml` reads it, so the package version follows).
+3. Merge that to `main`, then tag the commit and push the tag:
+
+   ```bash
+   git tag X.Y.Z && git push origin X.Y.Z
+   ```
+
+The `Release notes` workflow (`.github/workflows/release.yml`) fires on the tag,
+extracts that version's `CHANGELOG.md` section, and publishes it as the GitHub
+Release notes (creating the Release, or filling in the notes if the Release was made
+in the UI first). A leading `v` in the tag (`vX.Y.Z`) is accepted too. The job fails
+if `CHANGELOG.md` has no matching section, so a release can never go out with empty
+notes.
+
 ## Layout
 
 ```
