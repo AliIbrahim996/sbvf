@@ -100,7 +100,7 @@ def confirm_findings(findings: List[dict], base_url: str, *,
                 t = Target(base_url, allow_remote=allow_remote, cookies=cookies)
                 o = Oracle(t, e.path, e.param, e.vuln, extra=e.extra, method=e.method,
                            where=e.where, path_template=e.path_template,
-                           strict=True)
+                           strict=True, redirect_decoy=getattr(e, "decoy", None))
                 res = algo(o, budget, 0)
             except Exception as exc:
                 step("confirm", f"   could not test {label} at {e.path}{where}: {exc}")

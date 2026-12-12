@@ -635,6 +635,31 @@ class _HardeningApp(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         if u.path == "/login_redirect":
             return self._out("", 302, {"Location": f"http://127.0.0.1:{port}/login"})
+        if u.path == "/allowlist_redirect":
+            # Redirects only when the target *contains* an allow-listed URL, like
+            # Juice Shop: bypassable with http://evil/?x=<allow-listed>. Also allows
+            # same-site (so a {SELF} payload bypasses it).
+            to = qs.get("to", [""])[0]
+            if to and ("trusted.example" in to or f"127.0.0.1:{port}" in to):
+                return self._out("", 302, {"Location": to})
+            return self._out("<p>redirect blocked</p>")
+        if u.path == "/blind_user":
+            # Boolean-blind oracle that answers in words (DVWA-style): a row match
+            # says "exists", otherwise "MISSING". Real sqlite, string-concatenated
+            # query, so a tautology genuinely injects.
+            import sqlite3
+            db = sqlite3.connect(":memory:")
+            db.execute("CREATE TABLE users(name TEXT)")
+            db.execute("INSERT INTO users VALUES ('alice')")
+            try:
+                rows = db.execute(
+                    "SELECT 1 FROM users WHERE name = '%s'" % q).fetchall()
+            except Exception:
+                rows = []
+            db.close()
+            msg = ("User ID exists in the database."
+                   if rows else "User ID is MISSING from the database.")
+            return self._out("<p>" + msg + "</p>")
         if u.path == "/static_alert":
             return self._out("<script>alert(1)</script><p>" + _html.escape(q) + "</p>")
         if u.path == "/echo_found":
@@ -814,6 +839,36 @@ class TestOracleHardening(unittest.TestCase):
         self.assertGreaterEqual(r.elapsed, 0.3)
         with self.assertRaises(Exception):          # other network errors still raise
             Target("http://127.0.0.1:1", timeout=0.3).get("/")
+
+    # --- recall gaps found on real apps -------------------------------------
+
+    def test_blind_boolean_sqli_answered_in_words_is_found(self):
+        # a benign name is "MISSING"; a tautology makes every row "exists"
+        self.assertFalse(fitness._looks_positive("User ID is MISSING from the database."))
+        self.assertTrue(fitness._looks_positive("User ID exists in the database."))
+        for algo in ("RS", "GA", "CS"):
+            res = self._search(self.base, "/blind_user", "q", "sqli", False, algo,
+                               budget=200)[1]
+            self.assertTrue(res.confirmed, algo)
+
+    def test_allowlist_redirect_bypassed_with_a_decoy(self):
+        for algo in ("RS", "GA", "CS"):
+            o = Oracle(Target(self.base), "/allowlist_redirect", "to", "open_redirect",
+                       redirect_decoy="https://trusted.example/ok")
+            res = ALGORITHMS[algo](o, budget=200, seed=0)
+            self.assertTrue(res.confirmed, algo)
+
+    def test_allowlist_redirect_bypassed_via_self_origin(self):
+        # a filter that allows same-site is bypassed generically (no decoy needed)
+        o = Oracle(Target(self.base), "/allowlist_redirect", "to", "open_redirect")
+        res = ALGORITHMS["GA"](o, budget=200, seed=0)
+        self.assertTrue(res.confirmed)
+
+    def test_decoy_slot_is_skipped_when_no_decoy_is_configured(self):
+        o = Oracle(Target(self.base), "/allowlist_redirect", "to", "open_redirect")
+        self.assertIsNone(o._resolve_redirect("//example.com/?next={DECOY}"))
+        self.assertEqual(o._resolve_redirect("//example.com/?url={SELF}"),
+                         "//example.com/?url=" + self.base)
 
     def test_live_confirmation_uses_the_strict_oracle(self):
         def finding(file, vuln):
