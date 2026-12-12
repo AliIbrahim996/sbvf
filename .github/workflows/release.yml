@@ -1,0 +1,64 @@
+name: Release notes
+
+# When a version tag is pushed, publish that version's CHANGELOG.md section as the
+# GitHub Release notes (creating the Release if it does not exist yet, or filling in
+# the notes if the Release was made in the UI first). This is the "change log with
+# every release" convention: the tag is the trigger, CHANGELOG.md is the single
+# source of truth.
+#
+# Tags are bare semantic versions (e.g. 1.2.0); a leading "v" (v1.2.0) is tolerated.
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+# The job creates/edits a Release, which writes to the repository.
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: publish release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract this version's CHANGELOG section
+        run: |
+          # $GITHUB_REF_NAME is the pushed tag; the trigger filter restricts it to a
+          # semantic version, and it is read as data (argv / env), never interpolated
+          # into a shell command, so it cannot inject.
+          python3 - "$GITHUB_REF_NAME" <<'PY' > RELEASE_NOTES.md
+          import re, sys
+          tag = sys.argv[1]
+          ver = tag[1:] if tag.startswith("v") else tag
+          grab, out = False, []
+          for ln in open("CHANGELOG.md", encoding="utf-8").read().splitlines():
+              if re.match(r"^## \[" + re.escape(ver) + r"\]", ln):
+                  grab = True
+                  continue
+              if grab and ln.startswith("## ["):
+                  break
+              if grab:
+                  out.append(ln)
+          sys.stdout.write("\n".join(out).strip() + "\n")
+          PY
+          if [ "$(tr -d '[:space:]' < RELEASE_NOTES.md)" = "" ]; then
+            echo "::error::No CHANGELOG.md section for '$GITHUB_REF_NAME'. Add a '## [<version>]' entry before tagging." >&2
+            exit 1
+          fi
+          echo "Release notes for $GITHUB_REF_NAME:"
+          cat RELEASE_NOTES.md
+
+      - name: Publish or update the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          fi
