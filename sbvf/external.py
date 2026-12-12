@@ -52,10 +52,16 @@ DSVW = {
 
 _LINK_RE = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
 
+# Links that would end or reset an authenticated session: never crawl them (following
+# logout.php drops the cookie; setup/security pages reset state). Harmless unauthenticated.
+_SESSION_SINK_RE = re.compile(r"logout|signout|sign-out|setup|security|destroy",
+                              re.IGNORECASE)
+
 
 def light_crawl(target: Target, start_paths=("/",), max_pages=20) -> list[tuple[str, str]]:
     """Return a de-duplicated list of (path, param) GET injection points found by
-    following same-host links that carry query parameters. Intentionally shallow."""
+    following same-host links that carry query parameters. Intentionally shallow.
+    Session-ending links (logout/setup/security) are never followed."""
     seen_pages, found = set(), []
     queue = list(start_paths)
     while queue and len(seen_pages) < max_pages:
@@ -69,6 +75,8 @@ def light_crawl(target: Target, start_paths=("/",), max_pages=20) -> list[tuple[
             continue
         for href in _LINK_RE.findall(r.body):
             href = html.unescape(href)   # &amp; -> & so query params parse correctly
+            if _SESSION_SINK_RE.search(href):
+                continue  # don't log ourselves out or reset the app
             parsed = urllib.parse.urlparse(href)
             if parsed.netloc and parsed.netloc not in target.base:
                 continue  # stay on the same host
@@ -84,9 +92,16 @@ def light_crawl(target: Target, start_paths=("/",), max_pages=20) -> list[tuple[
 
 
 def run_external(base_url: str, endpoints, runs: int, budget: int,
-                 cookies: dict | None = None, methods=None, allow_remote: bool = False):
-    """Run every method against each endpoint; return per-endpoint results."""
+                 cookies: dict | None = None, methods=None, allow_remote: bool = False,
+                 auth=None):
+    """Run every method against each endpoint; return per-endpoint results.
+
+    When ``auth`` (an :class:`~sbvf.authscan.AuthSession`) is given it is logged in
+    once here and shared across every Target, so each probe carries the session and
+    a dropped session is re-established automatically."""
     methods = methods or ALL_METHODS
+    if auth is not None:
+        auth.login()
     report = []
     for e in endpoints:
         row = {"path": e.path, "param": e.param, "vuln": e.vuln,
@@ -96,7 +111,7 @@ def run_external(base_url: str, endpoints, runs: int, budget: int,
             seeds = [0] if name == "Static" else range(runs)
             confirmed, evals = 0, []
             for seed in seeds:
-                t = Target(base_url, allow_remote=allow_remote, cookies=cookies)
+                t = Target(base_url, allow_remote=allow_remote, cookies=cookies, auth=auth)
                 o = Oracle(t, e.path, e.param, e.vuln, extra=e.extra,
                            method=e.method, where=e.where, path_template=e.path_template,
                            redirect_decoy=e.decoy)

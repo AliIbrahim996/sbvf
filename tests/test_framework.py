@@ -881,5 +881,263 @@ class TestOracleHardening(unittest.TestCase):
         self.assertEqual([f.get("confidence") for f in fs], ["likely", "likely", "proven"])
 
 
+class _AuthApp(BaseHTTPRequestHandler):
+    """A login-protected app for authenticated-scanning tests.
+
+    - GET  /login       login form carrying a hidden CSRF token and a username field
+    - POST /login       form login: checks creds + CSRF, sets a `session` cookie
+    - POST /api/login    JSON login: returns {"authentication": {"token": ...}} (bearer)
+    - GET  /secret?q=    reflected-XSS endpoint, served only to a valid session/bearer;
+                         otherwise serves the login page (so it "looks logged out")
+    - GET  /safe403      always 403 (a safe endpoint that must NOT trigger re-login)
+
+    A session/bearer token is valid for ``max_uses`` authenticated GET /secret hits
+    (None = unlimited); after that the endpoint answers as logged out, which drives
+    the re-login path. Credentials are keyword-free (GitGuardian).
+    """
+    USER, PASSWORD = "scanner", "orange-river-kite"
+    CSRF = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"
+
+    # mutable per-test state (class-level; reset() before each test)
+    sessions: dict = {}
+    max_uses = None
+    logins = 0
+    _counter = 0
+
+    @classmethod
+    def reset(cls, max_uses=None):
+        cls.sessions = {}
+        cls.max_uses = max_uses
+        cls.logins = 0
+        cls._counter = 0
+
+    @classmethod
+    def _new_token(cls) -> str:
+        cls._counter += 1
+        cls.logins += 1
+        tok = f"tok{cls._counter}"
+        cls.sessions[tok] = cls.max_uses
+        return tok
+
+    def log_message(self, *a):
+        pass
+
+    def _out(self, text, code=200, headers=None):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    _LOGIN_PAGE = ("<form action='login.php' method='post'>"
+                   "<input name='username'>"
+                   "<input type='hidden' name='user_token' value='%s'></form>")
+
+    def _credentials_ok(self, data) -> bool:
+        return (data.get("username") == self.USER
+                and data.get("password") == self.PASSWORD)
+
+    def _valid_token(self, tok) -> bool:
+        """True if tok is a known session with remaining uses (decrements it)."""
+        left = self.sessions.get(tok)
+        if left is None and tok in self.sessions:        # unlimited
+            return True
+        if not left:                                      # None/0 -> logged out
+            return False
+        self.sessions[tok] = left - 1
+        return True
+
+    def _authed(self) -> bool:
+        cookie = self.headers.get("Cookie", "") or ""
+        for part in cookie.split(";"):
+            if part.strip().startswith("session="):
+                return self._valid_token(part.strip()[len("session="):])
+        auth = self.headers.get("Authorization", "") or ""
+        if auth.startswith("Bearer "):
+            return self._valid_token(auth[len("Bearer "):])
+        return False
+
+    def do_GET(self):
+        import urllib.parse as up
+        u = up.urlparse(self.path)
+        qs = up.parse_qs(u.query)
+        q = qs.get("q", [""])[0]
+        if u.path == "/login":
+            return self._out(self._LOGIN_PAGE % self.CSRF)
+        if u.path == "/safe403":
+            return self._out("<p>forbidden</p>", 403)
+        if u.path == "/secret":
+            if not self._authed():
+                return self._out(self._LOGIN_PAGE % self.CSRF)   # looks logged out
+            # authenticated: reflect q unescaped (real XSS) and leak a secret marker
+            return self._out(f"<p>secret=FLAG hello {q}</p>")
+        return self._out("<p>404</p>", 404)
+
+    def do_POST(self):
+        import json as _json
+        import urllib.parse as up
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace")
+        u = up.urlparse(self.path)
+        if u.path == "/api/login":
+            try:
+                data = _json.loads(raw)
+            except ValueError:
+                data = {}
+            if data.get("email") == self.USER and data.get("password") == self.PASSWORD:
+                tok = self._new_token()
+                return self._out(_json.dumps({"authentication": {"token": tok}}))
+            return self._out("{}", 401)
+        if u.path == "/login":
+            data = {k: v[0] for k, v in up.parse_qs(raw).items()}
+            if self._credentials_ok(data) and data.get("user_token") == self.CSRF:
+                tok = self._new_token()
+                return self._out("<p>welcome</p>",
+                                 headers={"Set-Cookie": f"session={tok}; Path=/"})
+            return self._out(self._LOGIN_PAGE % self.CSRF, 401)
+        return self._out("<p>404</p>", 404)
+
+
+class TestAuthenticatedScanning(unittest.TestCase):
+    """5.x authenticated scanning: login recipes, bearer, re-login, session safety."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), _AuthApp)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        time.sleep(0.2)
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        _AuthApp.reset()
+
+    def _form_recipe(self):
+        from sbvf.authscan import LoginRecipe
+        return LoginRecipe(
+            path="/login",
+            credentials={"username": _AuthApp.USER, "password": _AuthApp.PASSWORD,
+                         "Login": "Login"},
+            kind="form", csrf_field="user_token",
+            csrf_regex=r"user_token'?\s*value='?([0-9a-f]{20,})",
+            logged_out_body=r"name=['\"]username['\"]",
+        )
+
+    def _json_recipe(self):
+        from sbvf.authscan import LoginRecipe
+        return LoginRecipe(
+            path="/api/login",
+            credentials={"email": _AuthApp.USER, "password": _AuthApp.PASSWORD},
+            kind="json", token_json_path="authentication.token",
+            logged_out_body=r"name=['\"]username['\"]",
+        )
+
+    def test_form_login_scrapes_csrf_and_sets_cookie(self):
+        from sbvf.authscan import AuthSession
+        s = AuthSession(self.base, self._form_recipe()).login()
+        self.assertIn("session", s.cookies())
+        # the secret endpoint serves data with the session cookie
+        from sbvf.oracles import Target
+        t = Target(self.base, auth=s)
+        self.assertIn("secret=FLAG", t.get("/secret").body)
+
+    def test_json_login_yields_a_bearer_header(self):
+        from sbvf.authscan import AuthSession
+        s = AuthSession(self.base, self._json_recipe()).login()
+        self.assertEqual(s.auth_headers().get("Authorization"), "Bearer tok1")
+        from sbvf.oracles import Target
+        t = Target(self.base, auth=s)
+        self.assertIn("secret=FLAG", t.get("/secret").body)
+
+    def test_expired_session_triggers_relogin_and_retry(self):
+        from sbvf.authscan import AuthSession
+        from sbvf.oracles import Target
+        _AuthApp.reset(max_uses=1)          # each token good for one /secret hit
+        s = AuthSession(self.base, self._form_recipe()).login()
+        t = Target(self.base, auth=s)
+        self.assertIn("secret=FLAG", t.get("/secret").body)   # 1st hit: token still valid
+        self.assertEqual(t.requests, 1)
+        # 2nd hit: token is now spent -> server looks logged out -> re-login + retry
+        self.assertIn("secret=FLAG", t.get("/secret").body)
+        self.assertEqual(t.requests, 2)       # retry did NOT re-count as an evaluation
+        self.assertEqual(s.relogins, 1)       # exactly one re-login happened
+        self.assertEqual(_AuthApp.logins, 2)
+
+    def test_relogin_cap_raises_when_session_cannot_be_restored(self):
+        from sbvf.authscan import AuthSession, AuthError
+        from sbvf.oracles import Target
+        _AuthApp.reset(max_uses=0)          # every token is born already spent
+        s = AuthSession(self.base, self._form_recipe()).login()
+        t = Target(self.base, auth=s, max_relogin=1)
+        with self.assertRaises(AuthError):
+            t.get("/secret")
+
+    def test_a_403_on_a_safe_endpoint_does_not_trigger_relogin(self):
+        from sbvf.authscan import AuthSession
+        from sbvf.oracles import Target
+        s = AuthSession(self.base, self._form_recipe()).login()
+        t = Target(self.base, auth=s)
+        r = t.get("/safe403")
+        self.assertEqual(r.status, 403)
+        self.assertEqual(s.relogins, 0)       # a safe 403 is not a logout signal
+
+    def test_unauthenticated_block_drops_cookies_and_bearer(self):
+        from sbvf.authscan import AuthSession
+        from sbvf.oracles import Target
+        s = AuthSession(self.base, self._json_recipe()).login()
+        t = Target(self.base, auth=s, cookies={"extra": "1"})
+        with t.unauthenticated():
+            h = t._request_headers()
+            self.assertNotIn("Authorization", h)
+            self.assertNotIn("Cookie", h)
+        # restored afterwards
+        self.assertIn("Authorization", t._request_headers())
+
+    def test_login_traffic_is_not_counted_as_evaluations(self):
+        from sbvf.authscan import AuthSession
+        from sbvf.oracles import Target
+        s = AuthSession(self.base, self._form_recipe())
+        s.login()
+        self.assertGreater(s.auth_requests, 0)    # GET /login + POST /login
+        t = Target(self.base, auth=s)
+        self.assertEqual(t.requests, 0)           # login did not touch the eval counter
+
+    def test_search_confirms_xss_behind_authentication(self):
+        from sbvf.authscan import AuthSession
+        from sbvf.external import run_external, ExternalEndpoint
+        s = AuthSession(self.base, self._form_recipe())
+        rows = run_external(self.base, [ExternalEndpoint("/secret", "q", "xss")],
+                            runs=1, budget=200, auth=s)
+        self.assertGreaterEqual(rows[0]["methods"]["GA"]["detections"], 1)
+
+    def test_missing_auth_probe_strips_the_bearer(self):
+        # With the bearer dropped on the anonymous probe, /secret looks protected,
+        # so a missing-auth scan does NOT confirm (it would if the token leaked).
+        from sbvf.authscan import AuthSession
+        from sbvf.oracles import Oracle, Target
+        s = AuthSession(self.base, self._json_recipe()).login()
+        o = Oracle(Target(self.base, auth=s), "/secret", "id", "missing_auth")
+        self.assertFalse(ALGORITHMS["RS"](o, budget=20, seed=0).confirmed)
+
+
+class TestProofRedactsCustomAuthHeaders(unittest.TestCase):
+    """Proof packs must redact credential headers by name, not only Authorization."""
+
+    def test_custom_credential_headers_are_redacted(self):
+        from sbvf.proof import redact_headers, REDACTED
+        out = redact_headers({"X-Api-Key": "k-123", "X-Auth-Token": "t-456",
+                              "Authorization": "Bearer abc", "Accept": "text/html"})
+        self.assertEqual(out["X-Api-Key"], REDACTED)
+        self.assertEqual(out["X-Auth-Token"], REDACTED)
+        self.assertEqual(out["Authorization"], REDACTED)
+        self.assertEqual(out["Accept"], "text/html")     # ordinary header kept
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

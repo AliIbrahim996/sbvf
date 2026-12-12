@@ -49,7 +49,7 @@ def confirm_findings(findings: List[dict], base_url: str, *,
                      routes: Optional[Dict[RouteKey, List[Route]]] = None,
                      strip_prefix: str = "", budget: int = 60,
                      algorithm: str = "GA", allow_remote: bool = False,
-                     cookies: Optional[dict] = None,
+                     cookies: Optional[dict] = None, auth=None,
                      on_step: Optional[Callable] = None) -> dict:
     """Confirm *findings* against the app running at *base_url*, in place.
 
@@ -77,9 +77,14 @@ def confirm_findings(findings: List[dict], base_url: str, *,
         if on_step:
             on_step(Step(kind=kind, text=text, data=data))
 
+    # When an AuthSession is supplied, log in once up front and share it across the
+    # preflight probe and every per-finding Target (one login per scan).
+    if auth is not None:
+        auth.login()
+
     # Preflight: a fresh Target validates the host (ValueError if non-local) and a
     # single request proves the app is actually up before we spend the search budget.
-    probe = Target(base_url, allow_remote=allow_remote, cookies=cookies)
+    probe = Target(base_url, allow_remote=allow_remote, cookies=cookies, auth=auth)
     try:
         probe.get("/")
     except Exception as exc:  # URLError / socket error -> not running / wrong port
@@ -97,7 +102,7 @@ def confirm_findings(findings: List[dict], base_url: str, *,
             label = _LABEL.get(e.vuln, e.vuln)
             where = _where_suffix(e.param, e.where)
             try:
-                t = Target(base_url, allow_remote=allow_remote, cookies=cookies)
+                t = Target(base_url, allow_remote=allow_remote, cookies=cookies, auth=auth)
                 o = Oracle(t, e.path, e.param, e.vuln, extra=e.extra, method=e.method,
                            where=e.where, path_template=e.path_template,
                            strict=True, redirect_decoy=getattr(e, "decoy", None))

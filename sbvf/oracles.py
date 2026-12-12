@@ -8,6 +8,7 @@ explicitly.
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import re
 import time
@@ -18,6 +19,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 from . import fitness as F
+from .authscan import AuthError
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -37,7 +39,8 @@ class Resp:
 
 class Target:
     def __init__(self, base_url: str, allow_remote: bool = False, timeout: float = 5.0,
-                 cookies: dict | None = None):
+                 cookies: dict | None = None, auth=None, headers: dict | None = None,
+                 max_relogin: int = 1):
         host = urllib.parse.urlparse(base_url).hostname or ""
         if host not in LOCAL_HOSTS and not allow_remote:
             raise ValueError(
@@ -46,13 +49,39 @@ class Target:
                 f"you have explicit authorization to test.")
         self.base = base_url.rstrip("/")
         self.timeout = timeout
-        self.cookies = cookies or {}   # session cookies for authenticated real apps
-        self.requests = 0  # evaluation counter
+        self.cookies = cookies or {}   # static session cookies for authenticated real apps
+        self.auth = auth               # optional AuthSession (adds cookies/bearer + re-login)
+        self.headers = headers or {}   # static extra request headers
+        self.max_relogin = max_relogin
+        self._auth_enabled = True      # toggled off by unauthenticated()
+        self.requests = 0  # evaluation counter (login/re-login traffic excluded)
 
-    def _cookie_header(self) -> dict:
-        if not self.cookies:
-            return {}
-        return {"Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items())}
+    def _auth_active(self) -> bool:
+        return self.auth is not None and self._auth_enabled
+
+    def _request_headers(self) -> dict:
+        """Cookie header + static headers + (when active) the AuthSession's cookies
+        and bearer header."""
+        headers = dict(self.headers)
+        cookies = dict(self.cookies)
+        if self._auth_active():
+            cookies.update(self.auth.cookies())
+            headers.update(self.auth.auth_headers())
+        if cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        return headers
+
+    @contextlib.contextmanager
+    def unauthenticated(self):
+        """Within the block, drop static cookies, the AuthSession's cookies/bearer,
+        and automatic re-login together -- so a truly unauthenticated request is sent
+        (used by the missing_auth oracle)."""
+        saved_cookies, saved_enabled = self.cookies, self._auth_enabled
+        self.cookies, self._auth_enabled = {}, False
+        try:
+            yield
+        finally:
+            self.cookies, self._auth_enabled = saved_cookies, saved_enabled
 
     def get(self, path: str, params: dict | None = None) -> Resp:
         return self.send("GET", path, query=params)
@@ -62,18 +91,36 @@ class Target:
         return self.send("POST", path, query=query, body=data)
 
     def send(self, method: str, path: str, query: dict | None = None,
-             body: dict | None = None, follow_redirects: bool = True) -> Resp:
+             body: dict | None = None, follow_redirects: bool = True,
+             _relogin: int = 0) -> Resp:
         """Issue one request. With follow_redirects=False a 3xx is returned as-is
-        (needed by the open-redirect oracle to read the Location header)."""
+        (needed by the open-redirect oracle to read the Location header).
+
+        When an AuthSession is attached and a response shows the session was lost,
+        re-login once and retry the same request (the retry does not re-count against
+        the evaluation budget)."""
         url = self.base + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
-        headers = self._cookie_header()
+        headers = self._request_headers()
         data = None
         if body is not None:
             data = urllib.parse.urlencode(body).encode()
             headers["Content-Type"] = "application/x-www-form-urlencoded"
-        self.requests += 1
+        if _relogin == 0:
+            self.requests += 1   # one logical evaluation; re-login retries don't re-count
+        resp = self._issue(method, url, data, headers, follow_redirects)
+        if self._auth_active() and self.auth.looks_logged_out(resp):
+            if _relogin >= self.max_relogin:
+                raise AuthError(
+                    f"session lost and re-login cap ({self.max_relogin}) reached for "
+                    f"{method} {path}")
+            self.auth.refresh()
+            return self.send(method, path, query, body, follow_redirects,
+                             _relogin=_relogin + 1)
+        return resp
+
+    def _issue(self, method, url, data, headers, follow_redirects) -> Resp:
         t0 = time.perf_counter()
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         sent = {"method": method, "url": url, "headers": dict(headers),
@@ -313,14 +360,11 @@ class Oracle:
         if self.vuln == "missing_auth":
             # Public-endpoint test: request the object with NO identity. The payload
             # is a benign object id; _dispatch sends it at the configured site
-            # (query / path / body). Any session cookies are dropped for this one
-            # request so the result reflects a truly unauthenticated caller.
-            saved = self.target.cookies
-            self.target.cookies = {}
-            try:
+            # (query / path / body). Cookies, any AuthSession session/bearer, and
+            # automatic re-login are all dropped for this one request so the result
+            # reflects a truly unauthenticated caller.
+            with self.target.unauthenticated():
                 r = self._dispatch(payload)
-            finally:
-                self.target.cookies = saved
             fit, confirmed = F.missing_auth_fitness(r.body, r.status)
             return self._record(fit, confirmed, r, payload)
         if self.vuln == "rbac":
