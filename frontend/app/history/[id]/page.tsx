@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
@@ -58,8 +58,8 @@ async function readSse(res: Response, onEvent: (event: string, data: any) => voi
   }
 }
 
-export default function ScanDetail({ params }: { params: { id: string } }) {
-  const id = params.id;
+export default function ScanDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   const { authEnabled, user, loading: authLoading, refresh } = useAuth();
   const [scan, setScan] = useState<StoredScan | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
