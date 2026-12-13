@@ -9,6 +9,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Security
+
+- Upgraded the dashboard frontend to **Next.js 15.5.29** (from 14.2.15, with React
+  19), clearing all outstanding `npm audit` advisories — including unauthenticated
+  RCE in the Image Optimization API and SSRF/response-forwarding issues that only
+  have fixes in the 15.5.x line.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
