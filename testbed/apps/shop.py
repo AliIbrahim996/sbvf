@@ -5,6 +5,7 @@ Designed so trivial payloads fail and a guided search is rewarded: the XSS endpo
 blocks the word 'script' and parentheses pairs, but event-handler attribute breakout
 still works; the SQLi endpoint blocks spaces but comment-based evasion works.
 """
+import atexit
 import html
 import sqlite3
 import urllib.parse
@@ -22,6 +23,9 @@ def _db():
 
 
 DB = _db()
+# In-memory DB shared by the handler for the server's life; close at process exit
+# (cannot be scoped with ``closing()``) to avoid an unclosed-database ResourceWarning.
+atexit.register(DB.close)
 
 
 def page(b):

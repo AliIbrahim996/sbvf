@@ -3,6 +3,7 @@
 Intentionally vulnerable; binds to 127.0.0.1 only; academic research use only.
 Endpoints are labelled in sbvf/datasets.py (the app itself never exposes labels).
 """
+import atexit
 import html
 import sqlite3
 import urllib.parse
@@ -21,6 +22,9 @@ def _db():
 
 
 DB = _db()
+# In-memory DB shared by the handler for the server's life; close at process exit
+# (cannot be scoped with ``closing()``) to avoid an unclosed-database ResourceWarning.
+atexit.register(DB.close)
 
 
 def page(b):
