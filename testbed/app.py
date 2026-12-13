@@ -7,6 +7,7 @@ Recall and False Positives can be measured precisely against the ground truth.
 Security note: this application is intentionally vulnerable. It binds to 127.0.0.1
 only and is for academic research use exclusively.
 """
+import atexit
 import html
 import sqlite3
 import urllib.parse
@@ -27,6 +28,10 @@ def build_db():
 
 
 DB = build_db()
+# The in-memory DB is shared by the handler for the server's whole life, so it
+# cannot be scoped with ``closing()``; close it at process exit instead, which
+# silences "ResourceWarning: unclosed database" (surfaced on Python 3.13+).
+atexit.register(DB.close)
 
 
 # ---------------------------------------------------------------------------
