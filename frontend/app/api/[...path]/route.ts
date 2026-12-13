@@ -28,8 +28,9 @@ function withSetCookie(upstream: Response, headers: Record<string, string>): Hea
   return out;
 }
 
-export async function GET(req: NextRequest, ctx: { params: { path: string[] } }) {
-  const target = `${API}/api/${ctx.params.path.join("/")}${req.nextUrl.search}`;
+export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const { path } = await ctx.params;
+  const target = `${API}/api/${path.join("/")}${req.nextUrl.search}`;
   let upstream: Response;
   try {
     upstream = await fetch(target, {
@@ -55,8 +56,9 @@ export async function GET(req: NextRequest, ctx: { params: { path: string[] } })
 
 // Forward a non-streaming method (DELETE now; POST added with Phase 2) and relay
 // the upstream JSON response verbatim.
-async function forward(req: NextRequest, ctx: { params: { path: string[] } }, method: string) {
-  const target = `${API}/api/${ctx.params.path.join("/")}${req.nextUrl.search}`;
+async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }, method: string) {
+  const { path } = await ctx.params;
+  const target = `${API}/api/${path.join("/")}${req.nextUrl.search}`;
   const hasBody = method !== "DELETE" && method !== "GET";
   let upstream: Response;
   try {
@@ -76,14 +78,15 @@ async function forward(req: NextRequest, ctx: { params: { path: string[] } }, me
   });
 }
 
-export function DELETE(req: NextRequest, ctx: { params: { path: string[] } }) {
+export function DELETE(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   return forward(req, ctx, "DELETE");
 }
 
 // POST is streamed (the AI-agents endpoint emits SSE progress); the body is
 // forwarded and the upstream stream is passed straight through, like GET.
-export async function POST(req: NextRequest, ctx: { params: { path: string[] } }) {
-  const target = `${API}/api/${ctx.params.path.join("/")}${req.nextUrl.search}`;
+export async function POST(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const { path } = await ctx.params;
+  const target = `${API}/api/${path.join("/")}${req.nextUrl.search}`;
   const body = await req.text();
   let upstream: Response;
   try {
