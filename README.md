@@ -601,24 +601,26 @@ curl -sb $C localhost:8080/api/scans        # only alice's scans
 
 Every release ships with a changelog. [`CHANGELOG.md`](CHANGELOG.md) is the single
 source of truth (format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
-versioning: [SemVer](https://semver.org/spec/v2.0.0.html)). To cut a release:
+versioning: [SemVer](https://semver.org/spec/v2.0.0.html)). Each feature PR adds its
+line under **`## [Unreleased]`**, so the next release's notes accrue as work merges.
 
-1. Move the accumulated **`## [Unreleased]`** entries into a new
-   **`## [X.Y.Z] - YYYY-MM-DD`** section (add a fresh empty `Unreleased`).
+**Cutting a release is one PR.** The `/release` skill automates it, or by hand:
+
+1. Move the **`## [Unreleased]`** entries into a new **`## [X.Y.Z] - YYYY-MM-DD`**
+   section (leave a fresh empty `Unreleased`) and update the links at the bottom.
 2. Bump `__version__` in [`sbvf/__init__.py`](sbvf/__init__.py) to `X.Y.Z`
    (`pyproject.toml` reads it, so the package version follows).
-3. Merge that to `main`, then tag the commit and push the tag:
+3. Open a `Release X.Y.Z` PR into `main` from a `release/X.Y.Z` branch and merge it.
 
-   ```bash
-   git tag X.Y.Z && git push origin X.Y.Z
-   ```
+On merge, `.github/workflows/release-on-merge.yml` sees the new `__version__` has no
+tag yet, then **creates the `X.Y.Z` tag at the merge commit and publishes the GitHub
+Release** with that version's `CHANGELOG.md` section as the notes. An ordinary merge
+does not bump `__version__`, so the workflow is a no-op on it. It fails loudly if
+`CHANGELOG.md` has no matching section, so a release never goes out with empty notes.
 
-The `Release notes` workflow (`.github/workflows/release.yml`) fires on the tag,
-extracts that version's `CHANGELOG.md` section, and publishes it as the GitHub
-Release notes (creating the Release, or filling in the notes if the Release was made
-in the UI first). A leading `v` in the tag (`vX.Y.Z`) is accepted too. The job fails
-if `CHANGELOG.md` has no matching section, so a release can never go out with empty
-notes.
+**Manual fallback.** `.github/workflows/release.yml` does the same publishing when a
+tag is pushed by hand (`git tag X.Y.Z && git push origin X.Y.Z`; a leading `v` is
+accepted) — use it only if the on-merge job cannot tag.
 
 ## Layout
 
