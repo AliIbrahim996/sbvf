@@ -5,6 +5,7 @@ These endpoints are the hard tier of the benchmark: trivial payloads are blocked
 a payload that bypasses the filter is rare in the search space. This is where a
 fitness-guided search is expected to show an advantage over random search.
 """
+import atexit
 import html
 import sqlite3
 import urllib.parse
@@ -28,6 +29,9 @@ def _db():
 
 
 DB = _db()
+# In-memory DB shared by the handler for the server's life; close at process exit
+# (cannot be scoped with ``closing()``) to avoid an unclosed-database ResourceWarning.
+atexit.register(DB.close)
 
 
 def page(b):
