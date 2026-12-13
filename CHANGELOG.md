@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
 ### Added
 
 - **Time-based (blind) SQL injection** in strict live confirmation — a payload that
@@ -58,5 +60,6 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.0.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.1.0...HEAD
+[1.1.0]: https://github.com/AliIbrahim996/sbvf/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/AliIbrahim996/sbvf/releases/tag/1.0.0
