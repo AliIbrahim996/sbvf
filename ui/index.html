@@ -419,6 +419,10 @@ el("go").onclick=async ()=>{
     el("pmsg").textContent="Completed"; el("go").disabled=false;
     clearInterval(timer); es.close();
   });
+  es.addEventListener("run_error",e=>{
+    let m="benchmark failed"; try{m=JSON.parse(e.data).message||m;}catch(_){}
+    el("pmsg").textContent=m; el("go").disabled=false; clearInterval(timer); if(es) es.close();
+  });
   es.onerror=()=>{el("pmsg").textContent="Stream ended"; el("go").disabled=false; clearInterval(timer); if(es) es.close();};
 };
 reset();

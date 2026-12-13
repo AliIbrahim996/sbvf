@@ -57,9 +57,18 @@ class _Server:
     def stream(self, path, *, until, timeout=30):
         """GET an SSE endpoint and read until *until* appears (event streams have
         no Content-Length, so a plain read() would block for EOF that never comes)."""
+        return self._stream("GET", path, until=until, timeout=timeout)
+
+    def stream_post(self, path, *, until, headers=None, body=None, timeout=30):
+        """POST to an SSE endpoint (e.g. the AI-agents stream) and read until
+        *until* appears."""
+        return self._stream("POST", path, until=until, headers=headers,
+                            body=body, timeout=timeout)
+
+    def _stream(self, method, path, *, until, headers=None, body=None, timeout=30):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
-            conn.request("GET", path)
+            conn.request(method, path, body=body, headers=headers or {})
             resp = conn.getresponse()
             buf = ""
             if resp.status == 200:
@@ -389,6 +398,188 @@ class TestAuthDisabledByDefault(unittest.TestCase):
         with _Server() as s:
             status, _ = s.request("GET", "/api/scans")
             self.assertIn(status, (200, 503))
+
+
+class TestRouting(unittest.TestCase):
+    """Characterization of the full GET/POST/DELETE route map, with the DB off.
+
+    These pin behaviour that the route-table refactor (reviewer 6.3) must preserve:
+    the exact routes, the DB-off 503s, the pre-parse DB gate, and the 404 fallthroughs.
+    No database is required (persistence stays disabled)."""
+
+    def test_index_served(self):
+        with _Server() as s:
+            for path in ("/", "/index.html"):
+                status, body = s.request("GET", path)
+                self.assertEqual(status, 200, path)
+                self.assertIn("<", body)                       # looks like HTML
+
+    def test_db_endpoints_503_when_off(self):
+        # Every persistence-backed GET answers 503 (not 404/500) with the DB off.
+        with _Server() as s:
+            for path in ("/api/scans", "/api/scans/1", "/api/scans/1/ai",
+                         "/api/activity", "/api/chat"):
+                status, _ = s.request("GET", path)
+                self.assertEqual(status, 503, path)
+
+    def test_bad_scan_id_still_hits_db_gate_first(self):
+        # The DB-off check runs before the id parse, so a non-numeric id is 503
+        # (not 400) while persistence is disabled — pinned so the refactor keeps
+        # the decorator ordering.
+        with _Server() as s:
+            status, _ = s.request("GET", "/api/scans/abc")
+            self.assertEqual(status, 503)
+
+    def test_delete_scan_503_when_off(self):
+        with _Server() as s:
+            status, _ = s.request("DELETE", "/api/scans/1")
+            self.assertEqual(status, 503)
+
+    def test_runs_events_malformed_is_404(self):
+        with _Server() as s:
+            status, _ = s.request("GET", "/api/runs/x/y")      # not <token>/events
+            self.assertEqual(status, 404)
+
+    def test_unknown_paths_are_404(self):
+        with _Server() as s:
+            self.assertEqual(s.request("GET", "/api/nope")[0], 404)
+            self.assertEqual(s.request("DELETE", "/api/runs/1")[0], 404)
+            status, _ = s.request("POST", "/api/nope",
+                                  headers={"Content-Type": "application/json"},
+                                  body="{}")
+            self.assertEqual(status, 404)
+
+    def test_ask_empty_question_is_400(self):
+        with _Server() as s:
+            status, _ = s.request("POST", "/api/ask",
+                                  headers={"Content-Type": "application/json"},
+                                  body=json.dumps({"question": "  "}))
+            self.assertEqual(status, 400)
+
+    def test_ask_with_question_is_503_when_db_off(self):
+        with _Server() as s:
+            status, body = s.request("POST", "/api/ask",
+                                     headers={"Content-Type": "application/json"},
+                                     body=json.dumps({"question": "what is vulnerable?"}))
+            self.assertEqual(status, 503)
+            self.assertIn("Q&A requires", json.loads(body)["message"])
+
+    def test_pick_branch_unknown_token_is_404(self):
+        with _Server() as s:
+            status, _ = s.request("POST", "/api/scan/branch",
+                                  headers={"Content-Type": "application/json"},
+                                  body=json.dumps({"token": "nope", "branch": "main"}))
+            self.assertEqual(status, 404)
+
+    def test_run_agents_route_reaches_handler(self):
+        # POST /api/scans/<id>/agents must dispatch to `_run_agents` with the id
+        # captured from the path. Stub the handler so the route binding is tested
+        # without the AI/SSE machinery (that behaviour has its own coverage).
+        calls = []
+        orig = server.UIHandler._run_agents
+
+        def fake(self, raw_id):
+            calls.append(raw_id)
+            self._read_json_body()            # drain the body (Windows reset guard)
+            self._json({"stub": True, "id": raw_id})
+
+        server.UIHandler._run_agents = fake
+        try:
+            with _Server() as s:
+                status, body = s.request(
+                    "POST", "/api/scans/7/agents",
+                    headers={"Content-Type": "application/json"},
+                    body=json.dumps({}))
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["id"], "7")
+        finally:
+            server.UIHandler._run_agents = orig
+        self.assertEqual(calls, ["7"])
+
+
+class TestAuthOnDispatch(unittest.TestCase):
+    """With auth forced on and no session, every non-public route (including an
+    unknown one) must answer 401 — while the public trio never does. Patches the
+    auth layer so no database is needed."""
+
+    def setUp(self):
+        self._enabled = server.store.auth.auth_enabled
+        self._get_user = server.store.repository.get_session_user
+        server.store.auth.auth_enabled = lambda: True
+        server.store.repository.get_session_user = lambda token: None
+
+    def tearDown(self):
+        server.store.auth.auth_enabled = self._enabled
+        server.store.repository.get_session_user = self._get_user
+
+    def test_public_routes_never_401(self):
+        with _Server() as s:
+            for path in ("/", "/index.html", "/api/auth/me", "/api/ai/status"):
+                status, _ = s.request("GET", path)
+                self.assertNotEqual(status, 401, path)
+
+    def test_protected_routes_401(self):
+        with _Server() as s:
+            for path in ("/api/scans", "/api/scans/1", "/api/activity", "/api/chat"):
+                status, _ = s.request("GET", path)
+                self.assertEqual(status, 401, path)
+
+    def test_unknown_protected_path_is_401_not_404(self):
+        # The auth gate runs before the 404 fallthrough, so an unknown path leaks
+        # nothing about what exists — it is 401 like any other protected route.
+        with _Server() as s:
+            self.assertEqual(s.request("GET", "/api/nope")[0], 401)
+
+    def test_protected_post_is_401(self):
+        with _Server() as s:
+            status, _ = s.request("POST", "/api/scans",
+                                  headers={"Content-Type": "application/json"},
+                                  body=json.dumps({"sample": "php_native"}))
+            self.assertEqual(status, 401)
+
+
+class TestRunStreamSurfacesErrors(unittest.TestCase):
+    """reviewer 6.3: the benchmark stream must not swallow a non-BrokenPipe error.
+    Patching the run generator to raise must produce a `run_error` SSE frame."""
+
+    def test_stream_emits_run_error_on_exception(self):
+        def boom(*a, **k):
+            raise RuntimeError("benchmark exploded")
+        server.SPLITS["_test_empty"] = lambda: []
+        orig = server.iter_runs
+        server.iter_runs = boom
+        try:
+            with _Server() as s:
+                _, body = s.request("POST", "/api/runs",
+                                    headers={"Content-Type": "application/json"},
+                                    body=json.dumps({"split": "_test_empty"}))
+                token = json.loads(body)["run_id"]
+                # Match the event header and stop there: the stream has no
+                # Content-Length, so reading past the final frame would block for
+                # an EOF that never comes (every SSE test here stops at its last
+                # event). Seeing `run_error` at all is what proves the fix — on
+                # the old code the exception propagated and no frame was sent.
+                status, stream = s.stream(f"/api/runs/{token}/events",
+                                          until="event: run_error")
+                self.assertEqual(status, 200)
+                self.assertIn("event: run_error", stream)
+        finally:
+            server.iter_runs = orig
+            server.SPLITS.pop("_test_empty", None)
+
+
+class TestRouteTableIntegrity(unittest.TestCase):
+    """Every route's handler name must resolve to a real method, so a typo in the
+    table fails here rather than at request time. Inert until the table exists."""
+
+    def test_handler_names_resolve(self):
+        routes = getattr(server, "_ROUTES", None) or getattr(server.UIHandler, "_ROUTES", None)
+        if routes is None:
+            self.skipTest("route table not introduced yet")
+        for entry in routes:
+            name = entry[2]
+            self.assertTrue(hasattr(server.UIHandler, name),
+                            f"route handler {name!r} is missing")
 
 
 if __name__ == "__main__":
