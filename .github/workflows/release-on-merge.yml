@@ -1,0 +1,91 @@
+name: Release on merge
+
+# The normal release path: when a "Release X.Y.Z" PR merges to main, the version in
+# sbvf/__init__.py changes to a value that has no tag yet. This job notices that, and
+# creates the tag AND the GitHub Release (notes = that version's CHANGELOG.md section)
+# in a single `gh release create` call.
+#
+# Why one call instead of letting release.yml do the publishing: a tag created by a
+# workflow using the default GITHUB_TOKEN does NOT trigger other workflows (GitHub's
+# anti-recursion rule), so release.yml's tag-push trigger would never fire here. This
+# job therefore tags and publishes itself. release.yml stays as the manual fallback
+# for a tag pushed by hand.
+#
+# Ordinary merges don't bump __version__, so the tag already exists and this job is a
+# no-op — the version bump is what makes a merge a release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: tag and publish if the version is new
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # need the full history and all tags
+
+      - name: Decide whether this commit is a release
+        id: decide
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+          python3 - <<'PY' > version.txt
+          import re
+          src = open("sbvf/__init__.py", encoding="utf-8").read()
+          print(re.search(r'''__version__\s*=\s*["']([^"']+)["']''', src).group(1), end="")
+          PY
+          ver="$(cat version.txt)"
+          echo "version=$ver"
+          if git rev-parse -q --verify "refs/tags/$ver" >/dev/null; then
+            echo "Tag '$ver' already exists — not a release commit."
+            echo "go=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "go=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Extract this version's CHANGELOG section
+        if: steps.decide.outputs.go == 'yes'
+        env:
+          # Read as data via env, never interpolated into the shell command.
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" <<'PY' > RELEASE_NOTES.md
+          import re, sys
+          ver = sys.argv[1]
+          grab, out = False, []
+          for ln in open("CHANGELOG.md", encoding="utf-8").read().splitlines():
+              if re.match(r"^## \[" + re.escape(ver) + r"\]", ln):
+                  grab = True
+                  continue
+              if grab and ln.startswith("## ["):
+                  break
+              if grab:
+                  out.append(ln)
+          sys.stdout.write("\n".join(out).strip() + "\n")
+          PY
+          if [ "$(tr -d '[:space:]' < RELEASE_NOTES.md)" = "" ]; then
+            echo "::error::__version__ is $VERSION but CHANGELOG.md has no '## [$VERSION]' section. Add it in the release PR." >&2
+            exit 1
+          fi
+          echo "Release notes:"; cat RELEASE_NOTES.md
+
+      - name: Create the tag and GitHub Release
+        if: steps.decide.outputs.go == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Creates the tag at this merge commit and the Release with the notes, in one
+          # call. (A GITHUB_TOKEN-created tag won't re-trigger release.yml.)
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file RELEASE_NOTES.md
+          echo "Published release $VERSION."
