@@ -37,12 +37,15 @@ after-merge confirmation stage.
 
 ## Versioning
 
+Standard SemVer, judged by what a user of SBVF must do:
+
 | Change since the last release | Bump |
 |---|---|
-| A user must change something: a removed or renamed CLI flag or `sbvf-*` command, a changed or removed field in the SARIF/JSON output or the dashboard HTTP API, a new required input on the review Action, a removed or renamed public function or a changed signature | MINOR (`1.1.0`) |
-| Anything else: new flags, rules, detections, fixes, internals, docs, output additions that keep the existing shape | PATCH (`1.0.1`) |
+| **Breaking** — a user must change something: a removed or renamed CLI flag or `sbvf-*` command, a removed or changed field in the SARIF/JSON output or the dashboard HTTP API, a new required input on the review Action, a removed or renamed public function or a changed signature | MAJOR (`2.0.0`) |
+| **New, backwards-compatible capability**: a new detection, rule, flag or command, or an addition to the output that keeps the existing shape | MINOR (`1.1.0`) |
+| **Backwards-compatible fixes and internals only**: bug fixes, refactors, docs, tooling | PATCH (`1.0.1`) |
 
-MAJOR (`2.0.0`) is the owner's call only.
+A MAJOR bump is disruptive, so confirm it with the owner before proposing it.
 
 ## Workflow
 
