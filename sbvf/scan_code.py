@@ -45,7 +45,7 @@ from .sast.repo import RepoURLError, clone_repo, is_repo_url, normalize_repo_url
 
 def _printer(verbose: bool):
     def on_step(step: Step):
-        if step.kind in ("detect", "summary"):
+        if step.kind in ("detect", "summary", "osv"):
             print(f"[*] {step.text}")
         elif step.kind == "finding":
             print(f"    {step.text}")
@@ -82,6 +82,12 @@ def main(argv=None):
                     "findings new since it was written")
     ap.add_argument("--verbose", "-v", action="store_true",
                     help="also print every file and taint source")
+    ap.add_argument("--osv", action="store_true",
+                    help="OPT-IN NETWORK: look up pinned dependencies in committed "
+                    "lockfiles (package-lock.json, poetry.lock, composer.lock, "
+                    "requirements.txt ==) against the OSV.dev advisory database and "
+                    "report known CVEs. Only {ecosystem, name, version} is sent; off "
+                    "by default because it is the only SAST step that leaves the host.")
     args = ap.parse_args(argv)
 
     if not args.path and not args.repo:
@@ -107,6 +113,22 @@ def main(argv=None):
 
     try:
         result = scan_path(target, on_step=_printer(args.verbose))
+        if args.osv:
+            # Opt-in network lookup. Runs inside the try so a cloned repo is still
+            # present; folded into the finding set so --min-confidence / --baseline /
+            # --diff and the exit gate all treat advisories uniformly.
+            from .sast.osv import scan_lockfiles
+            from .sast.engine import counts_of_dicts
+            print("[*] OSV: looking up pinned dependencies against OSV.dev (network) ...")
+            osv_findings, osv_report = scan_lockfiles(
+                os.path.abspath(target), on_step=_printer(args.verbose))
+            result["osv"] = osv_report
+            if osv_report.get("error"):
+                print(f"[!] OSV lookup failed ({osv_report['error']}); "
+                      f"no advisory data in this report.", file=sys.stderr)
+            else:
+                result["findings"].extend(osv_findings)
+                result["counts"] = counts_of_dicts(result["findings"])
     finally:
         if cleanup:
             remove_tree(cleanup)
@@ -166,6 +188,14 @@ def main(argv=None):
                                           for k in ("proven", "likely", "possible")))
     for vuln, n in sorted(counts["by_vuln"].items()):
         print(f"    - {vuln}: {n}")
+    osv = result.get("osv")
+    if osv:
+        if osv.get("error"):
+            print(f"  OSV           : lookup FAILED ({osv['error']})")
+        else:
+            print(f"  OSV           : {osv['advisories']} advisory(ies) on "
+                  f"{osv['queried']} dependency(ies) from {len(osv['lockfiles'])} "
+                  f"lockfile(s)" + (" (truncated)" if osv.get("truncated") else ""))
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:

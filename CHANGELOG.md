@@ -11,6 +11,16 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **Opt-in known-CVE dependency scan** (`sbvf/sast/osv.py`, `scan_code --osv`):
+  reads committed lockfiles (`package-lock.json`, `poetry.lock`, `composer.lock`,
+  pinned `requirements*.txt`) and looks their exact versions up in the free, keyless
+  [OSV.dev](https://osv.dev) database, reporting the advisory id, CVE alias, fixed
+  version and severity (OWASP A03, CWE-1395). Off by default because it is the only
+  SAST step that uses the network; the sole data sent is each dependency's public
+  `{ecosystem, name, version}`. A lookup failure is reported, never shown as "0
+  vulnerable", and each advisory carries a best-effort `reachable` (is the package
+  imported?) annotation. The offline engine still never touches the network.
+
 - **Two-identity IDOR confirmation** (`sbvf/idorscan.py`): given two authenticated
   accounts, SBVF confirms an insecure direct object reference by having the second
   account read the first account's object and checking — via a three-response token

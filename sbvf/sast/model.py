@@ -388,6 +388,23 @@ VULN_INFO = {
             "Mirror third-party packages into a vetted internal registry and verify integrity hashes.",
         ],
     },
+    "vulnerable_dependency": {
+        "cwe": "CWE-1395", "severity": "high", "title": "Vulnerable Dependency (Known CVE)",
+        "desc": "A pinned dependency version carries a published security advisory "
+                "(CVE / GHSA) according to the OSV.dev database. The advisory's own "
+                "severity and fixed version are reported per finding; the finding "
+                "class is rated high because a known-exploitable component is in use.",
+        "owner": "DevOps / platform", "exposure": ["Systems", "Data", "Accounts"],
+        "impact": "Running a dependency version with a published vulnerability means a "
+                  "known, often weaponized, flaw ships in the product — the OWASP A03 "
+                  "'vulnerable and outdated components' risk — exploitable without any "
+                  "new bug in first-party code.",
+        "fix": [
+            "Upgrade the dependency to the fixed version named in the advisory.",
+            "If no fix is available, remove or replace the component, or apply the advisory's workaround.",
+            "Track advisories continuously (e.g. OSV / Dependabot) and re-scan lockfiles in CI.",
+        ],
+    },
 }
 
 # Injection vulnerability classes whose taint a *content-neutralising* sanitizer
