@@ -9,6 +9,18 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Two-identity IDOR confirmation** (`sbvf/idorscan.py`): given two authenticated
+  accounts, SBVF confirms an insecure direct object reference by having the second
+  account read the first account's object and checking — via a three-response token
+  differential, not a naive body-similarity — that it was actually served the first
+  account's data. GET-only (it never replays state-changing requests), with guards
+  that reject identical accounts and that do not report a public endpoint (handled by
+  the missing-authentication probe) as an IDOR. Opt-in through
+  `confirm_findings(auth_b=...)`; a ready-made Juice Shop `GET /rest/basket/{id}`
+  example ships in `integrations`. (Reviewer item 7.4.)
+
 ### Security
 
 - Upgraded the dashboard frontend to **Next.js 15.5.29** (from 14.2.15, with React

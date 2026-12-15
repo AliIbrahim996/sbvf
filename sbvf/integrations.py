@@ -136,6 +136,35 @@ def juice_login_recipe(email: str | None = None, password: str | None = None) ->
     )
 
 
+def juice_two_sessions(base: str = "http://127.0.0.1:3002"):
+    """Two logged-in Juice Shop sessions (A and B) for two-account IDOR confirmation.
+
+    Account A is ``JUICE_USER`` / ``JUICE_PASS``; account B is ``JUICE_USER_B`` /
+    ``JUICE_PASS_B`` (credentials from the environment, never argv). Both must already
+    be registered in the running instance. Returns ``(auth_a, auth_b)``.
+
+    The canonical Juice Shop IDOR is ``GET /rest/basket/{id}``: each user owns a
+    basket, but the endpoint does not check ownership, so B can read A's basket. Pass
+    :func:`juice_basket_idor_spec` as the endpoint to confirm it.
+    """
+    ua, pa = _env_creds("JUICE", "admin@juice-sh.op", "admin123")
+    ub = os.environ.get("JUICE_USER_B", "")
+    pb = os.environ.get("JUICE_PASS_B", "")
+    if not ub or not pb:
+        raise RuntimeError("set JUICE_USER_B / JUICE_PASS_B for the second account")
+    auth_a = AuthSession(base, juice_login_recipe(ua, pa)).login()
+    auth_b = AuthSession(base, juice_login_recipe(ub, pb)).login()
+    return auth_a, auth_b
+
+
+def juice_basket_idor_spec():
+    """The ``GET /rest/basket/{id}`` basket-IDOR spec (path-segment object id)."""
+    from .idorscan import IdorSpec, PATH_SENTINEL
+    return IdorSpec(path="/rest/basket", param="id", method="GET", where="path",
+                    path_template=f"/rest/basket/{PATH_SENTINEL}",
+                    note="Juice Shop basket IDOR (OWASP API #1)")
+
+
 # DVWA GET injection points (require the authenticated session cookies above).
 DVWA = {
     "base": "http://127.0.0.1:8081",
