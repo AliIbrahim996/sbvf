@@ -9,8 +9,10 @@ Open http://127.0.0.1:8080 in a browser.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -61,8 +63,12 @@ BASE_URLS = {}
 # confined to the project tree (remote repos stay allowed via the host allowlist).
 UI_IS_LOCAL = UI_HOST in ("127.0.0.1", "localhost", "::1")
 
-HTML = open(os.path.join(os.path.dirname(__file__), "index.html"),
-            encoding="utf-8").read()
+# Read the dashboard page once at import. Use a ``with`` block so the file handle
+# is closed deterministically (a bare ``open(...).read()`` leaks it, which Python
+# 3.13+ surfaces as "ResourceWarning: unclosed file").
+with open(os.path.join(os.path.dirname(__file__), "index.html"),
+          encoding="utf-8") as _html_fh:
+    HTML = _html_fh.read()
 
 # Interactive branch selection for a cloned repo: the scan stream clones all
 # branch tips, emits a `branch_prompt`, then blocks until a `POST /api/scan/branch`
@@ -181,6 +187,20 @@ def _prune_jobs(jobs: dict, kind: str) -> None:
 _UNSET = object()   # sentinel: per-request "current user not yet resolved"
 
 
+def requires_db(method):
+    """Handler-method decorator: respond 503 (history/DB off) when persistence is
+    disabled, instead of each handler repeating the ``store.is_enabled()`` check.
+
+    Only used on GET/DELETE handlers (which carry no request body), so the early
+    503 never leaves an unread POST body on the socket."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if not store.is_enabled():
+            return self._persistence_off()
+        return method(self, *args, **kwargs)
+    return wrapper
+
+
 class UIHandler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -276,112 +296,104 @@ class UIHandler(BaseHTTPRequestHandler):
             parts.append("Secure")
         return {"Set-Cookie": "; ".join(parts)}
 
+    # Route table: (METHOD, compiled full-path pattern, handler attr name, public?).
+    # Patterns are matched with ``fullmatch`` against the path with any trailing
+    # slash removed; capture groups are passed positionally to the handler. A
+    # ``public`` route skips the auth gate (it is reachable signed-out); every
+    # other route — and any unmatched path — passes through ``_require_auth`` first,
+    # so when auth is on an unknown path answers 401, not 404. Because ``[^/]+``
+    # never spans a ``/``, the specific ``/events``/``/ai``/``/agents`` routes do
+    # not collide with the bare ``/api/scans/<id>`` route under ``fullmatch``.
+    _ROUTES = [
+        ("GET",    re.compile(r"/"),                          "_serve_index",  True),
+        ("GET",    re.compile(r"/index\.html"),               "_serve_index",  True),
+        ("GET",    re.compile(r"/api/auth/me"),               "_auth_me",      True),
+        ("GET",    re.compile(r"/api/ai/status"),             "_ai_status",    True),
+        ("GET",    re.compile(r"/api/scans"),                 "_list_scans",   False),
+        ("GET",    re.compile(r"/api/scans/([^/]+)/events"),  "_scan_events",  False),
+        ("GET",    re.compile(r"/api/scans/([^/]+)/ai"),      "_get_scan_ai",  False),
+        ("GET",    re.compile(r"/api/scans/([^/]+)"),         "_get_scan",     False),
+        ("GET",    re.compile(r"/api/runs/([^/]+)/events"),   "_run_events",   False),
+        ("GET",    re.compile(r"/api/activity"),              "_list_activity", False),
+        ("GET",    re.compile(r"/api/chat"),                  "_list_chat",    False),
+        ("POST",   re.compile(r"/api/auth/register"),         "_register",     True),
+        ("POST",   re.compile(r"/api/auth/login"),            "_login",        True),
+        ("POST",   re.compile(r"/api/auth/logout"),           "_logout",       True),
+        ("POST",   re.compile(r"/api/scans"),                 "_create_scan",  False),
+        ("POST",   re.compile(r"/api/runs"),                  "_create_run",   False),
+        ("POST",   re.compile(r"/api/ask"),                   "_ask",          False),
+        ("POST",   re.compile(r"/api/scan/branch"),           "_pick_branch",  False),
+        ("POST",   re.compile(r"/api/scans/([^/]+)/agents"),  "_run_agents",   False),
+        ("DELETE", re.compile(r"/api/scans/([^/]+)"),         "_delete_scan",  False),
+    ]
+
     def do_GET(self):
-        self._user_cache = _UNSET
-        if self._guard():
-            return
-        try:
-            self._route_get(urllib.parse.urlparse(self.path))
-        except BadRequest as exc:
-            self._json({"message": str(exc)}, code=400)
-
-    def _route_get(self, parsed):
-        if parsed.path in ("/", "/index.html"):
-            body = HTML.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        if parsed.path == "/api/auth/me":
-            return self._auth_me()
-
-        if parsed.path == "/api/ai/status":
-            return self._ai_status()
-
-        if self._require_auth():
-            return
-
-        if parsed.path == "/api/scans":
-            return self._list_scans(urllib.parse.parse_qs(parsed.query))
-
-        if parsed.path.startswith("/api/runs/"):
-            parts = parsed.path.rstrip("/")[len("/api/runs/"):].split("/")
-            if len(parts) == 2 and parts[1] == "events":
-                return self._run_events(parts[0])
-            self.send_response(404)
-            self.end_headers()
-            return
-
-        if parsed.path.startswith("/api/scans/"):
-            parts = parsed.path.rstrip("/")[len("/api/scans/"):].split("/")
-            if len(parts) == 2 and parts[1] == "events":
-                return self._scan_events(parts[0])
-            if len(parts) == 2 and parts[1] == "ai":
-                return self._get_scan_ai(parts[0])
-            if len(parts) == 1 and parts[0]:
-                return self._get_scan(parts[0])
-            self.send_response(404)
-            self.end_headers()
-            return
-
-        if parsed.path == "/api/activity":
-            return self._list_activity(urllib.parse.parse_qs(parsed.query))
-
-        if parsed.path == "/api/chat":
-            return self._list_chat(urllib.parse.parse_qs(parsed.query))
-
-        self.send_response(404)
-        self.end_headers()
-
-    def do_DELETE(self):
-        self._user_cache = _UNSET
-        if self._guard():
-            return
-        if self._require_auth():
-            return
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith("/api/scans/"):
-            return self._delete_scan(parsed.path.rstrip("/").rsplit("/", 1)[-1])
-        self.send_response(404)
-        self.end_headers()
+        self._handle("GET")
 
     def do_POST(self):
+        self._handle("POST", require_json=True)
+
+    def do_DELETE(self):
+        self._handle("DELETE")
+
+    def _handle(self, method: str, require_json: bool = False) -> None:
+        """Common entry for every verb: reset the per-request user cache, run the
+        rebinding/cross-site guard, then dispatch through the route table. A
+        ``BadRequest`` from any handler becomes a 400."""
         self._user_cache = _UNSET
-        if self._guard(require_json=True):
+        if self._guard(require_json=require_json):
             return
         try:
-            self._route_post(urllib.parse.urlparse(self.path))
+            self._dispatch(method)
         except BadRequest as exc:
             self._json({"message": str(exc)}, code=400)
 
-    def _route_post(self, parsed):
-        path = parsed.path.rstrip("/")
-        # Auth endpoints are public (they establish the session).
-        if path == "/api/auth/register":
-            return self._register()
-        if path == "/api/auth/login":
-            return self._login()
-        if path == "/api/auth/logout":
-            return self._logout()
-
+    def _dispatch(self, method: str) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        self._parsed = parsed
+        path = parsed.path.rstrip("/") or "/"
+        for route_method, pattern, name, public in self._ROUTES:
+            if route_method != method:
+                continue
+            match = pattern.fullmatch(path)
+            if match is None:
+                continue
+            if not public and self._require_auth():
+                return
+            return getattr(self, name)(*match.groups())
+        # No route matched. Gate unknown paths too (when auth is on) so they do not
+        # reveal which routes exist to a signed-out caller.
         if self._require_auth():
             return
-
-        if path == "/api/scans":
-            return self._create_scan()
-        if path == "/api/runs":
-            return self._create_run()
-        if path == "/api/ask":
-            return self._ask()
-        if path == "/api/scan/branch":
-            return self._pick_branch()
-        if path.startswith("/api/scans/") and path.endswith("/agents"):
-            scan_id = path[len("/api/scans/"):-len("/agents")]
-            return self._run_agents(scan_id)
         self.send_response(404)
+        self.end_headers()
+
+    def _query(self) -> dict:
+        """Parsed query string of the current request (``_dispatch`` set ``_parsed``)."""
+        return urllib.parse.parse_qs(self._parsed.query)
+
+    def _scan_id(self, raw) -> int:
+        """Parse a path scan-id into an int, raising :class:`BadRequest` (-> 400)."""
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            raise BadRequest("bad scan id")
+
+    def _serve_index(self):
+        body = HTML.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _start_sse(self):
+        """Send the 200 + Server-Sent-Events response headers (used by the scan,
+        benchmark and AI-agents streams)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
         self.end_headers()
 
     def _create_scan(self):
@@ -574,9 +586,9 @@ class UIHandler(BaseHTTPRequestHandler):
         store.repository.delete_session(self._session_token())
         self._json({"ok": True}, headers=self._set_session_cookie("", 0))
 
-    def _list_scans(self, qs):
-        if not store.is_enabled():
-            return self._persistence_off()
+    @requires_db
+    def _list_scans(self):
+        qs = self._query()
         limit = _int_param(qs, "limit", 50, 1, 200)
         offset = _int_param(qs, "offset", 0, 0, 1_000_000)
         owner_id, is_admin = self._scope()
@@ -584,33 +596,25 @@ class UIHandler(BaseHTTPRequestHandler):
                     "scans": store.repository.list_scans(limit, offset,
                                                          owner_id=owner_id, is_admin=is_admin)})
 
+    @requires_db
     def _get_scan(self, raw_id):
-        if not store.is_enabled():
-            return self._persistence_off()
-        try:
-            scan_id = int(raw_id)
-        except ValueError:
-            return self._json({"message": "bad scan id"}, code=400)
+        scan_id = self._scan_id(raw_id)
         owner_id, is_admin = self._scope()
         scan = store.repository.get_scan(scan_id, owner_id=owner_id, is_admin=is_admin)
         if scan is None:
             return self._json({"message": "scan not found"}, code=404)
         self._json(scan)
 
+    @requires_db
     def _delete_scan(self, raw_id):
-        if not store.is_enabled():
-            return self._persistence_off()
-        try:
-            scan_id = int(raw_id)
-        except ValueError:
-            return self._json({"message": "bad scan id"}, code=400)
+        scan_id = self._scan_id(raw_id)
         owner_id, is_admin = self._scope()
         ok = store.repository.delete_scan(scan_id, owner_id=owner_id, is_admin=is_admin)
         self._json({"deleted": ok}, code=200 if ok else 404)
 
-    def _list_activity(self, qs):
-        if not store.is_enabled():
-            return self._persistence_off()
+    @requires_db
+    def _list_activity(self):
+        qs = self._query()
         # The activity log is a cross-scan audit trail; in multi-user mode restrict
         # it to admins so it cannot reveal other users' scans. (Per-user activity
         # scoping is a follow-up.)
@@ -629,13 +633,9 @@ class UIHandler(BaseHTTPRequestHandler):
         self._json({"enabled": agents.is_enabled(),
                     "providers": agents.available_providers()})
 
+    @requires_db
     def _get_scan_ai(self, raw_id):
-        if not store.is_enabled():
-            return self._persistence_off()
-        try:
-            scan_id = int(raw_id)
-        except ValueError:
-            return self._json({"message": "bad scan id"}, code=400)
+        scan_id = self._scan_id(raw_id)
         owner_id, is_admin = self._scope()
         if store.repository.get_scan(scan_id, owner_id=owner_id, is_admin=is_admin) is None:
             return self._json({"message": "scan not found"}, code=404)
@@ -648,11 +648,10 @@ class UIHandler(BaseHTTPRequestHandler):
         is a POST). Each ``on_progress`` event is written as one SSE frame.
         """
         from sbvf import agents  # lazy: optional AI layer
-        try:
-            scan_id = int(raw_id)
-        except ValueError:
-            return self._json({"message": "bad scan id"}, code=400)
+        # Read the body before parsing the id, so a bad id (-> BadRequest -> 400)
+        # never leaves an unread POST body on the socket.
         body = self._read_json_body()
+        scan_id = self._scan_id(raw_id)
 
         # Ownership gate (auth on): don't run agents over someone else's scan.
         owner_id, is_admin = self._scope()
@@ -661,11 +660,7 @@ class UIHandler(BaseHTTPRequestHandler):
                                               is_admin=is_admin) is None):
             return self._json({"message": "scan not found"}, code=404)
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
+        self._start_sse()
 
         try:
             if not store.is_enabled():
@@ -721,9 +716,9 @@ class UIHandler(BaseHTTPRequestHandler):
             return self._json({"message": result.get("error", "Q&A failed")}, code=502)
         self._json(result)
 
-    def _list_chat(self, qs):
-        if not store.is_enabled():
-            return self._persistence_off()
+    @requires_db
+    def _list_chat(self):
+        qs = self._query()
         limit = _int_param(qs, "limit", 50, 1, 200)
         sid = qs.get("scan_id", [None])[0]
         try:
@@ -754,11 +749,7 @@ class UIHandler(BaseHTTPRequestHandler):
         want_select = bool(params.get("branch_select"))
         want_branch = (params.get("branch", "") or "").strip()
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
+        self._start_sse()
 
         def on_step(step):
             self._sse("scan_step", {"kind": step.kind, "text": step.text,
@@ -966,26 +957,31 @@ class UIHandler(BaseHTTPRequestHandler):
         split = params["split"]
         runs = params["runs"]
         budget = params["budget"]
-        endpoints = SPLITS.get(split, SPLITS["all"])()
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
+        self._start_sse()
 
-        total = len(endpoints) * 3 * runs
-        self._sse("start", {"total": total, "split": split,
-                            "runs": runs, "budget": budget,
-                            "endpoints": len(endpoints)})
+        # Mirror ``_scan_stream``: a browser hang-up is swallowed, but any other
+        # error is surfaced as a ``run_error`` frame instead of silently killing
+        # the stream (endpoint resolution is inside the try so a bad split-builder
+        # is reported too).
         rows = []
         try:
+            endpoints = SPLITS.get(split, SPLITS["all"])()
+            total = len(endpoints) * 3 * runs
+            self._sse("start", {"total": total, "split": split,
+                                "runs": runs, "budget": budget,
+                                "endpoints": len(endpoints)})
             for rec in iter_runs(endpoints, BASE_URLS, runs, budget):
                 rows.append(rec)
                 self._sse("run", {"i": len(rows), "total": total, "rec": rec})
             self._sse("done", analyze(rows))
         except (BrokenPipeError, ConnectionResetError):
             pass  # browser navigated away
+        except Exception as exc:  # surface benchmark errors to the dashboard
+            try:
+                self._sse("run_error", {"message": str(exc)})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
 
 def main():
