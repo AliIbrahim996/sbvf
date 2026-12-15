@@ -64,11 +64,84 @@ def _with_time_based(eps):
     return out
 
 
+def _sessions_differ(auth_a, auth_b) -> Optional[str]:
+    """None if A and B are genuinely different principals, else why they are not.
+    Matching credentials or matching post-login sessions would make every endpoint
+    look like an IDOR."""
+    if auth_a is None or auth_b is None:
+        return "two logged-in accounts are required"
+    if getattr(auth_a, "recipe", None) and getattr(auth_b, "recipe", None):
+        if auth_a.recipe.credentials == auth_b.recipe.credentials:
+            return "both accounts use the same credentials"
+    same_cookies = auth_a.cookies() == auth_b.cookies()
+    same_token = auth_a.auth_headers() == auth_b.auth_headers()
+    if same_cookies and same_token:
+        return "both accounts resolved to the same session"
+    return None
+
+
+def _confirm_idor_two_accounts(findings, base_url, auth_a, auth_b, *, cookies,
+                               routes, strip_prefix, allow_remote, idor_ids, step):
+    """Run two-identity IDOR confirmation for every IDOR finding and attach the
+    result in place. Returns the set of ``id(finding)`` that were confirmed (so the
+    single-identity search below skips them). A no-op unless *auth_b* is given.
+    """
+    if auth_b is None:
+        return set()
+    # Identity guards -- each skipped guard is a free false positive.
+    if cookies:
+        raise ValueError("two-account IDOR cannot use static cookies= (they would be "
+                         "sent as both identities); supply account B via auth_b only")
+    auth_a and auth_a.login()
+    auth_b.login()
+    why = _sessions_differ(auth_a, auth_b)
+    if why:
+        raise ValueError(f"two-account IDOR needs two distinct identities: {why}")
+
+    from ..oracles import Target
+    from .. import idorscan
+
+    target_a = Target(base_url, allow_remote=allow_remote, auth=auth_a)
+    target_b = Target(base_url, allow_remote=allow_remote, auth=auth_b)   # no static cookies
+    target_anon = Target(base_url, allow_remote=allow_remote)             # no identity
+
+    done = set()
+    for f in findings:
+        if f.get("vuln") != "idor":
+            continue
+        eps, _ = derive_endpoints([f], strip_prefix, routes or {})
+        specs = [idorscan.IdorSpec(path=e.path, param=e.param, method=e.method,
+                                   where=e.where, path_template=e.path_template,
+                                   note=e.note)
+                 for e in eps if e.vuln == "idor"]
+        if not specs:
+            continue
+        results = idorscan.confirm_idor_accounts(
+            specs, target_a, target_b, target_anon=target_anon, ids=idor_ids,
+            on_step=lambda s: step(s.kind, s.text, **s.data))
+        checks = []
+        for res in results:
+            for c in res["checks"]:
+                check = {"vuln": "idor", "path": c.path, "param": c.param,
+                         "method": "GET", "where": res["spec"].where,
+                         "algorithm": "two-account",
+                         "payload": c.obj_id, "object_id": c.obj_id}
+                if c.proof:
+                    check["proof"] = c.proof
+                checks.append(check)
+        if checks:
+            f["dynamic"] = {"confirmed": True, "method": "two-account", "checks": checks}
+            f["confidence"] = "proven"
+            done.add(id(f))
+    return done
+
+
 def confirm_findings(findings: List[dict], base_url: str, *,
                      routes: Optional[Dict[RouteKey, List[Route]]] = None,
                      strip_prefix: str = "", budget: int = 60,
                      algorithm: str = "GA", allow_remote: bool = False,
-                     cookies: Optional[dict] = None, auth=None,
+                     cookies: Optional[dict] = None, auth=None, auth_b=None,
+                     idor_ids=None,
                      on_step: Optional[Callable] = None) -> dict:
     """Confirm *findings* against the app running at *base_url*, in place.
 
@@ -111,7 +184,21 @@ def confirm_findings(findings: List[dict], base_url: str, *,
             f"could not reach {base_url} - is the application running there? ({exc})")
 
     attempted = confirmed = findings_confirmed = 0
+
+    # Two-identity IDOR confirmation (reviewer 7.4), opt-in via a second account.
+    # Findings confirmed this way are marked proven and skipped by the search loop
+    # below, so IDOR is not re-driven as the single-identity grammar search.
+    two_account_done = _confirm_idor_two_accounts(
+        findings, base_url, auth, auth_b, cookies=cookies, routes=routes,
+        strip_prefix=strip_prefix, allow_remote=allow_remote, idor_ids=idor_ids,
+        step=step)
+    findings_confirmed += len(two_account_done)
+    confirmed += len(two_account_done)
+    attempted += len(two_account_done)
+
     for f in findings:
+        if id(f) in two_account_done:
+            continue
         eps, _ = derive_endpoints([f], strip_prefix, routes or {})
         eps = _with_time_based(eps)
         if not eps:
