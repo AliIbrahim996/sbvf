@@ -16,6 +16,21 @@ How releases are cut is described in [Releasing](README.md#releasing).
   RCE in the Image Optimization API and SSRF/response-forwarding issues that only
   have fixes in the 15.5.x line.
 
+### Fixed
+
+- The dashboard benchmark stream no longer ends silently when a run raises an
+  unexpected error: the failure is surfaced to the page as a `run_error` event
+  (previously only a disconnect was caught, so any other exception killed the
+  stream with no message).
+
+### Changed
+
+- Internal refactor of the dashboard server (`ui/server.py`): request routing moved
+  from long `if`/`elif` chains to a single regex route table, the repeated
+  database-off guard is now a `@requires_db` decorator, and the Server-Sent-Events
+  response headers are written through one `_start_sse()` helper. No change to the
+  HTTP API.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
