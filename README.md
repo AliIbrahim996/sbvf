@@ -380,6 +380,32 @@ mode compose: `--baseline b.json --diff origin/main` reports findings that are
 both new since the baseline and on changed lines. The exit code still reflects
 the findings that remain after filtering, so CI gates on regressions only.
 
+#### Known-CVE dependency scan (`--osv`, opt-in network)
+
+Every other SAST step is fully offline and never claims a *specific* dependency
+version is vulnerable. `--osv` is the deliberate exception: it reads committed
+**lockfiles** — `package-lock.json`, `poetry.lock`, `composer.lock`, and pinned
+`requirements*.txt` (`name==version`) — and asks the free, keyless
+[OSV.dev](https://osv.dev) database whether any of those exact versions carry a
+published advisory, reporting the advisory id, the CVE alias, the fixed version
+and the severity (OWASP A03, CWE-1395).
+
+```bash
+python -m sbvf.scan_code . --osv                 # offline scan + online CVE lookup
+python -m sbvf.scan_code . --osv --sarif out.sarif
+```
+
+It is **off by default** because it is the only SAST step that leaves the host.
+The sole data sent to OSV.dev is the public coordinate of each pinned
+dependency — `{ecosystem, name, version}` — never file paths, source, private
+package names, or anything about you. A lookup failure is reported loudly
+(`OSV: lookup FAILED …` and an `osv.error` in the JSON), never silently as "0
+vulnerable". Each advisory also carries a best-effort `reachable` flag (is the
+package actually imported by the code?); the flag only annotates — it never
+hides a finding. Advisories are rated **high** as a class (a known-exploitable
+component is in use); each one's own CVSS tier and fixed version ride in the
+finding message and the report's `osv` section.
+
 #### Pull/merge request review bot (GitHub and GitLab)
 
 `sbvf-review` comments on a pull or merge request with **only the new findings**: one
