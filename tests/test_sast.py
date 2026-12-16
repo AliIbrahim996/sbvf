@@ -2690,6 +2690,60 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         from sbvf.sast.thirdparty_benchmark import match
         self.assertIsNone(match([], [])["recall"])
 
+    def test_match_legacy_has_no_tp_fp_keys(self):
+        # class-recall entries (DVNA/DSVW style) must not grow the new aggregates,
+        # so the existing snapshot format stays valid.
+        from sbvf.sast.thirdparty_benchmark import match
+        r = match([{"vuln": "sqli", "file": "a.py"}], [{"vuln": "sqli"}])
+        self.assertNotIn("tp_total", r)
+        self.assertNotIn("fp_total", r)
+
+    def test_match_labeled_true_positive(self):
+        from sbvf.sast.thirdparty_benchmark import match
+        findings = [{"vuln": "command_injection",
+                     "file": "vulnerabilities/exec/source/low.php"}]
+        exp = [{"vuln": "command_injection",
+                "vuln_paths": ["vulnerabilities/exec/source/low.php",
+                               "vulnerabilities/exec/source/medium.php"],
+                "fixed_paths": ["vulnerabilities/exec/source/impossible.php"]}]
+        r = match(findings, exp)
+        self.assertEqual(r["found"], ["command_injection"])
+        self.assertEqual((r["tp_sites"], r["tp_total"]), (1, 2))
+        self.assertEqual((r["fp_sites"], r["fp_total"]), (0, 1))
+
+    def test_match_labeled_false_positive_on_fixed_file(self):
+        # a finding in the app's fixed ("impossible") version is a false positive,
+        # and does not by itself make the class count as found.
+        from sbvf.sast.thirdparty_benchmark import match
+        findings = [{"vuln": "command_injection",
+                     "file": "vulnerabilities/exec/source/impossible.php"}]
+        exp = [{"vuln": "command_injection",
+                "vuln_paths": ["vulnerabilities/exec/source/low.php"],
+                "fixed_paths": ["vulnerabilities/exec/source/impossible.php"]}]
+        r = match(findings, exp)
+        self.assertEqual(r["missed"], ["command_injection"])
+        self.assertEqual((r["tp_sites"], r["fp_sites"]), (0, 1))
+
+    def test_match_labeled_scopes_to_marked_paths(self):
+        # a finding of the right class but in an unmarked file counts neither way.
+        from sbvf.sast.thirdparty_benchmark import match
+        findings = [{"vuln": "sqli", "file": "routes/unrelated.ts"}]
+        exp = [{"vuln": "sqli", "vuln_paths": ["routes/login.ts", "routes/search.ts"]}]
+        r = match(findings, exp)
+        self.assertEqual(r["missed"], ["sqli"])
+        self.assertEqual((r["tp_sites"], r["tp_total"]), (0, 2))
+        self.assertEqual(r["fp_total"], 0)
+
+    def test_dvwa_and_juiceshop_targets_present(self):
+        from sbvf.sast.thirdparty_benchmark import TARGETS
+        names = {t["name"] for t in TARGETS}
+        self.assertIn("dvwa", names)
+        self.assertIn("juiceshop", names)
+        # both are pinned for a reproducible snapshot
+        for n in ("dvwa", "juiceshop"):
+            t = next(t for t in TARGETS if t["name"] == n)
+            self.assertTrue(t["ref"], f"{n} should pin a ref")
+
     def test_targets_use_known_classes(self):
         # every expected class must be a real model vulnerability class
         from sbvf.sast.thirdparty_benchmark import TARGETS
