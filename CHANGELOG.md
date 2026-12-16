@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### Added
 
 - **Opt-in known-CVE dependency scan** (`sbvf/sast/osv.py`, `scan_code --osv`):
@@ -104,6 +106,7 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.1.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.2.0...HEAD
+[1.2.0]: https://github.com/AliIbrahim996/sbvf/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/AliIbrahim996/sbvf/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/AliIbrahim996/sbvf/releases/tag/1.0.0
