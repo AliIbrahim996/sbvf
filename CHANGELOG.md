@@ -9,6 +9,24 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Third-party benchmark growth** (`sbvf/sast/thirdparty_benchmark.py`): added
+  **DVWA** (PHP) and **OWASP Juice Shop** (TypeScript) to the independent benchmark
+  of real vulnerable apps, both pinned to a commit. For apps that label their own
+  code the harness now reports **true positives on the files the app marks
+  vulnerable and false positives on the app's fixed version** (DVWA ships an
+  `impossible.php` beside each vulnerable `low/medium/high.php`; Juice Shop annotates
+  vulnerable lines with `vuln-code-snippet`) — the reviewer's "TP on the vulnerable
+  version, FP on the fixed version" measure, on a third party. Each row records the
+  PHP parser mode next to the commit sha, and a `pin_ok` flag guards against a silent
+  pin failure. Latest run (lexer): aggregate 14/17 documented classes (0.82); DVWA
+  2/5 (8/12 vulnerable files, 1 false positive on a fixed file — it misses PHP open
+  redirect and two cross-file-taint cases, file inclusion and reflected XSS), Juice
+  Shop 2/2 on its marked lines. The misses and the false positive are recorded as
+  follow-ups in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md).
+  Clones need network, so it stays a documented command, not a CI gate.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

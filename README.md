@@ -734,12 +734,27 @@ py -3.12 -m sbvf.sast.thirdparty_benchmark --only dsvw --json out.json
 
 Latest run (see [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md)):
 
-| App | Stack | Documented classes | Found | Recall |
+| App | Stack | Classes | Found | Recall |
 |---|---|---|---|---|
 | [DVNA](https://github.com/appsecco/dvna) | Node / Express + EJS | 5 | 5 | 1.00 |
 | [DSVW](https://github.com/stamparm/DSVW) | Python | 6 | 6 | 1.00 |
+| [DVWA](https://github.com/digininja/DVWA) | PHP | 5 | 2 | 0.40 |
+| [Juice Shop](https://github.com/juice-shop/juice-shop) | Node / TypeScript | 1 | 1 | 1.00 |
+| **Aggregate** | | **17** | **14** | **0.82** |
 
-Recall is over each app's **documented** classes; **precision is not claimed** on
-these apps (their code is not exhaustively labelled, so an unlabelled finding may be
-a real undocumented bug, not a false positive). The harness clones each app, so it
-needs network and is not run in CI. DVWA and Juice Shop are planned additions.
+Recall is over each app's **documented** classes; a class SBVF cannot find is a miss
+whatever the cause. DVWA scores 0.40 because SBVF misses three of its five classes —
+PHP open redirect (no PHP sink for it yet) and file inclusion + reflected XSS (both
+routed through a module `index.php` wrapper that SBVF's per-file taint does not
+bridge). **DVWA** and **Juice Shop** label their own code, so for the modules that
+can be scored that way the harness also counts **true positives on the files the app
+marks vulnerable and false positives on the app's fixed version** — the "TP on the
+vulnerable version, FP on the fixed version" measure on a third party (DVWA: 8/12
+vulnerable files, 1/4 fixed files; Juice Shop: both marked lines,
+`routes/login.ts:34` and `routes/search.ts:23`). Those misses and the one false
+positive (a validation guard not read as a sanitizer) are recorded with follow-ups in
+[`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md). **Precision is
+not claimed** on the unlabelled apps (DVNA/DSVW): an unlabelled finding may be a real
+undocumented bug, not a false positive. The harness clones each app, so it needs
+network and is not run in CI. A Semgrep OSS comparison on the same apps is a planned
+addition.
