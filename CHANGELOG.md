@@ -26,6 +26,22 @@ How releases are cut is described in [Releasing](README.md#releasing).
   Shop 2/2 on its marked lines. The misses and the false positive are recorded as
   follow-ups in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md).
   Clones need network, so it stays a documented command, not a CI gate.
+- **Semgrep OSS comparison** (`benchmarks/semgrep_compare.py`): a standalone,
+  reproducible head-to-head that runs **Semgrep OSS over the same clone** of each
+  benchmark app and scores it with the **same** `match()` and expected-class lists as
+  SBVF. Semgrep findings are translated into SBVF's taxonomy by a single CWE→class map
+  (unmapped CWEs are dropped and counted, never reclassified); Semgrep is given
+  `--exclude` for every directory SBVF skips so it earns no free recall; the image is
+  pinned by digest, telemetry is off, and the ruleset (`p/default`) and version are
+  recorded. Latest run (Semgrep 1.189.0): **SBVF 14/17 (0.82) vs Semgrep 9/17 (0.53)**
+  documented-class recall. DVWA is 2/5 for *both* tools — a useful negative result
+  showing SBVF's DVWA gaps are not a unique weakness (each per-miss cause verified
+  against Semgrep's raw output: some are no-rule-fired, some are the same sink tagged
+  under a neighbouring CWE). The comparison, its honest-reading caveats (recall over SBVF's
+  taxonomy only; ruleset-dependent; Semgrep parse-error counts surfaced) and the mapping
+  table are in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md).
+  Needs Docker + network, so it is a documented command, not a CI gate. Offline tests
+  cover the CWE map and normalizer.
 
 ## [1.2.0] - 2026-12-16
 

@@ -2764,6 +2764,105 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         self.assertGreaterEqual(row["recall"], 0.8)
 
 
+class TestSemgrepCompare(unittest.TestCase):
+    """Offline checks of the Semgrep-comparison harness (benchmarks/semgrep_compare.py).
+
+    These exercise the pure normalizer and CWE map only — the Docker/network parts
+    (resolve_image_digest, run_semgrep) are not touched, so this runs in normal CI.
+    """
+
+    def test_cwe_map_inverts_vuln_info_plus_synonyms(self):
+        from benchmarks.semgrep_compare import build_cwe_map
+        from sbvf.sast.model import VULN_INFO
+        m = build_cwe_map()
+        self.assertEqual(m[89], "sqli")               # CWE-89 from VULN_INFO
+        self.assertEqual(m[78], "command_injection")
+        self.assertEqual(m[98], "file_inclusion")     # distinct from path_traversal
+        self.assertEqual(m[22], "path_traversal")
+        # hierarchy synonyms decided up front, not after seeing results
+        self.assertEqual(m[77], "command_injection")  # parent of CWE-78
+        self.assertEqual(m[95], "code_injection")     # eval injection under CWE-94
+        # every VULN_INFO class with a CWE is representable
+        self.assertEqual(m[601], "open_redirect")
+        self.assertIn("sqli", VULN_INFO)
+
+    def test_normalize_string_and_list_cwe_and_prefix_strip(self):
+        from benchmarks.semgrep_compare import normalize_semgrep
+        data = {
+            "version": "9.9.9",
+            "results": [
+                {"path": "/src/routes/login.ts", "start": {"line": 34},
+                 "extra": {"metadata": {"cwe": "CWE-89: SQL Injection"}}},      # string
+                {"path": "src/a/low.php", "start": {"line": 10},
+                 "extra": {"metadata": {"cwe": ["CWE-78: OS Command Injection"]}}},  # list
+                {"path": "./b.php", "start": {"line": 1},
+                 "extra": {"metadata": {"cwe": ["CWE-77", "CWE-400"]}}},   # one maps, one not
+            ],
+            "errors": [],
+        }
+        findings, info = normalize_semgrep(data)
+        # paths are repo-relative (prefixes stripped) so match()'s substring test works
+        self.assertEqual(findings[0], {"vuln": "sqli", "file": "routes/login.ts", "line": 34})
+        self.assertEqual(findings[1], {"vuln": "command_injection", "file": "a/low.php", "line": 10})
+        self.assertEqual(findings[2], {"vuln": "command_injection", "file": "b.php", "line": 1})
+        self.assertEqual(info["raw_results"], 3)
+        self.assertEqual(info["dropped_unmapped"], 0)   # result 3 had a mapped CWE
+        self.assertEqual(info["semgrep_version"], "9.9.9")
+
+    def test_normalize_drops_unmapped_and_counts_errors(self):
+        from benchmarks.semgrep_compare import normalize_semgrep
+        data = {
+            "results": [
+                {"path": "y.php", "start": {"line": 2},
+                 "extra": {"metadata": {"cwe": ["CWE-1004"]}}},   # unmapped -> dropped
+                {"path": "z.php", "start": {"line": 3}, "extra": {"metadata": {}}},  # no cwe
+            ],
+            "errors": [
+                # real Semgrep shape: type is a nested list, keep only the kind string
+                {"type": ["PartialParsing", [{"path": "/src/Dockerfile"}]],
+                 "level": "warn", "path": "/src/Dockerfile"},
+                {"level": "error", "location": {"path": "src/x.php"}},
+            ],
+        }
+        findings, info = normalize_semgrep(data)
+        self.assertEqual(findings, [])
+        self.assertEqual(info["dropped_unmapped"], 2)
+        self.assertEqual(info["unmapped_cwes"], [1004])
+        self.assertEqual(info["errors"], 2)
+        # error type + path are kept (repo-relative) so parse failures are auditable
+        self.assertEqual(info["error_details"][0], {"type": "PartialParsing", "path": "Dockerfile"})
+        self.assertEqual(info["error_details"][1], {"type": "error", "path": "x.php"})
+
+    def test_normalized_output_scores_with_shared_match(self):
+        # the whole point: Semgrep findings, once normalized, are scored by the SAME
+        # match() used for SBVF, including labeled TP/FP.
+        from benchmarks.semgrep_compare import normalize_semgrep
+        from sbvf.sast.thirdparty_benchmark import match
+        data = {"results": [
+            {"path": "/src/vulnerabilities/exec/source/low.php", "start": {"line": 9},
+             "extra": {"metadata": {"cwe": ["CWE-78"]}}},
+            {"path": "/src/vulnerabilities/exec/source/impossible.php", "start": {"line": 20},
+             "extra": {"metadata": {"cwe": ["CWE-78"]}}},
+        ], "errors": []}
+        findings, _ = normalize_semgrep(data)
+        exp = [{"vuln": "command_injection",
+                "vuln_paths": ["vulnerabilities/exec/source/low.php",
+                               "vulnerabilities/exec/source/medium.php"],
+                "fixed_paths": ["vulnerabilities/exec/source/impossible.php"]}]
+        r = match(findings, exp)
+        self.assertEqual(r["found"], ["command_injection"])
+        self.assertEqual((r["tp_sites"], r["tp_total"]), (1, 2))
+        self.assertEqual((r["fp_sites"], r["fp_total"]), (1, 1))   # flagged the fixed file
+
+    def test_excludes_cover_engine_skip_dirs(self):
+        # Semgrep must be told not to scan what SBVF's engine never scans, or it gets
+        # free recall from asset/test dirs (e.g. Juice Shop's data/static/codefixes).
+        from benchmarks.semgrep_compare import EXCLUDES
+        from sbvf.sast import detect
+        for d in detect.SKIP_DIRS | detect.JS_ASSET_DIRS:
+            self.assertIn(d, EXCLUDES)
+
+
 class TestConfidence(unittest.TestCase):
     """Proven / likely / possible labels on findings (reviewer's confidence levels)."""
 
