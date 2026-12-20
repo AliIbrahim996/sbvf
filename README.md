@@ -756,5 +756,26 @@ positive (a validation guard not read as a sanitizer) are recorded with follow-u
 [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md). **Precision is
 not claimed** on the unlabelled apps (DVNA/DSVW): an unlabelled finding may be a real
 undocumented bug, not a false positive. The harness clones each app, so it needs
-network and is not run in CI. A Semgrep OSS comparison on the same apps is a planned
-addition.
+network and is not run in CI.
+
+#### Head-to-head with Semgrep OSS
+
+`benchmarks/semgrep_compare.py` runs **Semgrep OSS over the same clone** of each app
+and scores it with the **same** `match()` and expected-class lists (Semgrep findings
+mapped into SBVF's taxonomy by CWE; SBVF's skipped directories excluded from Semgrep
+too; image digest-pinned, telemetry off, ruleset `p/default`):
+
+| Tool | Documented-class recall | Labeled TP | Labeled FP |
+|---|---|---|---|
+| **SBVF** | **14/17 (0.82)** | 10/14 | 1/4 |
+| Semgrep OSS 1.189.0 | 9/17 (0.53) | 9/14 | 1/4 |
+
+On **DVWA both tools score 2/5** — SBVF's DVWA gaps are not a unique weakness. This is
+recall over the classes **SBVF's taxonomy targets**, not an overall verdict on Semgrep
+(which also reported CSRF, cleartext-transmission and other findings outside that
+taxonomy, not credited here); it is ruleset-dependent, and Semgrep's parse-error counts
+are surfaced. Verified against Semgrep's raw output, a couple of its "misses" are the
+same sink detected under a neighbouring CWE (e.g. DVNA's `node-serialize` RCE tagged
+CWE-502), not a true blind spot — the full table, per-miss notes, caveats and CWE map
+are in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md). Needs
+Docker + network.
