@@ -9,8 +9,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
 ### Added
 
+- **Provenra marketing site** (`site/`): a self-contained public landing page
+  (vanilla HTML/CSS/JS, self-hosted fonts, no build step, no external hosts),
+  deployed to GitHub Pages via `.github/workflows/pages.yml`.
 - **Third-party benchmark growth** (`sbvf/sast/thirdparty_benchmark.py`): added
   **DVWA** (PHP) and **OWASP Juice Shop** (TypeScript) to the independent benchmark
   of real vulnerable apps, both pinned to a commit. For apps that label their own
@@ -42,6 +47,14 @@ How releases are cut is described in [Releasing](README.md#releasing).
   table are in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md).
   Needs Docker + network, so it is a documented command, not a CI gate. Offline tests
   cover the CWE map and normalizer.
+
+### Changed
+
+- **Web dashboard restyled to the Provenra brand** (terminal/brutalist, signal-lime):
+  reworked the `frontend/` Next.js design-system tokens (lime accent; teal=confirmed,
+  red=critical, amber=medium — kept distinct from the brand lime), self-hosted brand
+  fonts via `next/font/local`, and a `[P]` mark + "Provenra · dashboard" wordmark;
+  recolored the legacy `ui/` dashboard to match. README screenshots recaptured.
 
 ## [1.2.0] - 2026-12-16
 
@@ -140,7 +153,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.2.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.3.0...HEAD
+[1.3.0]: https://github.com/AliIbrahim996/sbvf/compare/1.2.0...1.3.0
 [1.2.0]: https://github.com/AliIbrahim996/sbvf/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/AliIbrahim996/sbvf/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/AliIbrahim996/sbvf/releases/tag/1.0.0
