@@ -42,16 +42,17 @@ export function Nav({ right }: { right?: ReactNode }) {
 
   return (
     <nav className="nav">
-      <Link href="/" className="brand-link" aria-label="SBVF home">
+      <Link href="/" className="brand-link" aria-label="Provenra home">
         <span className="mark" aria-hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 2 4 5v6c0 5 3.4 8.3 8 11 4.6-2.7 8-6 8-11V5l-8-3Z" />
-            <path d="m9 12 2 2 4-4" />
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round">
+            <path d="M9 6 L6 6 L6 26 L9 26" />
+            <path d="M23 6 L26 6 L26 26 L23 26" />
+            <path d="M12 23 L12 9 L17 9 Q21 9 21 13 Q21 17 17 17 L12 17" strokeWidth="2.4" />
           </svg>
         </span>
         <span className="wordmark">
-          <b>SBVF</b>
-          <small>Search-Based Vulnerability Framework</small>
+          <b>Provenra</b>
+          <small>dashboard · powered by SBVF</small>
         </span>
       </Link>
       <span className="nav-right">

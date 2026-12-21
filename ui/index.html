@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SBVF · Search-Based Vulnerability Framework</title>
+<title>Provenra · dashboard</title>
 <style>
   :root{
-    --bg:#060910; --bg2:#0b1222; --panel:#0e1627; --panel2:#111b30;
-    --line:#1e2a44; --line2:#2b3a5c; --txt:#eaf0fb; --muted:#8092b6; --dim:#596a8f;
-    --rs:#64748b; --ga:#3b82f6; --cs:#f59e0b; --ok:#2dd4a7; --bad:#fb5a6a; --warn:#f59e0b;
-    --accent:#6ee7ff; --violet:#8b5cf6;
-    --glow:0 0 0 1px rgba(110,231,255,.18),0 10px 40px -12px rgba(59,130,246,.45);
+    --bg:#0e1116; --bg2:#141821; --panel:#161a20; --panel2:#1d222a;
+    --line:#272d36; --line2:#3a414d; --txt:#eef2f8; --muted:#98a2b2; --dim:#6b7483;
+    --rs:#64748b; --ga:#5b9dff; --cs:#e0952f; --ok:#2dd4a7; --bad:#ff5b5b; --warn:#e0952f;
+    --accent:#a6f23c; --violet:#7bd33a;
+    --glow:0 0 0 1px rgba(166,242,60,.22),0 10px 40px -14px rgba(166,242,60,.22);
   }
   *{box-sizing:border-box}
   html,body{margin:0;background:
@@ -27,10 +27,11 @@
   .shell{max-width:1240px;margin:0 auto;padding:0 22px 64px;position:relative;z-index:1}
 
   header{display:flex;align-items:center;gap:16px;padding:26px 2px 18px}
-  .logo{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;
-    background:linear-gradient(135deg,#3b82f6,#8b5cf6);box-shadow:var(--glow);font-size:22px}
+  .logo{width:40px;height:40px;display:grid;place-items:center;
+    background:transparent;color:var(--accent)}
+  .logo svg{width:30px;height:30px;display:block}
   .brand h1{font-size:20px;margin:0;letter-spacing:.2px;font-weight:800;
-    background:linear-gradient(90deg,#eaf0fb,#9fdcff 60%,#c4b5fd);-webkit-background-clip:text;
+    background:linear-gradient(90deg,#eef2f8,#a6f23c 62%,#b8f85f);-webkit-background-clip:text;
     background-clip:text;-webkit-text-fill-color:transparent}
   .brand p{margin:3px 0 0;color:var(--muted);font-size:12.5px}
   header .spacer{flex:1}
@@ -47,8 +48,8 @@
   .field label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
   select,input[type=number],input[type=text]{appearance:none;background:#0a1120;border:1px solid var(--line2);
     color:var(--txt);border-radius:10px;padding:10px 12px;font-size:14px;min-width:120px;outline:none}
-  select:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(110,231,255,.16)}
-  .run-btn{margin-left:auto;background:linear-gradient(135deg,#3b82f6,#6366f1);color:#fff;
+  select:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(166,242,60,.20)}
+  .run-btn{margin-left:auto;background:#a6f23c;color:#0e1116;
     border:0;border-radius:11px;padding:12px 26px;font-size:14.5px;font-weight:700;cursor:pointer;
     box-shadow:0 10px 26px -10px rgba(59,130,246,.8);transition:transform .08s,filter .15s}
   .run-btn:hover{filter:brightness(1.08)} .run-btn:active{transform:translateY(1px)}
@@ -56,7 +57,7 @@
   .ghost-btn{background:#0c1424;border:1px solid var(--line2);color:var(--txt);border-radius:10px;
     padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:8px;
     transition:.15s}
-  .ghost-btn:hover{border-color:var(--accent);color:#cdeffb}
+  .ghost-btn:hover{border-color:var(--accent);color:#cfeeab}
   .ghost-btn:disabled{opacity:.4;cursor:not-allowed}
 
   .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
@@ -66,7 +67,7 @@
   .kpi .big{font-size:30px;font-weight:800;margin-top:6px;font-variant-numeric:tabular-nums}
   .kpi .big small{font-size:14px;color:var(--muted);font-weight:600}
   .kpi.accent:after{content:"";position:absolute;inset:auto -30% -60% auto;width:140px;height:140px;
-    background:radial-gradient(circle,rgba(110,231,255,.28),transparent 60%)}
+    background:radial-gradient(circle,rgba(166,242,60,.26),transparent 60%)}
 
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   @media(max-width:860px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}}
@@ -88,7 +89,7 @@
   .brow .pc{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;font-size:13px}
 
   .progress{height:8px;background:#0a1120;border-radius:6px;overflow:hidden}
-  .progress>div{height:100%;width:0;background:linear-gradient(90deg,#3b82f6,#6ee7ff);
+  .progress>div{height:100%;width:0;background:linear-gradient(90deg,#7bd33a,#a6f23c);
     transition:width .15s;box-shadow:0 0 14px rgba(110,231,255,.6)}
   .pmeta{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:8px}
 
@@ -107,7 +108,7 @@
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
   th{color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
-  tbody tr:hover{background:rgba(59,130,246,.05)}
+  tbody tr:hover{background:rgba(166,242,60,.06)}
   td.win{color:var(--ok);font-weight:700}
   .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line2);color:var(--muted)}
   .empty{color:var(--dim);text-align:center;padding:26px;font-size:13px}
@@ -118,7 +119,7 @@
     padding:10px 20px;border-radius:11px;font-size:13.5px;font-weight:600;cursor:pointer;
     transition:.15s;display:flex;align-items:center;gap:8px}
   .tab:hover{color:var(--txt);border-color:var(--line2)}
-  .tab.active{background:linear-gradient(135deg,#3b82f6,#6366f1);color:#fff;border-color:transparent;
+  .tab.active{background:#a6f23c;color:#0e1116;border-color:transparent;
     box-shadow:0 8px 22px -12px rgba(59,130,246,.9)}
   section[hidden]{display:none}
 
@@ -129,7 +130,7 @@
   .sev-medium{background:rgba(245,158,11,.16);color:var(--cs)}
   .sev-low{background:rgba(100,116,139,.18);color:var(--muted)}
   code.loc{color:#9fb3d9;font:12px ui-monospace,Consolas,monospace}
-  .b-detect{background:rgba(110,231,255,.14);color:var(--accent)}
+  .b-detect{background:rgba(166,242,60,.16);color:var(--accent)}
   .b-file{background:rgba(100,116,139,.16);color:var(--muted)}
   .b-src{background:rgba(245,158,11,.14);color:var(--cs)}
   .b-find{background:rgba(251,90,106,.16);color:var(--bad)}
@@ -175,9 +176,14 @@
 <body>
 <div class="shell">
   <header>
-    <div class="logo">🛡️</div>
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
+        <path d="M9 6 L6 6 L6 26 L9 26"/><path d="M23 6 L26 6 L26 26 L23 26"/>
+        <path d="M12 23 L12 9 L17 9 Q21 9 21 13 Q21 17 17 17 L12 17" stroke-width="2.4"/>
+      </svg>
+    </div>
     <div class="brand">
-      <h1>SBVF&nbsp;·&nbsp;Search-Based Vulnerability Framework</h1>
+      <h1>Provenra&nbsp;·&nbsp;dashboard</h1>
       <p>Finds how it got in, what the business stands to lose, and how to close it — statically and by search.</p>
     </div>
     <div class="spacer"></div>
