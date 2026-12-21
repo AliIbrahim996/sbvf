@@ -14,28 +14,28 @@
   --font-head: "Bricolage Grotesque", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
 
-  --bg: #0f1013;
-  --surface: #17191e;
-  --surface-2: #1f2228;
-  --surface-3: #282b32;
-  --border: #2b2f37;
-  --border-strong: #3c414c;
+  --bg: #0e1116;
+  --surface: #161a20;
+  --surface-2: #1d222a;
+  --surface-3: #262c35;
+  --border: #272d36;
+  --border-strong: #3a414d;
   --text: #eef2f8;
-  --muted: #9aa3b2;
-  --faint: #6b7280;
+  --muted: #98a2b2;
+  --faint: #6b7483;
 
-  --accent: #f2a541;          /* Tech with Ali amber */
-  --accent-strong: #f7b964;
-  --accent-ink: #f2a541;
-  --accent-text: #121317;     /* ink on an amber fill */
-  --accent-soft: rgba(242, 165, 65, 0.14);
+  --accent: #a6f23c;          /* Provenra signal lime */
+  --accent-strong: #b8f85f;
+  --accent-ink: #b7f45e;      /* lime as text on dark: labels, links */
+  --accent-text: #0e1116;     /* ink on a lime fill */
+  --accent-soft: rgba(166, 242, 60, 0.13);
 
-  /* verdict states */
-  --confirmed: #5fb89a;
-  --exploitable: #f0605d;
-  --unverified: #6b7280;
-  --confirmed-soft: rgba(95, 184, 154, 0.14);
-  --exploitable-soft: rgba(240, 96, 93, 0.13);
+  /* verdict states — teal/red, kept distinct from the lime brand colour */
+  --confirmed: #2dd4a7;
+  --exploitable: #ff5b5b;
+  --unverified: #6b7483;
+  --confirmed-soft: rgba(45, 212, 167, 0.13);
+  --exploitable-soft: rgba(255, 91, 91, 0.12);
 
   --dot: rgba(238, 242, 248, 0.055);
   --grid: rgba(238, 242, 248, 0.04);
@@ -55,17 +55,17 @@
   --muted: #555c69;
   --faint: #868d99;
 
-  --accent: #f2a541;
-  --accent-strong: #e3922a;
-  --accent-ink: #8a4e04;
-  --accent-text: #121317;
-  --accent-soft: rgba(242, 165, 65, 0.2);
+  --accent: #a6f23c;
+  --accent-strong: #8fd92a;
+  --accent-ink: #4c6d10;       /* dark olive-lime for text/links on light */
+  --accent-text: #15200a;      /* ink on a lime fill */
+  --accent-soft: rgba(166, 242, 60, 0.26);
 
-  --confirmed: #2f8f6e;
-  --exploitable: #cf3b38;
+  --confirmed: #0f9b74;
+  --exploitable: #d4403d;
   --unverified: #868d99;
-  --confirmed-soft: rgba(47, 143, 110, 0.14);
-  --exploitable-soft: rgba(207, 59, 56, 0.12);
+  --confirmed-soft: rgba(15, 155, 116, 0.14);
+  --exploitable-soft: rgba(212, 64, 61, 0.12);
 
   --dot: rgba(18, 19, 23, 0.07);
   --grid: rgba(18, 19, 23, 0.05);
