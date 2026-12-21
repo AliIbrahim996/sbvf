@@ -1,27 +1,34 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
 
-const inter = Inter({
-  subsets: ["latin"],
+// Self-hosted brand fonts (Provenra identity — shared with the marketing site).
+const sans = localFont({
+  src: "./fonts/ibm-plex-sans-latin.woff2",
   variable: "--font-sans",
   display: "swap",
 });
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
+const mono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
   variable: "--font-mono",
+  display: "swap",
+});
+const head = localFont({
+  src: "./fonts/bricolage-grotesque-800-latin.woff2",
+  variable: "--font-head",
+  weight: "800",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "SBVF — Search-Based Vulnerability Framework",
-  description: "Static + search-based web vulnerability analysis dashboard.",
+  title: "Provenra — dashboard",
+  description: "Provenra · search-based web vulnerability analysis, powered by the SBVF engine.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${mono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${mono.variable} ${head.variable}`} suppressHydrationWarning>
       <head>
         {/* Apply the saved theme before paint to avoid a flash of the wrong palette. */}
         <script

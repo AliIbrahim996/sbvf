@@ -1,105 +1,114 @@
 /* ============================================================================
-   SBVF dashboard — design system
-   Warm, editorial light theme by default; refined neutral dark theme.
-   Colours are tokens on :root, redefined for dark via prefers-color-scheme
-   (guarded so an explicit data-theme="light" wins) and data-theme="dark".
+   Provenra dashboard — design system
+   Terminal/brutalist: dark-first, signal-lime accent, teal/red verdict
+   semantics (kept distinct from the lime brand colour), hard corners, flat
+   surfaces. Colours are tokens on :root (light), redefined for dark via
+   prefers-color-scheme (guarded so data-theme="light" wins) and data-theme.
+   Shared identity with the marketing site in site/.
    ============================================================================ */
 
 :root {
-  /* surfaces + ink (warm neutrals) */
-  --bg: #f6f4ef;
-  --bg-tint: #efece4;
+  /* surfaces + ink (light theme — cool neutral) */
+  --bg: #f4f6fa;
+  --bg-tint: #eceff5;
   --surface: #ffffff;
-  --surface-2: #faf8f4;
-  --ink: #1a1813;
-  --ink-soft: #4b4740;
-  --muted: #7a756b;
-  --faint: #a29c90;
-  --line: #e6e1d6;
-  --line-strong: #d8d2c4;
+  --surface-2: #f5f7fb;
+  --ink: #14181f;
+  --ink-soft: #3a4150;
+  --muted: #5b6676;
+  --faint: #9aa3b2;
+  --line: #e2e6ee;
+  --line-strong: #cfd5e0;
 
-  /* brand + semantics */
-  --accent: #2563eb;        /* blue — interactive / brand */
-  --accent-soft: #e6eefc;
-  --accent-ink: #1d4ed8;
-  --crit: #d6333f;
+  /* brand + semantics (lime brand; teal=ok/confirmed, red=crit, amber=med) */
+  --accent: #a6f23c;        /* signal lime — brand */
+  --accent-strong: #8fd92a;
+  --accent-soft: rgba(166, 242, 60, .26);
+  --accent-ink: #4c6d10;    /* dark olive-lime for text/links on light */
+  --accent-text: #15200a;   /* ink on a lime fill */
+  --crit: #d4403d;
   --crit-soft: #fbe9ea;
-  --high: #d6333f;
+  --high: #d4403d;
   --med: #c2740a;
   --med-soft: #fbf0dd;
   --low: #6b7280;
   --low-soft: #eef0f2;
-  --ok: #0f9d6b;
+  --ok: #0f9b74;            /* teal — confirmed / done */
   --ok-soft: #e4f6ee;
 
-  --shadow-sm: 0 1px 2px rgba(26, 24, 19, .05), 0 1px 1px rgba(26, 24, 19, .04);
-  --shadow-md: 0 6px 24px -12px rgba(26, 24, 19, .22), 0 2px 6px -3px rgba(26, 24, 19, .10);
-  --radius: 14px;
-  --radius-sm: 10px;
+  --shadow-sm: 0 1px 0 rgba(20, 24, 31, .04);
+  --shadow-md: 0 8px 24px -16px rgba(20, 24, 31, .28), 0 2px 0 rgba(20, 24, 31, .04);
+  --radius: 4px;
+  --radius-sm: 3px;
   --maxw: 1180px;
 
   --font-sans-stack: var(--font-sans), "Segoe UI", system-ui, Roboto, sans-serif;
   --font-mono-stack: var(--font-mono), ui-monospace, "SF Mono", Consolas, monospace;
+  --font-head-stack: var(--font-head), var(--font-sans), "Segoe UI", system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d0d0f;
-    --bg-tint: #141416;
-    --surface: #161618;
-    --surface-2: #1c1c1f;
-    --ink: #ededee;
-    --ink-soft: #c6c5c8;
-    --muted: #9a979d;
-    --faint: #6d6a70;
-    --line: #2a2a2e;
-    --line-strong: #3a3a3f;
+    --bg: #0e1116;
+    --bg-tint: #141821;
+    --surface: #161a20;
+    --surface-2: #1d222a;
+    --ink: #eef2f8;
+    --ink-soft: #c6cdd8;
+    --muted: #98a2b2;
+    --faint: #6b7483;
+    --line: #272d36;
+    --line-strong: #3a414d;
 
-    --accent: #5b9dff;
-    --accent-soft: #15233f;
-    --accent-ink: #9cc4ff;
-    --crit: #f06a72;
-    --crit-soft: #2e1618;
-    --high: #f06a72;
+    --accent: #a6f23c;
+    --accent-strong: #b8f85f;
+    --accent-soft: rgba(166, 242, 60, .13);
+    --accent-ink: #b7f45e;
+    --accent-text: #0e1116;
+    --crit: #ff5b5b;
+    --crit-soft: rgba(255, 91, 91, .12);
+    --high: #ff5b5b;
     --med: #e0952f;
-    --med-soft: #2d2113;
+    --med-soft: rgba(224, 149, 47, .14);
     --low: #8b9099;
-    --low-soft: #1e2024;
-    --ok: #3cc98b;
-    --ok-soft: #122820;
+    --low-soft: rgba(139, 144, 153, .12);
+    --ok: #2dd4a7;
+    --ok-soft: rgba(45, 212, 167, .13);
 
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
-    --shadow-md: 0 10px 34px -16px rgba(0, 0, 0, .7), 0 2px 8px -4px rgba(0, 0, 0, .5);
+    --shadow-sm: 0 0 0 transparent;
+    --shadow-md: 0 10px 34px -18px rgba(0, 0, 0, .7);
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #0d0d0f;
-  --bg-tint: #141416;
-  --surface: #161618;
-  --surface-2: #1c1c1f;
-  --ink: #ededee;
-  --ink-soft: #c6c5c8;
-  --muted: #9a979d;
-  --faint: #6d6a70;
-  --line: #2a2a2e;
-  --line-strong: #3a3a3f;
+  --bg: #0e1116;
+  --bg-tint: #141821;
+  --surface: #161a20;
+  --surface-2: #1d222a;
+  --ink: #eef2f8;
+  --ink-soft: #c6cdd8;
+  --muted: #98a2b2;
+  --faint: #6b7483;
+  --line: #272d36;
+  --line-strong: #3a414d;
 
-  --accent: #5b9dff;
-  --accent-soft: #15233f;
-  --accent-ink: #9cc4ff;
-  --crit: #f06a72;
-  --crit-soft: #2e1618;
-  --high: #f06a72;
+  --accent: #a6f23c;
+  --accent-strong: #b8f85f;
+  --accent-soft: rgba(166, 242, 60, .13);
+  --accent-ink: #b7f45e;
+  --accent-text: #0e1116;
+  --crit: #ff5b5b;
+  --crit-soft: rgba(255, 91, 91, .12);
+  --high: #ff5b5b;
   --med: #e0952f;
-  --med-soft: #2d2113;
+  --med-soft: rgba(224, 149, 47, .14);
   --low: #8b9099;
-  --low-soft: #1e2024;
-  --ok: #3cc98b;
-  --ok-soft: #122820;
+  --low-soft: rgba(139, 144, 153, .12);
+  --ok: #2dd4a7;
+  --ok-soft: rgba(45, 212, 167, .13);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
-  --shadow-md: 0 10px 34px -16px rgba(0, 0, 0, .7), 0 2px 8px -4px rgba(0, 0, 0, .5);
+  --shadow-sm: 0 0 0 transparent;
+  --shadow-md: 0 10px 34px -18px rgba(0, 0, 0, .7);
 }
 
 * { box-sizing: border-box; }
@@ -116,6 +125,11 @@ body {
 a { color: inherit; }
 ::selection { background: var(--accent-soft); }
 
+/* Display headings use the brand grotesque. */
+.hero h1, .lp-hero h1, .lp-section-head h2, .lp-band h2, .kpi .big {
+  font-family: var(--font-head-stack);
+}
+
 .shell { max-width: var(--maxw); margin: 0 auto; padding: 0 24px 56px; }
 
 /* ---- top bar --------------------------------------------------------------- */
@@ -128,12 +142,11 @@ a { color: inherit; }
   border-bottom: 1px solid transparent;
 }
 .nav .mark {
-  width: 34px; height: 34px; border-radius: 9px; flex: none;
+  width: 32px; height: 32px; flex: none;
   display: grid; place-items: center;
-  background: var(--ink); color: var(--bg);
-  box-shadow: var(--shadow-sm);
+  background: transparent; color: var(--accent);
 }
-.nav .mark svg { width: 19px; height: 19px; display: block; }
+.nav .mark svg { width: 24px; height: 24px; display: block; }
 .wordmark { display: flex; flex-direction: column; line-height: 1.1; }
 .wordmark b { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
 .wordmark small { font-size: 11.5px; color: var(--muted); font-weight: 500; letter-spacing: .01em; }
@@ -219,7 +232,7 @@ input::placeholder { color: var(--faint); }
   transition: filter .15s, background .15s, border-color .15s, color .15s;
 }
 .btn svg { width: 16px; height: 16px; }
-.btn-primary { background: var(--accent); color: #fff; box-shadow: var(--shadow-sm); }
+.btn-primary { background: var(--accent); color: var(--accent-text); font-weight: 700; box-shadow: var(--shadow-sm); }
 .btn-primary:hover { filter: brightness(1.07); }
 .btn-primary:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .btn-ghost { background: var(--surface); border-color: var(--line-strong); color: var(--ink-soft); }
@@ -548,7 +561,7 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .bubble { max-width: 86%; padding: 10px 13px; border-radius: var(--radius-sm);
   font-size: 14px; line-height: 1.55; }
 .bubble p { margin: 0; white-space: pre-wrap; }
-.bubble.user { align-self: flex-end; background: var(--accent); color: #fff;
+.bubble.user { align-self: flex-end; background: var(--accent); color: var(--accent-text);
   border-bottom-right-radius: 4px; }
 .bubble.assistant { align-self: flex-start; background: var(--surface-2);
   border: 1px solid var(--line); color: var(--ink); border-bottom-left-radius: 4px; }
@@ -591,7 +604,7 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .dpdot svg { width: 17px; height: 17px; }
 .dpnode.done .dpdot { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--accent-ink); }
-.dpnode.active .dpdot { background: var(--accent); border-color: var(--accent); color: #fff;
+.dpnode.active .dpdot { background: var(--accent); border-color: var(--accent); color: var(--accent-text);
   transform: scale(1.12); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); }
 .dpnode.next .dpdot { opacity: .7; }
 .dpnode.k-sink.active .dpdot, .dpnode.k-vuln.active .dpdot {
