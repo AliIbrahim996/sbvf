@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Provenra — don't just detect, prove it</title>
+  <meta name="description" content="Provenra is application security intelligence that doesn't just flag code — it investigates suspicious paths, searches for a working exploit, and returns a verdict: confirmed, with replayable proof. Powered by the SBVF search-based engine.">
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('provenra-theme'); } catch (e) {}
+      if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      document.documentElement.classList.add('js');
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="landing.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0e1116">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Provenra — don't just detect, prove it">
+  <meta property="og:description" content="Application security intelligence: investigate, validate, and deliver a verdict — confirmed vulnerabilities with replayable proof, not a pile of flags. Powered by the SBVF search-based engine.">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <a class="brand" href="./" aria-label="Provenra home" translate="no">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="var(--accent)" stroke-width="2.2">
+        <path d="M9 6 L6 6 L6 26 L9 26"/>
+        <path d="M23 6 L26 6 L26 26 L23 26"/>
+        <path d="M12 23 L12 9 L17 9 Q21 9 21 13 Q21 17 17 17 L12 17" stroke-width="2.4"/>
+      </svg>
+      <span class="brandName">Provenra</span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a class="tab" href="#how">How it works</a>
+      <a class="tab" href="#finds">What it finds</a>
+      <a class="tab" href="#proof">Proof</a>
+      <a class="tab" href="#faq">FAQ</a>
+    </nav>
+    <a class="ghButton" href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+    <button type="button" id="theme" class="iconButton" aria-label="Switch dark or light theme" title="Dark / light">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="wrap hero">
+      <div>
+        <p class="eyebrow reveal">Application security intelligence</p>
+        <h1 class="reveal">Don't just detect. <span class="mark">Prove it.</span></h1>
+        <p class="lead reveal">Provenra investigates suspicious code paths, searches for a working exploit, then replays it to reach a verdict — a <b>confirmed</b> vulnerability with proof you can run, not another pile of maybes. Powered by the <span translate="no">SBVF</span> search-based engine.</p>
+        <div class="ctas reveal">
+          <a class="button primary" href="#how">See how it works</a>
+          <a class="button" href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">Read the source</a>
+        </div>
+        <ul class="trust reveal" aria-label="In numbers">
+          <li><b data-count="28">28</b> vulnerability classes</li>
+          <li><b class="accent" data-count="82" data-suffix="%">82%</b> recall on real apps</li>
+          <li><b data-count="500" data-suffix="+">500+</b> tests</li>
+          <li><b>0</b> findings you can't reproduce</li>
+        </ul>
+      </div>
+
+      <figure class="stage reveal" style="margin:0" aria-label="Animation: an untrusted input flows into a database query, Provenra replays the payload, and the finding is confirmed">
+        <div class="stageHead">
+          <span class="dotline" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>provenra</span> <span>scan</span> <span class="file">search_handler.py</span>
+        </div>
+        <svg id="scanScene" viewBox="0 0 600 236" role="img" aria-hidden="true">
+          <line id="e1" class="flowEdge" x1="168" y1="66" x2="225" y2="66"/>
+          <line id="e2" class="flowEdge" x1="375" y1="66" x2="432" y2="66"/>
+          <line id="e3" class="flowEdge" x1="507" y1="92" x2="507" y2="150"/>
+
+          <g id="nSource" class="flowNode" data-state="">
+            <rect class="box" x="18" y="40" width="150" height="52"/>
+            <text class="lbl" x="30" y="63">GET /?q=&#8230;</text>
+            <text class="tag" x="30" y="80">untrusted input</text>
+          </g>
+          <g id="nHandler" class="flowNode" data-state="">
+            <rect class="box" x="225" y="40" width="150" height="52"/>
+            <text class="lbl" x="237" y="63">handler()</text>
+            <text class="tag" x="237" y="80">application code</text>
+          </g>
+          <g id="nSink" class="flowNode" data-state="">
+            <rect class="box" x="432" y="40" width="150" height="52"/>
+            <text class="lbl" x="444" y="63">db.query(sql)</text>
+            <text class="tag" x="444" y="80">sink</text>
+          </g>
+          <g id="nOracle" class="flowNode" data-state="">
+            <rect class="box" x="432" y="150" width="150" height="46"/>
+            <text class="lbl" x="444" y="170">oracle.confirm()</text>
+            <text class="tag" x="444" y="186">replays the payload</text>
+          </g>
+
+          <circle id="payload" class="payload" cx="93" cy="66" r="5" opacity="0"/>
+          <text id="payloadLabel" class="payloadText" x="18" y="118" opacity="0">' OR 1=1 --</text>
+
+          <g id="verdictStamp" class="verdictStamp" transform="translate(300,150)">
+            <rect x="0" y="0" width="128" height="30"/>
+            <text x="12" y="20">CONFIRMED</text>
+          </g>
+        </svg>
+        <figcaption class="scanCaption">
+          <span class="stepChip" id="scanStep">IDLE</span>
+          <span id="scanText">A request parameter flows toward a database query.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- The problem -->
+    <section class="section" id="why">
+      <div class="wrap">
+        <p class="eyebrow reveal">The problem with "found 400 issues"</p>
+        <h2 class="reveal">A flag is a <span class="mark">guess</span>. A verdict is the truth.</h2>
+        <p class="lead reveal">Most static scanners pattern-match source and hand you a long list — every one still a maybe, left for a human to triage. Provenra goes one step further: where it can reach the code, it tries to actually exploit the finding and keeps the evidence. Each result carries a verdict.</p>
+        <div class="verdicts reveal" style="margin-top:20px">
+          <span class="vchip confirmed">CONFIRMED</span>
+          <span class="vchip exploitable">EXPLOITABLE</span>
+          <span class="vchip">UNVERIFIED</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="section" id="how">
+      <div class="wrap">
+        <p class="eyebrow reveal">How it works</p>
+        <h2 class="reveal">Investigate. Validate. Prove. <span class="mark">Verdict.</span></h2>
+        <p class="lead reveal">A static pass maps where untrusted data flows; a search-based engine then hunts for an input that actually triggers the bug, and a dynamic oracle confirms it on a running target.</p>
+        <div class="steps">
+          <article class="step reveal" style="--d:0ms">
+            <p class="no">01 · INVESTIGATE</p>
+            <h3>Trace the paths</h3>
+            <p>Static taint analysis follows untrusted input from every entry point to the dangerous sinks it can reach — across Python, JavaScript/TypeScript and PHP.</p>
+            <div class="bar"><i></i></div>
+          </article>
+          <article class="step reveal" style="--d:120ms">
+            <p class="no">02 · VALIDATE</p>
+            <h3>Search for an exploit</h3>
+            <p>A Genetic Algorithm, Cuckoo Search and Random Search evolve candidate payloads against the target, looking for one that provably fires.</p>
+            <div class="bar"><i></i></div>
+          </article>
+          <article class="step reveal" style="--d:240ms">
+            <p class="no">03 · PROVE</p>
+            <h3>Replay and capture</h3>
+            <p>A dynamic oracle replays the winning payload on a live instance and records the request and response — a proof you can re-run yourself.</p>
+            <div class="bar"><i></i></div>
+          </article>
+          <article class="step reveal" style="--d:360ms">
+            <p class="no">04 · VERDICT</p>
+            <h3>Confirmed, not guessed</h3>
+            <p>Confirmed findings are separated from unverified ones, so the queue you review is exploitable bugs first — false positives filtered out.</p>
+            <div class="bar"><i></i></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- What it finds -->
+    <section class="section" id="finds">
+      <div class="wrap">
+        <p class="eyebrow reveal">What it finds</p>
+        <h2 class="reveal">28 vulnerability classes, <span class="mark">one</span> engine.</h2>
+        <p class="lead reveal">From injection and template flaws to access-control and configuration issues — each mapped to its CWE.</p>
+        <div class="classGrid" id="classGrid"></div>
+        <p class="classMore reveal">&#43; weak crypto, broken TLS, permissive CORS, insecure cookies, JWT weaknesses, mass assignment, error leaks and more — plus opt-in known-CVE dependency scanning via OSV.</p>
+      </div>
+    </section>
+
+    <!-- Proof / benchmark -->
+    <section class="section" id="proof">
+      <div class="wrap">
+        <p class="eyebrow reveal">Proof over noise</p>
+        <h2 class="reveal">Measured on <span class="mark">real</span> vulnerable apps.</h2>
+        <p class="lead reveal">Documented-vulnerability recall across four public intentionally-vulnerable applications (DVNA, DSVW, DVWA, OWASP Juice Shop), scored against each app's own published vulnerability list.</p>
+        <div class="benchCard reveal">
+          <div class="bars">
+            <div class="barRow">
+              <div class="who">Provenra <span>(SBVF engine)</span></div>
+              <div class="barTrack"><div class="barFill sbvf" data-w="82">14 / 17 · 82%</div></div>
+            </div>
+            <div class="barRow">
+              <div class="who">Semgrep OSS <span>(p/default)</span></div>
+              <div class="barTrack"><div class="barFill other" data-w="53">9 / 17 · 53%</div></div>
+            </div>
+          </div>
+          <p class="benchNote">Recall over the vulnerability classes this engine targets, on the same clones with the same scorer — not an overall verdict on either tool. Semgrep is excluded from the directories Provenra skips, so it earns no free recall. Full method and the honest caveats: <a href="https://github.com/AliIbrahim996/sbvf/blob/main/benchmarks/thirdparty-results.md" target="_blank" rel="noopener">benchmarks/thirdparty-results.md</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Use it -->
+    <section class="section" id="use">
+      <div class="wrap">
+        <p class="eyebrow reveal">Use it</p>
+        <h2 class="reveal">Runs where your code already <span class="mark">lives.</span></h2>
+        <p class="lead reveal">The core is pure Python 3.12 standard library — no install needed to scan a source tree.</p>
+        <div class="useGrid">
+          <div class="codeCard reveal">
+            <div class="codeHead"><span>Command line</span><span class="tag">no install</span></div>
+<pre class="code"><span class="c"># clone, then scan any source tree</span>
+git clone https://github.com/AliIbrahim996/sbvf
+python -m sbvf.scan_code <span class="k">path/to/app</span>
+python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
+          </div>
+          <div class="codeCard reveal">
+            <div class="codeHead"><span>GitHub Actions</span><span class="tag">pull-request review</span></div>
+<pre class="code"><span class="c"># comments inline on new findings</span>
+- uses: <span class="k">AliIbrahim996/sbvf@1.2.0</span>
+  with:
+    fail-on: high</pre>
+          </div>
+        </div>
+        <p class="classMore reveal">Prefer a UI? The Docker image ships a live dashboard that streams every analysis step: <code>docker build -t sbvf . &amp;&amp; docker run --rm -p 8080:8080 sbvf</code>, then open <code>localhost:8080</code>.</p>
+      </div>
+    </section>
+
+    <!-- Under the hood -->
+    <section class="section">
+      <div class="wrap">
+        <p class="eyebrow reveal">Under the hood</p>
+        <h2 class="reveal">Static finds it. Dynamic <span class="mark">proves</span> it.</h2>
+        <div class="pipe reveal">
+          <div class="pipeBox"><b>Static core</b><span>stdlib-only taint analysis, fully offline</span></div>
+          <i class="pipeLink" aria-hidden="true"></i>
+          <div class="pipeBox"><b>Search engine</b><span>GA · Cuckoo Search · Random Search</span></div>
+          <i class="pipeLink" aria-hidden="true"></i>
+          <div class="pipeBox"><b>Dynamic oracle</b><span>replays the payload, captures the proof</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="wrap">
+        <p class="eyebrow reveal">Questions</p>
+        <h2 class="reveal">Good <span class="mark">questions.</span></h2>
+        <div class="faq reveal">
+          <details open><summary>What makes Provenra different from a normal SAST scanner?</summary>
+            <p>A static scanner reports where code <i>looks</i> vulnerable. Provenra adds a validation stage: it searches for an input that actually triggers the flaw and replays it against a running target, so a confirmed finding comes with proof you can reproduce — not a guess to triage.</p></details>
+          <details><summary>What is SBVF?</summary>
+            <p>SBVF — the Search-Based Vulnerability Framework — is the engine underneath Provenra. It's a master's research prototype that compares search strategies (a Genetic Algorithm, Cuckoo Search and Random Search) for detecting and confirming web-application vulnerabilities, built at Tishreen University.</p></details>
+          <details><summary>Which languages and vulnerability classes does it cover?</summary>
+            <p>The static core analyses Python, JavaScript/TypeScript and PHP, across 28 vulnerability classes — injection (SQLi, XSS, SSTI, command and code injection), access control (IDOR, missing authorization), configuration, crypto and more, each mapped to a CWE. Known-CVE dependency scanning via OSV is opt-in.</p></details>
+          <details><summary>Does it send my code anywhere?</summary>
+            <p>No. The static core is standard-library only and runs fully offline. The one feature that reaches the network — opt-in OSV dependency lookups — sends only each dependency's name and version, never your source.</p></details>
+          <details><summary>Is it free?</summary>
+            <p>Yes — it's open source on GitHub. Clone it and run the command-line scanner with nothing but Python 3.12, add the GitHub Action to a pull request, or boot the dashboard with Docker.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <div class="final reveal">
+        <p class="eyebrow">Stop triaging maybes</p>
+        <h2>Find it, prove it, ship the fix.</h2>
+        <p class="lead">Point Provenra at a source tree and get back verdicts, not guesswork.</p>
+        <a class="button primary" href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">Get started on GitHub</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="footInner">
+      <span class="credit"><span translate="no">Provenra</span> &middot; powered by <b translate="no">SBVF</b> &middot; a <b translate="no">Tech with Ali</b> project &middot; Tishreen University</span>
+      <nav class="footLinks" aria-label="Footer">
+        <a href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/AliIbrahim996/sbvf/blob/main/benchmarks/thirdparty-results.md" target="_blank" rel="noopener">Benchmark</a>
+        <a href="#how">How it works</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
