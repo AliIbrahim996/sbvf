@@ -36,6 +36,7 @@
     </a>
     <nav class="tabs" aria-label="Sections">
       <a class="tab" href="#how">How it works</a>
+      <a class="tab" href="#try">Try it</a>
       <a class="tab" href="#finds">What it finds</a>
       <a class="tab" href="#proof">Proof</a>
       <a class="tab" href="#faq">FAQ</a>
@@ -163,6 +164,53 @@
       </div>
     </section>
 
+    <!-- Try it: the real engine, in the browser -->
+    <section class="section" id="try">
+      <div class="wrap">
+        <p class="eyebrow reveal">See it run</p>
+        <h2 class="reveal">Scan real code — <span class="mark">in your browser.</span></h2>
+        <p class="lead reveal">This isn't a mock-up. The whole static engine is pure-Python standard library, so it runs client-side on WebAssembly (Pyodide) — the <em>same</em> taint analysis the CLI runs. Pick a sample or paste your own; Provenra traces it right here. Your code never leaves the page.</p>
+
+        <div class="demo reveal">
+          <div class="sampleTabs" role="tablist" aria-label="Sample code">
+            <button type="button" class="sampleTab active" data-sample="py" role="tab" aria-selected="true">Python · Flask</button>
+            <button type="button" class="sampleTab" data-sample="js" role="tab" aria-selected="false">JS · Express</button>
+            <button type="button" class="sampleTab" data-sample="php" role="tab" aria-selected="false">PHP</button>
+            <button type="button" class="sampleTab" data-sample="paste" role="tab" aria-selected="false">Paste your own</button>
+          </div>
+
+          <div class="demoGrid">
+            <div class="demoCodeCard">
+              <div class="codeHead">
+                <span id="demoFile" translate="no">sample.py</span>
+                <label class="demoLangWrap" hidden>lang
+                  <select id="demoLang" aria-label="Language of pasted code">
+                    <option value="py">Python</option>
+                    <option value="js">JavaScript / TypeScript</option>
+                    <option value="php">PHP</option>
+                  </select>
+                </label>
+              </div>
+              <textarea id="demoCode" class="demoCode" spellcheck="false" autocomplete="off"
+                autocapitalize="off" autocorrect="off" wrap="off"
+                aria-label="Code to scan"></textarea>
+            </div>
+
+            <div class="demoOut">
+              <div class="demoOutHead">
+                <button type="button" id="demoRun" class="button primary">Run scan</button>
+                <span id="demoStatus" class="demoStatus" aria-live="polite">Ready</span>
+              </div>
+              <div id="demoProgress" class="demoProgress" hidden aria-hidden="true"><i></i></div>
+              <ul id="demoFindings" class="demoFindings" aria-live="polite"></ul>
+              <p class="demoEmpty" id="demoEmpty">Press <b>Run scan</b> to taint-trace the code on the left. The engine — a ~6&nbsp;MB WebAssembly runtime plus the scanner — loads once, on your first run.</p>
+              <p class="demoHint">One live scan per visit (a soft, client-side guard — reload to run again). Nothing is uploaded; the scan runs entirely in your browser.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- What it finds -->
     <section class="section" id="finds">
       <div class="wrap">
@@ -279,5 +327,6 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
   </footer>
 
   <script src="js/app.js"></script>
+  <script src="js/demo.js"></script>
 </body>
 </html>

@@ -1,13 +1,22 @@
 name: Deploy Provenra site to GitHub Pages
 
-# Publishes the static marketing site in site/ to GitHub Pages.
+# Publishes the static marketing site in site/ to GitHub Pages, together with the
+# in-browser live demo (scripts/build-site.sh bundles the stdlib-only scanner and
+# a pinned Pyodide runtime into _site/).
 # Note: GitHub Pages must be enabled for this repo with "Source: GitHub Actions"
 # (Settings -> Pages) before the first run can succeed.
 
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    # The demo ships a zip of sbvf/, so a change to the engine must redeploy too,
+    # or the in-browser scanner would silently go stale.
+    paths:
+      - "site/**"
+      - "sbvf/**"
+      - "scripts/build-site.sh"
+      - "scripts/zip_engine.py"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -27,9 +36,14 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/configure-pages@v5
+      - name: Build the site (engine zip + vendored Pyodide)
+        run: bash scripts/build-site.sh
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
