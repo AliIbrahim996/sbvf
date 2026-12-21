@@ -6,6 +6,15 @@ Master's research prototype: a **search-based** framework that compares a Geneti
 Algorithm (GA), Cuckoo Search (CS) and Random Search (RS) for detecting **XSS**,
 **SQL Injection** and **Clickjacking** vulnerabilities in local web applications.
 
+## Website
+
+The public marketing page — branded **Provenra** ("don't just detect, prove it"),
+powered by the SBVF engine — is a self-contained static site in [`site/`](site/)
+(no build step, no dependencies). It deploys to GitHub Pages from
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main`
+that touches `site/`. Enable Pages once under **Settings → Pages → Source: GitHub
+Actions** for the first deploy to publish.
+
 ## Web dashboard
 
 A modern Next.js dashboard (in `frontend/`) talks to the Python SSE backend: a
