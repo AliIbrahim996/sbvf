@@ -246,7 +246,7 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
           <details open><summary>What makes Provenra different from a normal SAST scanner?</summary>
             <p>A static scanner reports where code <i>looks</i> vulnerable. Provenra adds a validation stage: it searches for an input that actually triggers the flaw and replays it against a running target, so a confirmed finding comes with proof you can reproduce — not a guess to triage.</p></details>
           <details><summary>What is SBVF?</summary>
-            <p>SBVF — the Search-Based Vulnerability Framework — is the engine underneath Provenra. It's a master's research prototype that compares search strategies (a Genetic Algorithm, Cuckoo Search and Random Search) for detecting and confirming web-application vulnerabilities, built at Tishreen University.</p></details>
+            <p>SBVF — the Search-Based Vulnerability Framework — is the engine underneath Provenra. It's a master's research prototype that compares search strategies (a Genetic Algorithm, Cuckoo Search and Random Search) for detecting and confirming web-application vulnerabilities.</p></details>
           <details><summary>Which languages and vulnerability classes does it cover?</summary>
             <p>The static core analyses Python, JavaScript/TypeScript and PHP, across 28 vulnerability classes — injection (SQLi, XSS, SSTI, command and code injection), access control (IDOR, missing authorization), configuration, crypto and more, each mapped to a CWE. Known-CVE dependency scanning via OSV is opt-in.</p></details>
           <details><summary>Does it send my code anywhere?</summary>
@@ -269,7 +269,7 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
 
   <footer class="foot">
     <div class="footInner">
-      <span class="credit"><span translate="no">Provenra</span> &middot; powered by <b translate="no">SBVF</b> &middot; a <b translate="no">Tech with Ali</b> project &middot; Tishreen University</span>
+      <span class="credit"><span translate="no">Provenra</span> &middot; powered by <b translate="no">SBVF</b> &middot; a <b translate="no">Tech with Ali</b> project</span>
       <nav class="footLinks" aria-label="Footer">
         <a href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/AliIbrahim996/sbvf/blob/main/benchmarks/thirdparty-results.md" target="_blank" rel="noopener">Benchmark</a>
