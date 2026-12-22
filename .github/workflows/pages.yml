@@ -5,6 +5,12 @@ name: Deploy Provenra site to GitHub Pages
 # a pinned Pyodide runtime into _site/).
 # Note: GitHub Pages must be enabled for this repo with "Source: GitHub Actions"
 # (Settings -> Pages) before the first run can succeed.
+#
+# Build and deploy are two separate jobs on purpose. The build job produces the
+# single "github-pages" artifact; the deploy job only publishes it. That way a
+# transient Pages deploy failure can be re-run on its own (Re-run failed jobs)
+# without the build re-uploading a second artifact -- deploy-pages rejects a run
+# that has more than one "github-pages" artifact.
 
 on:
   push:
@@ -24,16 +30,16 @@ permissions:
   pages: write
   id-token: write
 
+# Allow one Pages deployment at a time. Queued runs collapse to the latest, but
+# an in-progress deployment is allowed to finish (cancelling it mid-publish can
+# leave the deployment in a failed state).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,5 +51,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
