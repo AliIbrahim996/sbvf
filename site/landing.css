@@ -277,3 +277,9 @@ pre.code .k { color: var(--accent-ink); }
 .demoFinding, .demoFHead, .demoFlow { min-width: 0; max-width: 100%; }
 .demoFTitle { min-width: 0; overflow-wrap: anywhere; }
 .demoCodeLine, .demoProveCode { max-width: 100%; }
+
+/* dedicated /try scanner page */
+.demoPageH1 { font: 800 clamp(30px, 5vw, 46px)/1.04 var(--font-head); letter-spacing: -0.01em; margin: 6px 0 14px; }
+.demoBack { margin-top: 20px; font: 600 13px var(--font-mono); }
+.demoBack a { color: var(--accent-ink); text-decoration: none; }
+.demoBack a:hover { text-decoration: underline; }

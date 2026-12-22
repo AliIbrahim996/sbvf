@@ -1,6 +1,7 @@
-/* Provenra live demo — controller.
+/* Provenra live scanner — controller (dedicated /try page).
  *
- * Loads the curated samples, drives the Pyodide worker, and renders findings.
+ * Drives the Pyodide worker and renders findings. The heavy WebAssembly runtime
+ * loads once per visit; after that you can scan each sample / paste freely.
  * SECURITY: findings echo the user's own code back, so every value from the
  * scanner is inserted with textContent / createTextNode — never innerHTML.
  */
@@ -21,6 +22,10 @@
   var langSel = document.getElementById("demoLang");
   var tabs = Array.prototype.slice.call(root.querySelectorAll(".sampleTab"));
 
+  // Assets (engine zip, Pyodide, samples, proof) live at the site root; this
+  // page is one level down at /try/, so resolve everything against "../".
+  function asset(path) { return new URL("../" + path, document.baseURI).href; }
+
   var SAMPLES = {
     py: { file: "sample.py", ext: "py" },
     js: { file: "sample.js", ext: "js" },
@@ -32,22 +37,32 @@
   var worker = null;
   var ready = false;
   var scanning = false;
-  var used = false;          // one scan per visit (soft)
-  var proofData = null;      // recorded prove.json
+  var proofData = null;
   var current = "py";
 
-  try { used = sessionStorage.getItem("provenra-demo-used") === "1"; } catch (e) {}
+  function setStatus(t) { statusEl.textContent = t; }
+  function setTabsDisabled(on) { tabs.forEach(function (t) { t.disabled = on; }); }
+
+  // ---- output reset (fixes stale "Scan complete" when switching samples) ----
+  function resetOutput() {
+    findingsEl.textContent = "";
+    progressEl.hidden = true;
+    emptyEl.hidden = false;
+    runBtn.disabled = false;
+    runBtn.textContent = "Run scan";
+    setStatus(ready ? "Ready — engine loaded." : "Ready");
+  }
 
   // ---- samples -----------------------------------------------------------
-  function setStatus(t) { statusEl.textContent = t; }
-
   function loadSample(key) {
+    if (scanning) return;
     current = key;
     tabs.forEach(function (t) {
       var on = t.dataset.sample === key;
       t.classList.toggle("active", on);
       t.setAttribute("aria-selected", on ? "true" : "false");
     });
+    resetOutput();
     if (key === "paste") {
       langWrap.hidden = false;
       fileEl.textContent = EXT_NAME[langSel.value] || "snippet.py";
@@ -59,7 +74,7 @@
     var s = SAMPLES[key];
     fileEl.textContent = s.file;
     codeEl.value = "// loading…";
-    fetch("demo-samples/" + s.file).then(function (r) { return r.text(); })
+    fetch(asset("demo-samples/" + s.file)).then(function (r) { return r.text(); })
       .then(function (txt) { if (current === key) codeEl.value = txt.replace(/\s+$/, "") + "\n"; })
       .catch(function () { if (current === key) codeEl.value = ""; });
   }
@@ -79,7 +94,7 @@
   // ---- worker ------------------------------------------------------------
   function ensureWorker() {
     if (worker) return;
-    worker = new Worker("js/demo-worker.js");
+    worker = new Worker(asset("js/demo-worker.js"));
     worker.onmessage = function (e) {
       var m = e.data || {};
       if (m.type === "status") { setStatus(m.msg); }
@@ -92,22 +107,22 @@
 
   function startRun() {
     if (scanning) return;
-    if (used) { setStatus("One scan per visit — reload to run again."); return; }
     var code = codeEl.value.trim();
     if (!code) { setStatus("Nothing to scan — add some code."); return; }
     scanning = true;
     runBtn.disabled = true;
+    setTabsDisabled(true);
     emptyEl.hidden = true;
     findingsEl.textContent = "";
     progressEl.hidden = false;
-    setStatus("Starting the engine…");
+    setStatus(ready ? "Scanning…" : "Starting the engine…");
     ensureWorker();
     if (ready) { doScan(); }
     else {
       worker.postMessage({
         type: "init",
-        pyodideURL: new URL("vendor/pyodide/", document.baseURI).href,
-        zipURL: new URL("demo/sbvf.zip", document.baseURI).href
+        pyodideURL: asset("vendor/pyodide/"),
+        zipURL: asset("demo/sbvf.zip")
       });
     }
   }
@@ -118,18 +133,19 @@
 
   function onError(message) {
     scanning = false;
+    setTabsDisabled(false);
     runBtn.disabled = false;
+    runBtn.textContent = "Run scan";
     progressEl.hidden = true;
     setStatus("Error: " + message);
   }
 
   function onResult(data) {
     scanning = false;
-    used = true;
-    try { sessionStorage.setItem("provenra-demo-used", "1"); } catch (e) {}
+    setTabsDisabled(false);
     progressEl.hidden = true;
-    runBtn.disabled = true;
-    runBtn.textContent = "Scan complete";
+    runBtn.disabled = false;
+    runBtn.textContent = "Run scan again";
     var n = data.findings.length;
     setStatus(n === 0
       ? "Clean — no tainted paths found."
@@ -144,11 +160,11 @@
     if (text != null) n.textContent = text;
     return n;
   }
-
   function badge(text, cls) { return el("span", "demoBadge " + cls, text); }
 
   function render(findings) {
     findingsEl.textContent = "";
+    emptyEl.hidden = true;
     if (!findings.length) {
       var ok = el("li", "demoClean");
       ok.appendChild(el("b", null, "No vulnerabilities found."));
@@ -188,9 +204,8 @@
         li.appendChild(imp);
       }
 
-      // Dynamic "prove" — only for classes we have a real recorded exploit for.
       var proof = proofFor(f.vuln);
-      if (proof) li.appendChild(proveBlock(proof, f));
+      if (proof) li.appendChild(proveBlock(proof));
 
       findingsEl.appendChild(li);
     });
@@ -202,7 +217,7 @@
     return (p && p.confirmed) ? p : null;
   }
 
-  function proveBlock(proof, finding) {
+  function proveBlock(proof) {
     var wrap = el("div", "demoProve");
     var btn = el("button", "demoProveBtn", "▶  Watch SBVF prove it");
     btn.type = "button";
@@ -221,9 +236,8 @@
 
   function playProof(panel, proof) {
     panel.textContent = "";
-    var note = el("p", "demoProveNote",
-      "Recorded from a real search-based run against the SBVF testbed — the dynamic phase the browser can't run on your pasted code. Payload, HTTP status and evidence are the actual values SBVF produced.");
-    panel.appendChild(note);
+    panel.appendChild(el("p", "demoProveNote",
+      "Recorded from a real search-based run against the SBVF testbed — the dynamic phase the browser can't run on your pasted code. Payload, HTTP status and evidence are the actual values SBVF produced."));
 
     var steps = [
       { k: "search", t: "Search (" + proof.algorithm + ") evolves candidate payloads against the live endpoint " + proof.endpoint + " …" },
@@ -259,7 +273,6 @@
   // ---- init --------------------------------------------------------------
   runBtn.addEventListener("click", startRun);
   loadSample("py");
-  fetch("demo/prove.json").then(function (r) { return r.json(); })
+  fetch(asset("demo/prove.json")).then(function (r) { return r.json(); })
     .then(function (d) { proofData = d; }).catch(function () {});
-  if (used) setStatus("One scan per visit — reload to run again.");
 })();
