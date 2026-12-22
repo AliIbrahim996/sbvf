@@ -9,6 +9,23 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **In-browser live demo** on the marketing site (`site/` "Try it" section): the
+  real stdlib-only static scanner (`sbvf.sast.scan_path`) runs **client-side under
+  WebAssembly (Pyodide)** — the same taint analysis the CLI runs, on the visitor's
+  own machine, with the code never leaving the page. Curated Python/JS/PHP samples
+  or pasted code are scanned in a Web Worker; findings render XSS-safely (the
+  user's code is echoed back, so every scanner value is inserted as text, never
+  HTML). A matching finding offers a **recorded** dynamic-confirmation replay
+  captured from a real search-based exploit run against the testbed
+  (`site/demo/prove.json`): the winning payload, the HTTP exchange and the
+  evidence, clearly labelled as recorded. One live scan per visit (a soft,
+  client-side guard). The engine is bundled and a pinned, SHA256-verified Pyodide
+  runtime is vendored at deploy time by `scripts/build-site.sh` — no CDN, no
+  committed WebAssembly; the Pages workflow now also redeploys when `sbvf/**`
+  changes so the in-browser engine never goes stale.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added
