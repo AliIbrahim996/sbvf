@@ -39,6 +39,7 @@ jobs:
           - test_idor
           - test_osv
           - test_apispec
+          - test_aidetect
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12

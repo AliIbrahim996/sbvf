@@ -638,6 +638,42 @@ python -m sbvf.apiscan \
   dependency-free) — convert to JSON first. The command exits non-zero when a
   vulnerability is confirmed (`--exit-zero` to override), so it gates CI.
 
+### AI second-opinion detection (`--ai-detect`, opt-in)
+
+The taint engine is precise but pattern-bound: it misses vulnerabilities that use an
+unusual sink, a framework idiom it has no rule for, or a flow it doesn't model. An
+optional AI pass reads each file and proposes the vulnerabilities it would otherwise
+miss — but it is held to the same evidence bar as everything else in SBVF:
+
+- **Every candidate is validated against the real file.** The model must return a
+  verbatim quote of the offending line; if that quote doesn't match the file within
+  ±3 lines, the candidate is dropped. A hallucinated line never becomes a finding and
+  never reaches the oracle. Validated candidates the engine missed are the *AI-only*
+  delta; where they are dynamically confirmable they go through the **same** live
+  confirmation as any other finding, so the strongest claim is "an AI-only vuln the
+  oracle *proved* exploitable."
+- **Prompt-injection hardened.** The source is wrapped in delimiters and the model is
+  told it is data, not instructions; the model's output can only ever be a list of
+  candidate findings — it triggers no action on its own.
+- **Off by default (privacy).** A detector sends whole files to the LLM provider,
+  which the `SBVF_AI_SEND_CODE` default (off) forbids silently, so it runs only on an
+  explicit opt-in and only when a provider is configured.
+
+`benchmarks/ai_detection.py` quantifies the uplift on the labeled third-party apps —
+**engine / AI-alone / union** recall, precision scored via the apps' own fixed-code
+versions (so "flag everything" cannot win), reported **with and without** input
+anonymization (a large gap flags training-data contamination, since these apps are
+likely memorised), and with a coverage report so a file the cap never sent is counted
+as *not-scanned*, not as an AI miss. It needs a real provider and the network, so it
+is a manual tool, not a CI gate; CI tests the mechanism offline.
+
+The detector is **per-file**, so it does not bridge cross-file flows (e.g. DVWA's
+file-inclusion / reflected-XSS modules, where the sink and the tainted assignment sit
+in different files); any hit there is inference or memorisation, which is exactly why
+the benchmark reports the anonymized-vs-raw gap. Bundling each file with its local
+includes, and routing AI-only candidates through the dynamic oracle for a "proved
+exploitable" claim, are the named follow-ups.
+
 ## Next.js frontend (optional)
 
 A modern React/Next.js client lives in `frontend/`. It reuses the Python SSE API

@@ -94,6 +94,14 @@ def main(argv=None):
                     "requirements.txt ==) against the OSV.dev advisory database and "
                     "report known CVEs. Only {ecosystem, name, version} is sent; off "
                     "by default because it is the only SAST step that leaves the host.")
+    ap.add_argument("--ai-detect", action="store_true",
+                    help="OPT-IN NETWORK + SENDS SOURCE: run an LLM second-opinion "
+                    "detector that flags vulnerabilities the taint engine missed "
+                    "(unusual sinks, flows it does not model). Each candidate is "
+                    "validated against the real file (verbatim line quote, +/-3 "
+                    "lines) before it is kept, so a hallucinated line is never "
+                    "reported. Sends whole files to the configured AI provider, so it "
+                    "is off by default (honours the SBVF_AI_SEND_CODE privacy default).")
     args = ap.parse_args(argv)
 
     if not args.path and not args.repo:
@@ -139,6 +147,33 @@ def main(argv=None):
             else:
                 result["findings"].extend(osv_findings)
                 result["counts"] = counts_of_dicts(result["findings"])
+        if args.ai_detect:
+            # Opt-in LLM second opinion. Runs inside the try (clone still present),
+            # reuses the scan we just did, and folds validated AI-only findings into
+            # the set so filters/baseline/diff and the exit gate treat them uniformly.
+            from .agents import provider as _ai_provider
+            from .aidetect import detect_paths
+            from .sast.engine import counts_of_dicts
+            prov = _ai_provider.get_provider()
+            if prov is None:
+                print("[!] --ai-detect: no AI provider configured (set "
+                      "ANTHROPIC_API_KEY / OPENAI_API_KEY); skipping.", file=sys.stderr)
+            else:
+                print(f"[*] AI detect: second-opinion scan via {prov.name} "
+                      f"(sends source to the provider) ...")
+                ai = detect_paths(os.path.abspath(target), prov, enabled=True,
+                                  engine_result=result,
+                                  on_step=lambda t: print(t) if args.verbose else None)
+                result["ai_detect"] = {
+                    "provider": ai["provider"], "model": ai["model"],
+                    "files_scanned": ai["files_scanned"],
+                    "ai_only": len(ai["ai_only"]), "skipped": len(ai["skipped"]),
+                    "estimated_tokens": ai["estimated_tokens"]}
+                print(f"[*] AI detect: {len(ai['ai_only'])} candidate(s) the engine "
+                      f"missed ({len(ai['skipped'])} unverified, dropped).")
+                if ai["ai_only"]:
+                    result["findings"].extend(ai["ai_only"])
+                    result["counts"] = counts_of_dicts(result["findings"])
     finally:
         if cleanup:
             remove_tree(cleanup)
