@@ -9,6 +9,7 @@ Runnable with pytest or `python -m tests.test_sast`.
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -3291,6 +3292,235 @@ class TestSSTI(unittest.TestCase):
         r = benchmark_sample(os.path.join(SAMPLES, "ssti"))
         self.assertEqual(r["expected"], 9)
         self.assertEqual((r["false_negative"], r["false_positive"]), ([], []))
+
+
+class TestHistorySecretsParse(unittest.TestCase):
+    """Pure parsing/reconciliation for git-history secret scanning (improvement 7.6)."""
+
+    def _log(self, *sections):
+        return "".join(sections)
+
+    def test_parse_log_added_lines_with_commit_and_line(self):
+        from sbvf.sast.history_secrets import parse_log
+        text = self._log(
+            "\x1fabc123 2026-01-01T00:00:00+00:00\n",
+            "diff --git a/a.py b/a.py\n",
+            "--- a/a.py\n",
+            "+++ b/a.py\n",
+            "@@ -0,0 +1,2 @@\n",
+            "+line one\n",
+            "+line two\n",
+        )
+        blocks = parse_log(text)
+        self.assertEqual(len(blocks), 1)
+        sha, date, path, lines = blocks[0]
+        self.assertEqual((sha, path), ("abc123", "a.py"))
+        self.assertEqual(date, "2026-01-01T00:00:00+00:00")
+        self.assertEqual(lines, [(1, "line one"), (2, "line two")])
+
+    def test_parse_log_multi_file_commit(self):
+        from sbvf.sast.history_secrets import parse_log
+        text = self._log(
+            "\x1fsha1 d1\n",
+            "diff --git a/one.py b/one.py\n+++ b/one.py\n@@ -0,0 +3 @@\n+x\n",
+            "diff --git a/two.py b/two.py\n+++ b/two.py\n@@ -0,0 +7 @@\n+y\n",
+        )
+        blocks = parse_log(text)
+        self.assertEqual([(b[2], b[3]) for b in blocks],
+                         [("one.py", [(3, "x")]), ("two.py", [(7, "y")])])
+
+    def test_parse_log_ignores_deleted_file(self):
+        from sbvf.sast.history_secrets import parse_log
+        text = self._log(
+            "\x1fsha d\n",
+            "diff --git a/gone.py b/gone.py\n--- a/gone.py\n+++ /dev/null\n"
+            "@@ -1,2 +0,0 @@\n-a\n-b\n",
+        )
+        self.assertEqual(parse_log(text), [])
+
+    def test_parse_log_context_and_deletions_advance_counter(self):
+        from sbvf.sast.history_secrets import parse_log
+        text = self._log(
+            "\x1fsha d\n",
+            "+++ b/x.php\n",
+            "@@ -1,3 +1,4 @@\n",
+            " ctx1\n",           # new line 1
+            "-removed\n",        # old side only; new counter unchanged
+            "+inserted\n",       # new line 2
+            " ctx3\n",           # new line 3
+        )
+        self.assertEqual(parse_log(text), [("sha", "d", "x.php", [(2, "inserted")])])
+
+    def test_parse_log_body_lookalike_header_counted(self):
+        # An added line whose CONTENT starts with "+++ " must be a body line.
+        from sbvf.sast.history_secrets import parse_log
+        text = self._log(
+            "\x1fsha d\n",
+            "diff --git a/n.md b/n.md\n+++ b/n.md\n@@ -0,0 +1,2 @@\n",
+            "++ a line starting with plus-plus\n",
+            "+normal\n",
+        )
+        self.assertEqual(parse_log(text),
+                         [("sha", "d", "n.md", [(1, "+ a line starting with plus-plus"),
+                                                (2, "normal")])])
+
+    def test_apply_history_annotates_live_secret(self):
+        # A secret still in the working tree annotates its existing finding; no dup.
+        from sbvf.sast.history_secrets import apply_history
+        result = {"findings": [{"vuln": "hardcoded_secret", "file": "a.py",
+                                "line": 1, "code": 'key = "***"', "severity": "high"}],
+                  "counts": {}}
+        hits = [{"file": "a.py", "line": 1, "code": 'key = "***"', "sink": "key",
+                 "how": "h", "first_commit": "oldsha", "first_date": "d", "live": True}]
+        out = apply_history(result, hits, {"commits_scanned": 2, "max_commits": 200,
+                                           "shallow": False, "secrets_in_history": 1})
+        self.assertEqual(len(out["findings"]), 1)                    # no duplicate
+        self.assertEqual(out["findings"][0]["history"]["first_commit"], "oldsha")
+        self.assertEqual(out["history"]["still_in_worktree"], 1)
+        self.assertEqual(out["history"]["deleted_secrets"], 0)
+
+    def test_apply_history_adds_deleted_secret(self):
+        # A secret gone from the working tree becomes a new finding to rotate.
+        from sbvf.sast.history_secrets import apply_history
+        result = {"findings": [], "counts": {}}
+        hits = [{"file": "a.py", "line": 4, "code": 'key = "***"', "sink": "key",
+                 "how": "h", "first_commit": "abcdef123456", "first_date": "2026-01-02",
+                 "live": False}]
+        out = apply_history(result, hits, {"commits_scanned": 3, "max_commits": 200,
+                                           "shallow": False, "secrets_in_history": 1})
+        self.assertEqual(len(out["findings"]), 1)
+        f = out["findings"][0]
+        self.assertEqual(f["vuln"], "hardcoded_secret")
+        self.assertTrue(f["deleted_from_worktree"])
+        self.assertEqual(f["history"]["first_commit"], "abcdef123456")
+        self.assertIn("rotate", f["message"].lower())
+        self.assertEqual(out["history"]["deleted_secrets"], 1)
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class TestHistorySecretsGit(unittest.TestCase):
+    """End-to-end history scan on a real temp repo (improvement 7.6)."""
+
+    def _git(self, *args):
+        subprocess.run(["git", "-C", self.repo, *args], check=True,
+                       capture_output=True, text=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t.t",
+                            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t.t"})
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = os.path.join(self.tmp, "r")
+        os.makedirs(self.repo)
+        self._git("init")
+
+    def tearDown(self):
+        import shutil as _sh
+        _sh.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, name, text):
+        with open(os.path.join(self.repo, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_committed_then_deleted_secret_is_found_once(self):
+        from sbvf.sast.history_secrets import scan_history, apply_history
+        self._write("a.py", 'api_key = "apitestval-0001"\n')
+        self._git("add", "a.py"); self._git("commit", "-m", "add")
+        self._write("a.py", "x = 1\n")                         # secret deleted
+        self._git("add", "-A"); self._git("commit", "-m", "remove")
+
+        hits, meta = scan_history(self.repo, max_commits=50)
+        self.assertFalse(meta["shallow"])
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["file"], "a.py")
+        # the introducing (oldest) commit, not the deletion
+        intro = subprocess.run(["git", "-C", self.repo, "rev-list", "--max-parents=0", "HEAD"],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertEqual(hits[0]["first_commit"], intro)
+
+        # merged into a working-tree result (which has no live secret) -> 1 new finding
+        out = apply_history({"findings": [], "counts": {}}, hits, meta)
+        self.assertEqual(out["history"]["deleted_secrets"], 1)
+        self.assertTrue(out["findings"][0]["deleted_from_worktree"])
+
+        # redaction invariant: the raw value appears nowhere in the merged result
+        import json as _json
+        self.assertNotIn("apitestval-0001", _json.dumps(out))
+
+    def test_placeholder_is_not_reported(self):
+        from sbvf.sast.history_secrets import scan_history
+        self._write("c.py", 'token = "changeme"\n')
+        self._git("add", "c.py"); self._git("commit", "-m", "ph")
+        hits, _meta = scan_history(self.repo, max_commits=50)
+        self.assertEqual(hits, [])
+
+    def test_test_fixture_secret_is_vetoed(self):
+        from sbvf.sast.history_secrets import scan_history
+        os.makedirs(os.path.join(self.repo, "tests"))
+        self._write(os.path.join("tests", "fix.py"), 'api_key = "fixtureval-0001"\n')
+        self._git("add", "-A"); self._git("commit", "-m", "fixture")
+        hits, _meta = scan_history(self.repo, max_commits=50)
+        self.assertEqual(hits, [])          # file_veto skips tests/ fixtures
+
+    def test_rotated_in_place_reports_old_value(self):
+        # A key replaced in the SAME variable (same redacted line) is two distinct
+        # secrets: the old value is deleted (rotate), the new one is live.
+        from sbvf.sast.history_secrets import scan_history, apply_history
+        self._write("a.py", 'api_key = "oldtestval-0001"\n')
+        self._git("add", "a.py"); self._git("commit", "-m", "old key")
+        self._write("a.py", 'api_key = "newtestval-0002"\n')
+        self._git("add", "-A"); self._git("commit", "-m", "rotate key")
+
+        hits, meta = scan_history(self.repo, max_commits=50)
+        self.assertEqual(len(hits), 2)                       # old + new, not collapsed
+        live = [h for h in hits if h["live"]]
+        dead = [h for h in hits if not h["live"]]
+        self.assertEqual(len(live), 1)
+        self.assertEqual(len(dead), 1)                       # the OLD value to rotate
+
+        # merge with a working-tree result that has the live NEW finding
+        wt = {"findings": [{"vuln": "hardcoded_secret", "file": "a.py", "line": 1,
+                            "code": 'api_key = "***"', "severity": "high"}],
+              "counts": {}}
+        out = apply_history(wt, hits, meta)
+        self.assertEqual(out["history"]["deleted_secrets"], 1)
+        self.assertEqual(out["history"]["still_in_worktree"], 1)
+        import json as _json
+        blob = _json.dumps(out)
+        self.assertNotIn("oldtestval-0001", blob)      # redaction holds
+        self.assertNotIn("newtestval-0002", blob)
+
+    def test_non_source_file_is_out_of_scope(self):
+        # Parity with the working-tree scan: a secret only ever in a .json config
+        # (not a scanned source language) produces no history hit.
+        from sbvf.sast.history_secrets import scan_history
+        self._write("config.json", '{"api_key": "jsontestval-01"}\n')
+        self._git("add", "config.json"); self._git("commit", "-m", "cfg")
+        self._write("config.json", '{"api_key": ""}\n')
+        self._git("add", "-A"); self._git("commit", "-m", "clear")
+        hits, _meta = scan_history(self.repo, max_commits=50)
+        self.assertEqual(hits, [])
+
+    def test_history_survives_min_confidence_filter(self):
+        # --history folds in before filters: a deleted secret stays reported even
+        # when --min-confidence would otherwise reshape the set, and a live secret
+        # is never mislabelled "deleted".
+        from sbvf.sast.history_secrets import scan_history, apply_history
+        from sbvf.sast.engine import filter_by_confidence
+        self._write("a.py", 'api_key = "deadtestval-01"\n')
+        self._git("add", "a.py"); self._git("commit", "-m", "add")
+        self._write("a.py", 'secret_token = "livetestval-02"\n')  # old gone, new live
+        self._git("add", "-A"); self._git("commit", "-m", "swap")
+
+        wt = scan_path(self.repo)
+        hits, meta = scan_history(self.repo, max_commits=50)
+        merged = apply_history(wt, hits, meta)
+        # one deleted (old), one live (new, already a working-tree finding)
+        self.assertEqual(merged["history"]["deleted_secrets"], 1)
+        self.assertEqual(merged["history"]["still_in_worktree"], 1)
+        # applying a confidence filter afterwards must not crash or resurrect values
+        filtered = filter_by_confidence(merged, "possible")
+        import json as _json
+        self.assertNotIn("deadtestval-01", _json.dumps(filtered))
 
 
 if __name__ == "__main__":

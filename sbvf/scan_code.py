@@ -69,6 +69,12 @@ def main(argv=None):
     ap.add_argument("--diff-by", choices=("line", "file"), default="line",
                     help="granularity of --diff: 'line' (default) keeps findings on "
                     "changed lines; 'file' keeps any finding in a changed file")
+    ap.add_argument("--history", nargs="?", type=int, const=200, default=None,
+                    metavar="N",
+                    help="also scan the last N commits of git history (default 200) "
+                    "for hardcoded secrets that were committed and later deleted — "
+                    "those are still leaked and must be rotated. Needs a local git "
+                    "checkout")
     ap.add_argument("--min-confidence", choices=("possible", "likely", "proven"),
                     default="possible",
                     help="hide findings below this confidence: 'proven' (reproduced "
@@ -95,6 +101,10 @@ def main(argv=None):
     if args.diff and (args.repo or (args.path and is_repo_url(args.path))):
         ap.error("--diff compares the working tree against a base ref; it needs a "
                  "local checkout, not a remote repository URL")
+    if args.history is not None and (args.repo or (args.path and is_repo_url(args.path))):
+        ap.error("--history reads git history; it needs a local checkout, not a "
+                 "remote repository URL (clones are shallow, so there is no history "
+                 "to scan)")
 
     cleanup = None
     target = args.repo or args.path
@@ -133,6 +143,29 @@ def main(argv=None):
         if cleanup:
             remove_tree(cleanup)
             print("[*] Removed temporary clone.")
+
+    if args.history is not None:
+        # Fold history findings in BEFORE the filters/baseline/diff and the exit
+        # gate, so they are treated uniformly (same reasoning as the OSV fold-in).
+        from .sast.history_secrets import scan_history, apply_history
+        print(f"[*] History mode: scanning the last {args.history} commit(s) for "
+              f"committed secrets ...")
+        try:
+            hits, meta = scan_history(os.path.abspath(target), max_commits=args.history)
+        except RuntimeError as exc:
+            print(f"[x] {exc}", file=sys.stderr)
+            return 2
+        if meta["shallow"]:
+            print(f"[!] WARNING: this is a SHALLOW clone — only {meta['commits_scanned']} "
+                  f"commit(s) are present, so earlier history is NOT scanned. Run on a "
+                  f"full clone (git fetch --unshallow) for complete coverage.",
+                  file=sys.stderr)
+        result = apply_history(result, hits, meta)
+        h = result["history"]
+        print(f"[*] History vs last {h['commits_scanned']} commit(s): "
+              f"{h['secrets_in_history']} secret(s) found in history "
+              f"({h['deleted_secrets']} committed-then-deleted — rotate these; "
+              f"{h['still_in_worktree']} also in the working tree).")
 
     if args.write_baseline:
         from .sast.baseline import write_baseline
@@ -196,6 +229,12 @@ def main(argv=None):
             print(f"  OSV           : {osv['advisories']} advisory(ies) on "
                   f"{osv['queried']} dependency(ies) from {len(osv['lockfiles'])} "
                   f"lockfile(s)" + (" (truncated)" if osv.get("truncated") else ""))
+    hist = result.get("history")
+    if hist:
+        print(f"  history       : {hist['deleted_secrets']} committed-then-deleted "
+              f"secret(s) to ROTATE, {hist['still_in_worktree']} also live, across "
+              f"{hist['commits_scanned']} commit(s)"
+              + (" [SHALLOW]" if hist["shallow"] else ""))
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
