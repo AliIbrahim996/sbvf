@@ -415,6 +415,39 @@ hides a finding. Advisories are rated **high** as a class (a known-exploitable
 component is in use); each one's own CVSS tier and fixed version ride in the
 finding message and the report's `osv` section.
 
+#### Secret scanning in git history (`--history`, opt-in)
+
+The ordinary scan finds hardcoded secrets in the files that exist **now**. But a
+secret that was committed and later deleted is still leaked: it remains recoverable
+from `git log` and lives on in every clone and fork. `--history[=N]` walks the last
+`N` commits (default 200) and runs the **same** `A04-hardcoded-secret` detection
+over the lines each commit *added*.
+
+```bash
+python -m sbvf.scan_code . --history           # scan the working tree + last 200 commits
+python -m sbvf.scan_code . --history 1000      # deeper history window
+python -m sbvf.scan_code . --history --json out.json
+```
+
+A secret that is **still in the working tree** annotates its existing finding with
+the introducing commit (no duplicate). A secret that was **committed and later
+deleted** becomes a new finding flagged *rotate this credential* — it is gone from
+the files but not from history. Because detection is the shared rule, the
+test-fixture/i18n vetoes, placeholder skipping, and the **value redaction** all
+apply exactly as in the working-tree scan: the raw credential is never written to
+the JSON or SARIF, only the commit SHA and date.
+
+Two limits, stated honestly:
+
+- A **shallow clone** has no history to walk. `--history` detects it
+  (`git rev-parse --is-shallow-repository`) and warns loudly with the number of
+  commits actually scanned, rather than silently reporting "no leaks". Run on a full
+  clone (`git fetch --unshallow`) for complete coverage; `--history` is rejected for
+  remote repo URLs because SBVF clones shallowly.
+- Detection matches the working-tree scanner, which targets source languages
+  (py/js/php). A secret committed only in a `.env` / `.yml` / `.json` file is **not**
+  covered — widening the rule is deliberately out of scope here.
+
 #### Pull/merge request review bot (GitHub and GitLab)
 
 `sbvf-review` comments on a pull or merge request with **only the new findings**: one

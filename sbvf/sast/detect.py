@@ -60,6 +60,26 @@ def prune_dirs(root: str, dirpath: str, dirnames: list) -> None:
     dirnames[:] = kept
 
 
+def is_source_path(rel: str) -> bool:
+    """Whether *rel* (a repo-relative path) is a file the scanner would analyze.
+
+    The path-only form of :func:`iter_source_files`' filter: same extensions, same
+    skipped directories and JS asset/test dirs, but no size or existence check — so
+    it also classifies paths that no longer exist (e.g. a file deleted in history).
+    Used by the git-history secret scan to stay in parity with the working-tree scan.
+    """
+    rel = rel.replace("\\", "/")
+    parts = set(rel.split("/"))
+    if parts & SKIP_DIRS:
+        return False
+    if rel.endswith(PHP_EXT) or rel.endswith(PY_EXT):
+        return True
+    if (rel.endswith(JS_EXT) and not rel.endswith(JS_SKIP_SUFFIX)
+            and not (parts & JS_ASSET_DIRS)):
+        return True
+    return False
+
+
 def iter_source_files(root: str) -> List[str]:
     """Return absolute paths of PHP/Python/JS/TS source files under *root*."""
     files = []

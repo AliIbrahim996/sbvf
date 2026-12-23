@@ -11,7 +11,22 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
-- **In-browser live demo** on the marketing site (`site/` "Try it" section): the
+- **Secret scanning in git history** (`--history[=N]`, opt-in; reviewer item 7.6):
+  the ordinary scan only sees secrets in the files that exist now, but a secret that
+  was committed and later deleted is still leaked — it stays recoverable from
+  `git log` and every clone. `--history` walks the last N commits (default 200) and
+  runs the **same** `A04-hardcoded-secret` detection over the lines each commit
+  added, so the file/placeholder/comment vetoes and the value redaction apply
+  identically (the raw credential is never stored). A secret still in the working
+  tree annotates its existing finding with the introducing commit; a
+  committed-then-deleted one becomes a new finding flagged **rotate this credential**.
+  A shallow clone is detected and warned about loudly (otherwise it would silently
+  report "no leaks"). Detection matches the working-tree scanner, so secrets in
+  non-source files (`.env`/`.yml`/`.json`) are out of scope. New module
+  `sbvf/sast/history_secrets.py`; pure log-parsing and reconciliation are
+  unit-tested, with git-gated end-to-end tests.
+- **In-browser live demo** on the marketing site (a dedicated `site/try/` page,
+  linked from the landing page's "Open the live scanner" call-to-action): the
   real stdlib-only static scanner (`sbvf.sast.scan_path`) runs **client-side under
   WebAssembly (Pyodide)** — the same taint analysis the CLI runs, on the visitor's
   own machine, with the code never leaving the page. Curated Python/JS/PHP samples
@@ -20,8 +35,9 @@ How releases are cut is described in [Releasing](README.md#releasing).
   HTML). A matching finding offers a **recorded** dynamic-confirmation replay
   captured from a real search-based exploit run against the testbed
   (`site/demo/prove.json`): the winning payload, the HTTP exchange and the
-  evidence, clearly labelled as recorded. One live scan per visit (a soft,
-  client-side guard). The engine is bundled and a pinned, SHA256-verified Pyodide
+  evidence, clearly labelled as recorded. The runtime loads once per visit, then
+  each sample or pasted snippet can be scanned freely; switching languages resets
+  the output. The engine is bundled and a pinned, SHA256-verified Pyodide
   runtime is vendored at deploy time by `scripts/build-site.sh` — no CDN, no
   committed WebAssembly; the Pages workflow now also redeploys when `sbvf/**`
   changes so the in-browser engine never goes stale.
