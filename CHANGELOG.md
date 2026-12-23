@@ -11,6 +11,18 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **OpenAPI / Postman import for the dynamic scan** (`python -m sbvf.apiscan`,
+  reviewer item 7.7): point SBVF at an app's OpenAPI/Swagger or Postman spec and
+  every importable injection point is confirmed against the *running* app with the
+  strict oracle — no clone, no launch, so live confirmation now works on any stack,
+  including ones where source-based route recovery is unsupported (Laravel, Yii, …).
+  The spec's host is ignored (only paths are used, against `--base`); probing is
+  tight and type-driven (string → XSS/SQLi, integer → SQLi, redirect-named params →
+  open redirect, command-injection/SSTI on name hints or `--all-classes`); and
+  not-yet-drivable inputs (JSON bodies, header/cookie params, booleans,
+  PUT/PATCH/DELETE) are skipped with a reason, never silently dropped. New
+  `sbvf/apispec.py` (stdlib-only parser) and `sbvf/apiscan.py` (CLI); the strict
+  confirm path gained `confirm_endpoints()` for an explicit endpoint list.
 - **Secret scanning in git history** (`--history[=N]`, opt-in; reviewer item 7.6):
   the ordinary scan only sees secrets in the files that exist now, but a secret that
   was committed and later deleted is still leaked — it stays recoverable from
