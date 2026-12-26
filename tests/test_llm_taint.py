@@ -83,6 +83,21 @@ class TestPromptInjection(unittest.TestCase):
         # no openai/anthropic import in this file
         self.assertEqual(_vulns(src, pre="from flask import request\n"), [])
 
+    def test_messages_list_bound_to_variable(self):
+        # messages=var where var is a list literal (the common OpenAI-docs shape)
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    m = [{"role":"system","content":"You are "+q}]\n'
+               '    oai.chat.completions.create(model="m", messages=m)\n')
+        self.assertIn("llm_prompt_injection", _vulns(src))
+
+    def test_old_sdk_chatcompletion(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    oai.ChatCompletion.create(model="m",'
+               ' messages=[{"role":"system","content":"You are "+q}])\n')
+        self.assertIn("llm_prompt_injection", _vulns(src))
+
 
 class TestSensitiveInfoInPrompt(unittest.TestCase):
     def test_hardcoded_secret_literal_in_content(self):
@@ -96,6 +111,14 @@ class TestSensitiveInfoInPrompt(unittest.TestCase):
                '    tok = "ghp_EXAMPLEEXAMPLENOTAREALTOKEN00000"\n'
                '    anth.messages.create(model="m", system="token "+tok,'
                ' messages=[{"role":"user","content":"hi"}])\n')
+        self.assertIn("llm_sensitive_info_in_prompt", _vulns(src))
+
+    def test_module_level_secret_in_prompt(self):
+        # a module-level secret literal used inside a handler's prompt
+        src = ('TOKEN = "ghp_EXAMPLEEXAMPLENOTAREALTOKEN00000"\n'
+               'def h():\n'
+               '    oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":"use "+TOKEN}])\n')
         self.assertIn("llm_sensitive_info_in_prompt", _vulns(src))
 
     def test_api_key_constructor_not_flagged_by_llm_class(self):
@@ -119,6 +142,17 @@ class TestSensitiveInfoInPrompt(unittest.TestCase):
                '    oai.chat.completions.create(model="m",'
                ' messages=[{"role":"user","content":"just a normal question"}])\n')
         self.assertNotIn("llm_sensitive_info_in_prompt", _vulns(src))
+
+    def test_hyphenated_words_not_flagged(self):
+        # "task-management-system" contains the substring "sk-management-system";
+        # the left boundary + digit requirement must stop that natural-language FP
+        for phrase in ("a task-management-system assistant",
+                       "risk-adjusted-returns advisor",
+                       "kiosk-mode-configuration helper"):
+            src = ('def h():\n'
+                   '    oai.chat.completions.create(model="m",'
+                   ' messages=[{"role":"user","content":"' + phrase + '"}])\n')
+            self.assertNotIn("llm_sensitive_info_in_prompt", _vulns(src), phrase)
 
 
 class TestLlmVulnInfo(unittest.TestCase):

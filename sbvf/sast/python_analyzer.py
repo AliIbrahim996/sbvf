@@ -38,8 +38,13 @@ _LLM_IMPORT = re.compile(r"(?m)^\s*(?:from|import)\s+(?:openai|anthropic)\b")
 # Dotted-name suffixes of an LLM completion/response "create" call (OpenAI +
 # Anthropic): client.chat.completions.create, client.completions.create,
 # client.responses.create, client.messages.create (sync or awaited).
+# Lower-cased dotted-name suffixes; `.chatcompletion`/`.completion` cover the 0.x
+# SDK (openai.ChatCompletion.create / Completion.create) still emitted a lot by AI
+# assistants.
 _LLM_CREATE_SUFFIXES = (".chat.completions.create", ".completions.create",
-                        ".responses.create", ".messages.create")
+                        ".responses.create", ".messages.create",
+                        ".chatcompletion.create", ".completion.create")
+_LLM_CREATE_EXACT = ("chatcompletion.create", "completion.create")
 # Keyword args that are instruction slots (LLM01): a role-less / system prompt.
 _LLM_INSTRUCTION_KW = {"system", "instructions", "prompt"}
 # Keyword args that carry prompt content of any kind (for the secret check).
@@ -49,18 +54,34 @@ _INSTRUCTION_ROLES = {"system", "developer"}
 # High-confidence hard-coded secret value shapes (provider key prefixes + PEM).
 # Deliberately narrow: we flag a value that is unmistakably a live credential, not
 # any long string, so a prompt that merely contains base64 data is not a finding.
+# A left boundary stops a match inside a hyphenated word (e.g. "task-management-
+# system" contains "sk-management-system"), and the `sk-` body must contain a digit
+# (real keys do; English compound words don't) -- both kill natural-language FPs.
 _SECRET_VALUE_RE = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}"
+    r"(?<![A-Za-z0-9_\-])"
+    r"(sk-(?=[A-Za-z0-9_\-]*[0-9])[A-Za-z0-9_\-]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9\-]{10,}"
+    r"|AIza[0-9A-Za-z_\-]{20,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 
 
 def _is_llm_create(fname: str) -> bool:
-    return any(fname.endswith(sfx) for sfx in _LLM_CREATE_SUFFIXES)
+    f = fname.lower()
+    return any(f.endswith(sfx) for sfx in _LLM_CREATE_SUFFIXES) or f in _LLM_CREATE_EXACT
 
 
-def _iter_list_elts(node):
-    return node.elts if isinstance(node, (ast.List, ast.Tuple)) else []
+def _resolve_elts(node, scope):
+    """Elements of a list/tuple literal, resolving a bare name to a literal it was
+    assigned (so ``messages=msgs`` where ``msgs = [ ... ]`` is inspectable)."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return node.elts
+    if isinstance(node, ast.Name):
+        lit = scope.list_literals.get(node.id)
+        if isinstance(lit, (ast.List, ast.Tuple)):
+            return lit.elts
+    return []
 
 
 def _dict_value(node, key: str):
@@ -73,14 +94,14 @@ def _dict_value(node, key: str):
     return None
 
 
-def _llm_instruction_args(node) -> list:
+def _llm_instruction_args(node, scope) -> list:
     """Arg expressions that sit in an INSTRUCTION slot of an LLM call."""
     out = []
     for k in node.keywords:
         if k.arg in _LLM_INSTRUCTION_KW:
             out.append(k.value)
         elif k.arg == "messages":
-            for el in _iter_list_elts(k.value):
+            for el in _resolve_elts(k.value, scope):
                 if _const_str(_dict_value(el, "role")) in _INSTRUCTION_ROLES:
                     c = _dict_value(el, "content")
                     if c is not None:
@@ -88,14 +109,14 @@ def _llm_instruction_args(node) -> list:
     return out
 
 
-def _llm_prompt_args(node) -> list:
+def _llm_prompt_args(node, scope) -> list:
     """Arg expressions carrying any prompt content of an LLM call."""
     out = []
     for k in node.keywords:
         if k.arg in _LLM_PROMPT_KW:
             out.append(k.value)
         elif k.arg == "messages":
-            for el in _iter_list_elts(k.value):
+            for el in _resolve_elts(k.value, scope):
                 c = _dict_value(el, "content")
                 if c is not None:
                     out.append(c)
@@ -255,6 +276,7 @@ class _FuncScope:
         self.sanitized = {} # var name -> frozenset of classes it is already safe for
         self.origin = {}    # var name -> (request param, input method)
         self.secret_vars = set()  # var names assigned a hard-coded secret literal
+        self.list_literals = {}   # var name -> the List/Tuple literal it was bound to
         # Inter-procedural summaries (improvement 4.2): name -> {params,
         # returns_source, sink_params}. Shared ref so fixpoint updates are visible.
         self.summaries = summaries if summaries is not None else {}
@@ -503,6 +525,10 @@ class PythonAnalyzer:
         self._seed_module(tree, module_scope)
         self._fixpoint(tree.body, module_scope)
         self._collect_sinks(tree.body, module_scope, findings)
+        # Module-level secrets / list literals are in scope inside every function
+        # (a module-level `API_KEY = "sk-..."` or messages template used in a call).
+        module_secrets = set(module_scope.secret_vars)
+        module_lists = dict(module_scope.list_literals)
 
         # Methods of http.server request-handler classes read the raw request
         # from self.path / self.headers / self.rfile (stdlib web apps).
@@ -519,6 +545,9 @@ class PythonAnalyzer:
                                    http_handler=id(node) in handler_methods,
                                    summaries=self._summaries)
                 scope.guarded = self._has_ownership_guard(node)
+                scope.secret_vars |= module_secrets
+                for _n, _lit in module_lists.items():
+                    scope.list_literals.setdefault(_n, _lit)
                 self._seed_params(node, scope)
                 self._fixpoint(node.body, scope)
                 self._collect_sinks(node.body, scope, findings)
@@ -892,6 +921,15 @@ class PythonAnalyzer:
                 for t in node.targets:
                     for name in self._target_names(t):
                         scope.secret_vars.add(name)
+            # track a var bound to a list/tuple literal (for LLM messages=var); a
+            # later rebind to a non-literal drops it.
+            for t in node.targets:
+                is_lit = isinstance(node.value, (ast.List, ast.Tuple))
+                for name in self._target_names(t):
+                    if is_lit:
+                        scope.list_literals[name] = node.value
+                    else:
+                        scope.list_literals.pop(name, None)
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             gen_kill([node.target], node.value)
         elif isinstance(node, ast.AugAssign):
@@ -925,12 +963,12 @@ class PythonAnalyzer:
         # only on a completion/response create() call (so `.create` does not collide
         # with ORM/other create methods). No other sink matches a create() call.
         if getattr(self, "_has_llm_sdk", False) and _is_llm_create(fname):
-            for a in _llm_instruction_args(node):          # LLM01: taint in instructions
+            for a in _llm_instruction_args(node, scope):   # LLM01: taint in instructions
                 src = scope.taint_of(a, "llm_prompt_injection")
                 if src and not isinstance(a, ast.Constant):
                     self._emit(findings, "llm_prompt_injection", node, fname, src, scope)
                     break
-            for a in _llm_prompt_args(node):               # LLM02: hard-coded secret
+            for a in _llm_prompt_args(node, scope):        # LLM02: hard-coded secret
                 if _expr_has_secret(a, scope):
                     self._emit(findings, "llm_sensitive_info_in_prompt", node, fname,
                                "a hard-coded secret in the prompt", scope)

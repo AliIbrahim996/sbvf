@@ -534,8 +534,11 @@ for an LLM call.
 
 Both are rated high and surfaced as SARIF `external/owasp-llm/llm01|llm02` tags;
 for the existing exports they map to the nearest web Top 10 categories (Injection;
-Cryptographic Failures). JavaScript SDKs, LangChain and litellm are a planned
-follow-up.
+Cryptographic Failures). Insecure handling of model **output** that reaches a code,
+SQL, command or HTML sink is already caught by the ordinary taint rules when the
+prompt itself is request-tainted; a dedicated LLM05:2025 *Improper Output Handling*
+source (treating model output as untrusted even for a constant prompt), plus the
+JavaScript SDKs, LangChain and litellm, are a planned follow-up.
 
 #### Pull/merge request review bot (GitHub and GitLab)
 
