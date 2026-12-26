@@ -18,7 +18,8 @@ publish.
 
 The site also hosts a public **[security advisory board](site/advisories.html)**: a
 browsable list of recent high/critical advisories for the ecosystems SBVF scans
-(PyPI, npm, Packagist) with fix status, no scan required. Its data is a snapshot
+— Python (PyPI), JavaScript (npm), PHP (Composer) and Java (Maven, incl. Spring
+Boot) — with fix status, no scan required. Its data is a snapshot
 fetched from the GitHub Advisory Database **at deploy time**
 ([`scripts/fetch_advisories.py`](scripts/fetch_advisories.py)), so the page itself
 never calls an external host; a committed `site/data/advisories.json` is the
@@ -441,11 +442,16 @@ the findings that remain after filtering, so CI gates on regressions only.
 
 Every other SAST step is fully offline and never claims a *specific* dependency
 version is vulnerable. `--osv` is the deliberate exception: it reads committed
-**lockfiles** — `package-lock.json`, `poetry.lock`, `composer.lock`, and pinned
-`requirements*.txt` (`name==version`) — and asks the free, keyless
+**lockfiles** — `package-lock.json`, `poetry.lock`, `composer.lock`,
+`gradle.lockfile`, pinned `requirements*.txt` (`name==version`), and `pom.xml`
+dependencies that carry a literal version — and asks the free, keyless
 [OSV.dev](https://osv.dev) database whether any of those exact versions carry a
 published advisory, reporting the advisory id, the CVE alias, the fixed version
-and the severity (OWASP A03, CWE-1395).
+and the severity (OWASP A03, CWE-1395). This covers npm, PyPI, Packagist (PHP)
+and Maven (Java). For Maven, pinned `gradle.lockfile` entries and explicit
+`pom.xml` versions are read; versions managed by a parent/BOM (common in Spring
+Boot starters, where the pom omits the version) need a resolved dependency tree
+and are a follow-up.
 
 ```bash
 python -m sbvf.scan_code . --osv                 # offline scan + online CVE lookup

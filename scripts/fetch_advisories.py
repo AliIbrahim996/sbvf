@@ -20,7 +20,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 # GitHub Advisory ecosystem id -> the display/OSV ecosystem SBVF scans for.
-ECOSYSTEMS = {"pip": "PyPI", "npm": "npm", "composer": "Packagist"}
+ECOSYSTEMS = {"pip": "PyPI", "npm": "npm", "composer": "Packagist", "maven": "Maven"}
 SEVERITIES = ("critical", "high")
 PER_PAGE = 20
 API = "https://api.github.com/advisories"

@@ -42,6 +42,12 @@ class TestNorm(unittest.TestCase):
         r = fa._norm(_adv("G4", "go", "q", "1.0"), "pip", "PyPI")
         self.assertEqual(r["package"], "")
 
+    def test_maven_group_artifact_name(self):
+        r = fa._norm(_adv("G5", "maven", "org.springframework:spring-web",
+                          {"identifier": "5.3.39"}), "maven", "Maven")
+        self.assertEqual((r["package"], r["fixed"], r["ecosystem"]),
+                         ("org.springframework:spring-web", ["5.3.39"], "Maven"))
+
 
 class TestFetch(unittest.TestCase):
     def test_withdrawn_mismatch_and_duplicates_are_dropped(self):

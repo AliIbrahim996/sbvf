@@ -1,16 +1,17 @@
 {
-  "generated": "2026-12-26T22:40:31Z",
+  "generated": "2026-12-26T23:50:50Z",
   "source": "GitHub Advisory Database",
   "ecosystems": [
     "PyPI",
     "npm",
-    "Packagist"
+    "Packagist",
+    "Maven"
   ],
   "severities": [
     "critical",
     "high"
   ],
-  "count": 119,
+  "count": 153,
   "advisories": [
     {
       "ghsa": "GHSA-wm65-64rq-rh8r",
@@ -117,6 +118,19 @@
       ]
     },
     {
+      "ghsa": "GHSA-qcqm-7432-wg7r",
+      "cve": "CVE-2026-104878",
+      "summary": "OpenAM: unauthenticated federation-management operations via Liberty ID-FF endpoints",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-federation-library",
+      "published": "2026-12-22T19:47:08Z",
+      "url": "https://github.com/advisories/GHSA-qcqm-7432-wg7r",
+      "fixed": [
+        "16.1.3"
+      ]
+    },
+    {
       "ghsa": "GHSA-q57w-g8rw-8595",
       "cve": "CVE-2026-86600",
       "summary": "Snowflake drivers: Workload identity attestation generated before login host validation",
@@ -167,6 +181,58 @@
       ]
     },
     {
+      "ghsa": "GHSA-q49f-qmq2-hgc9",
+      "cve": "CVE-2026-63488",
+      "summary": "OpenAM: Pre-authentication LDAP injection (certificate authentication)",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-core",
+      "published": "2026-12-22T19:40:30Z",
+      "url": "https://github.com/advisories/GHSA-q49f-qmq2-hgc9",
+      "fixed": [
+        "16.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-vm58-h4v3-qw6w",
+      "cve": "CVE-2026-63487",
+      "summary": "OpenAM: LDAP injection in entitlement REST API",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-entitlements",
+      "published": "2026-12-22T19:40:22Z",
+      "url": "https://github.com/advisories/GHSA-vm58-h4v3-qw6w",
+      "fixed": [
+        "16.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f4gj-9m66-8rcx",
+      "cve": "CVE-2026-63468",
+      "summary": "OpenAM has remote code execution via XACML policy import",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-entitlements",
+      "published": "2026-12-22T19:38:36Z",
+      "url": "https://github.com/advisories/GHSA-f4gj-9m66-8rcx",
+      "fixed": [
+        "16.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-w858-46wv-v45w",
+      "cve": "CVE-2026-63463",
+      "summary": "OpenAM has unauthenticated stored SSRF (JAXRPC notification registration)",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-core",
+      "published": "2026-12-22T19:37:46Z",
+      "url": "https://github.com/advisories/GHSA-w858-46wv-v45w",
+      "fixed": [
+        "16.1.2"
+      ]
+    },
+    {
       "ghsa": "GHSA-6v4p-4w5x-9fp2",
       "cve": "CVE-2026-63347",
       "summary": "suricata-update: rule archive path traversal allows arbitrary file write",
@@ -190,6 +256,32 @@
       "url": "https://github.com/advisories/GHSA-f3h5-h6ch-chp2",
       "fixed": [
         "0.4.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-rv4q-c6mr-wxp7",
+      "cve": "CVE-2026-62366",
+      "summary": "OpenDJ has unauthenticated stack exhaustion when decoding an LDAP search filter (DoS)",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.opendj:opendj-core",
+      "published": "2026-12-22T19:36:36Z",
+      "url": "https://github.com/advisories/GHSA-rv4q-c6mr-wxp7",
+      "fixed": [
+        "5.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5hgj-6j53-p729",
+      "cve": "CVE-2026-62261",
+      "summary": "OpenAM: Groovy script sandbox escape leads to authenticated RCE",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.openidentityplatform.openam:openam-scripting",
+      "published": "2026-12-22T19:35:49Z",
+      "url": "https://github.com/advisories/GHSA-5hgj-6j53-p729",
+      "fixed": [
+        "16.1.2"
       ]
     },
     {
@@ -311,6 +403,33 @@
       ]
     },
     {
+      "ghsa": "GHSA-g2p2-75pc-2pm6",
+      "cve": "CVE-2026-149638",
+      "summary": "Vaadin Flow does not enforce configured upload limits on non-multipart requests",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "com.vaadin:vaadin",
+      "published": "2026-12-22T00:58:44Z",
+      "url": "https://github.com/advisories/GHSA-g2p2-75pc-2pm6",
+      "fixed": [
+        "14.14.12",
+        "2.13.11",
+        "23.6.19",
+        "23.6.22",
+        "24.10.16",
+        "24.10.20",
+        "24.4.24",
+        "24.4.31",
+        "24.7.22",
+        "24.7.23",
+        "24.9.28",
+        "24.9.34",
+        "25.3.10",
+        "25.3.11",
+        "25.4.0-rc5"
+      ]
+    },
+    {
       "ghsa": "GHSA-jqc8-qjfv-5m6r",
       "cve": "CVE-2026-149205",
       "summary": "numcodecs: Arbitrary code execution when decoding data with the Pickle codec",
@@ -339,6 +458,19 @@
       ]
     },
     {
+      "ghsa": "GHSA-xfv2-cqh5-2wc4",
+      "cve": "CVE-2026-110803",
+      "summary": "Vaadin Framework 8 session lock leak allows denial of service",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "com.vaadin:vaadin-server",
+      "published": "2026-12-21T22:42:02Z",
+      "url": "https://github.com/advisories/GHSA-xfv2-cqh5-2wc4",
+      "fixed": [
+        "8.32.2"
+      ]
+    },
+    {
       "ghsa": "GHSA-f763-mv98-7rv9",
       "cve": "CVE-2026-139877",
       "summary": "mysql2: SQL injection under the server's NO_BACKSLASH_ESCAPES SQL mode",
@@ -362,6 +494,19 @@
       "url": "https://github.com/advisories/GHSA-r86g-382c-jjp2",
       "fixed": [
         "5.0.0-alpha.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-m257-f4fp-gr9f",
+      "cve": "CVE-2026-61657",
+      "summary": "zserio-runtime: Denial of service via unchecked variable-size array preallocation",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "io.github.ndsev:zserio-runtime",
+      "published": "2026-12-18T19:21:17Z",
+      "url": "https://github.com/advisories/GHSA-m257-f4fp-gr9f",
+      "fixed": [
+        "2.18.2"
       ]
     },
     {
@@ -427,6 +572,20 @@
       "url": "https://github.com/advisories/GHSA-v267-gpq6-pvhv",
       "fixed": [
         "0.25.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-jrxx-w2m8-5hf5",
+      "cve": "CVE-2026-69209",
+      "summary": "http4s: Unbounded WebSocket message buffering enables denial of service",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.http4s:http4s-ember-core_2.12",
+      "published": "2026-12-16T18:24:14Z",
+      "url": "https://github.com/advisories/GHSA-jrxx-w2m8-5hf5",
+      "fixed": [
+        "0.23.35",
+        "1.0.0-M47"
       ]
     },
     {
@@ -578,28 +737,6 @@
       ]
     },
     {
-      "ghsa": "GHSA-6552-jmpc-7cjf",
-      "cve": null,
-      "summary": "Duplicate Advisory: XML Signature Wrapping in WS-Security signature verification",
-      "severity": "high",
-      "ecosystem": "PyPI",
-      "package": "zeep",
-      "published": "2026-12-11T21:32:52Z",
-      "url": "https://github.com/advisories/GHSA-6552-jmpc-7cjf",
-      "fixed": []
-    },
-    {
-      "ghsa": "GHSA-3mrm-rpjc-6xv3",
-      "cve": null,
-      "summary": "Duplicate Advisory:  pypdf allows excessive memory use through crafted CMap entries",
-      "severity": "high",
-      "ecosystem": "PyPI",
-      "package": "pypdf",
-      "published": "2026-12-11T21:32:39Z",
-      "url": "https://github.com/advisories/GHSA-3mrm-rpjc-6xv3",
-      "fixed": []
-    },
-    {
       "ghsa": "GHSA-xwg7-7579-vg67",
       "cve": "CVE-2026-85276",
       "summary": "Braintrust: LiteLLM instrumentation may record provider credentials in Braintrust trace metadata",
@@ -666,6 +803,33 @@
       ]
     },
     {
+      "ghsa": "GHSA-mq5m-fmj8-28hr",
+      "cve": "CVE-2026-81191",
+      "summary": "Micronaut gRPC JSON proxy aggregates unbounded server-streaming responses into memory",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "io.micronaut.grpc:micronaut-protobuff-json-support",
+      "published": "2026-12-11T00:26:08Z",
+      "url": "https://github.com/advisories/GHSA-mq5m-fmj8-28hr",
+      "fixed": [
+        "4.13.0",
+        "5.0.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-2c7x-4vwq-c58v",
+      "cve": "CVE-2026-62358",
+      "summary": "secon-tool: Signature Verification Bypass via Unsigned CMS Message",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "de.tk.opensource:secon-tool",
+      "published": "2026-12-11T00:22:27Z",
+      "url": "https://github.com/advisories/GHSA-2c7x-4vwq-c58v",
+      "fixed": [
+        "1.2.2"
+      ]
+    },
+    {
       "ghsa": "GHSA-gxwc-9pfr-x84p",
       "cve": "CVE-2026-111186",
       "summary": "orjson: Heap buffer overflow in orjson.dumps() when serializing strings followed by numbers",
@@ -688,15 +852,64 @@
       "fixed": []
     },
     {
-      "ghsa": "GHSA-jhx3-h4jg-xvj3",
-      "cve": null,
-      "summary": "Duplicate Advisory: numcodecs: Arbitrary code execution when decoding data with the Pickle codec",
+      "ghsa": "GHSA-65mr-5frw-93xf",
+      "cve": "CVE-2026-129294",
+      "summary": "GeoServer: Two Chained Flaws → Unauthenticated Style Planting + Stored XSS Against Admin (GeoServer OGC API Styles + Web Admin)",
       "severity": "high",
-      "ecosystem": "PyPI",
-      "package": "numcodecs",
-      "published": "2026-12-10T03:31:14Z",
-      "url": "https://github.com/advisories/GHSA-jhx3-h4jg-xvj3",
-      "fixed": []
+      "ecosystem": "Maven",
+      "package": "org.geoserver.community:gs-ogcapi-styles",
+      "published": "2026-12-09T23:01:48Z",
+      "url": "https://github.com/advisories/GHSA-65mr-5frw-93xf",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-3xvw-cfcr-v3h7",
+      "cve": "CVE-2026-129293",
+      "summary": "GeoServer: Stored XSS via style name in style editor Layer Preview",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.web:gs-web-wms",
+      "published": "2026-12-09T23:01:20Z",
+      "url": "https://github.com/advisories/GHSA-3xvw-cfcr-v3h7",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-hgm3-wq4h-8vvq",
+      "cve": "CVE-2026-129245",
+      "summary": "GeoServer: Unauthenticated remote command execution via WFS stored query chain",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.geoserver:gs-main",
+      "published": "2026-12-09T23:01:05Z",
+      "url": "https://github.com/advisories/GHSA-hgm3-wq4h-8vvq",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-9wf2-fcgq-vxhq",
+      "cve": "CVE-2026-129242",
+      "summary": "GeoServer: Deserialization in JDBC user and role services allows administrator code execution",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.security:gs-sec-jdbc",
+      "published": "2026-12-09T22:55:55Z",
+      "url": "https://github.com/advisories/GHSA-9wf2-fcgq-vxhq",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
     },
     {
       "ghsa": "GHSA-7h2h-f5h3-mjg5",
@@ -709,6 +922,81 @@
       "url": "https://github.com/advisories/GHSA-7h2h-f5h3-mjg5",
       "fixed": [
         "2.19.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-9j5h-q8xc-hppq",
+      "cve": "CVE-2026-120708",
+      "summary": "GeoServer ACL Module Access Restriction Bypass via Spoofed Source IP",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.community:gs-acl-plugin-accessmanager",
+      "published": "2026-12-09T22:50:59Z",
+      "url": "https://github.com/advisories/GHSA-9j5h-q8xc-hppq",
+      "fixed": [
+        "2.3.3",
+        "2.4.1",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-37mm-jp7f-64jp",
+      "cve": "CVE-2026-120707",
+      "summary": "GeoServer GeoFence Access Control Bypass via Spoofed Source IP",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.extension:gs-geofence",
+      "published": "2026-12-09T22:50:23Z",
+      "url": "https://github.com/advisories/GHSA-37mm-jp7f-64jp",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5v3x-f56f-2xm8",
+      "cve": "CVE-2026-120706",
+      "summary": "GeoServer: Unauthenticated SSRF and Arbitrary File Read via WPS Inline VRT to Native GDAL",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.extension:gs-wps-core",
+      "published": "2026-12-09T22:50:01Z",
+      "url": "https://github.com/advisories/GHSA-5v3x-f56f-2xm8",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-wc3v-48j7-xf57",
+      "cve": "CVE-2026-120704",
+      "summary": "GeoServer: Remote Code Execution via SQLite JDBC Extension Loading in GeoServer JDBC Security Configuration",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.security:gs-sec-jdbc",
+      "published": "2026-12-09T22:49:25Z",
+      "url": "https://github.com/advisories/GHSA-wc3v-48j7-xf57",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-vv34-hm2r-7h59",
+      "cve": "CVE-2026-120703",
+      "summary": "GeoServer JWT Headers Module Allows Low-Privilege Users to Forge Roles and Escalate to Administrator",
+      "severity": "high",
+      "ecosystem": "Maven",
+      "package": "org.geoserver.community.jwt-headers:gs-jwt-headers",
+      "published": "2026-12-09T22:48:08Z",
+      "url": "https://github.com/advisories/GHSA-vv34-hm2r-7h59",
+      "fixed": [
+        "2.27.7",
+        "2.28.6",
+        "3.0.2"
       ]
     },
     {
@@ -777,6 +1065,20 @@
       ]
     },
     {
+      "ghsa": "GHSA-hw87-7mx2-47cw",
+      "cve": "CVE-2024-35233",
+      "summary": "GeoServer: ImageMosaic Remote Code Execution vulnerability via file upload",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.geoserver:gs-restconfig",
+      "published": "2026-12-09T19:22:31Z",
+      "url": "https://github.com/advisories/GHSA-hw87-7mx2-47cw",
+      "fixed": [
+        "2.27.6",
+        "2.28.5"
+      ]
+    },
+    {
       "ghsa": "GHSA-qmhq-mh7j-xr7c",
       "cve": "CVE-2026-126837",
       "summary": "MongoDB Node.js driver SRV validation can redirect database traffic outside the expected domain",
@@ -812,17 +1114,6 @@
       "package": "orjson",
       "published": "2026-12-08T18:33:23Z",
       "url": "https://github.com/advisories/GHSA-x24x-6cph-g679",
-      "fixed": []
-    },
-    {
-      "ghsa": "GHSA-385w-h9pq-mg7q",
-      "cve": null,
-      "summary": "Duplicate Advisory: pnpm v12 global-virtual-store escape: dependency manifest version path traversal writes files outside the store",
-      "severity": "critical",
-      "ecosystem": "npm",
-      "package": "pnpm",
-      "published": "2026-12-06T03:33:23Z",
-      "url": "https://github.com/advisories/GHSA-385w-h9pq-mg7q",
       "fixed": []
     },
     {
@@ -920,6 +1211,20 @@
         "5.2.20",
         "6.0.11",
         "6.1.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-qrf8-rpgm-gx6r",
+      "cve": "CVE-2026-59414",
+      "summary": "Spring Boot request matchers may allow authorization bypass through trailing-slash path normalization",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.springframework.boot:spring-boot-security",
+      "published": "2026-12-02T09:30:34Z",
+      "url": "https://github.com/advisories/GHSA-qrf8-rpgm-gx6r",
+      "fixed": [
+        "4.0.10",
+        "4.1.3"
       ]
     },
     {
@@ -1152,15 +1457,44 @@
       ]
     },
     {
-      "ghsa": "GHSA-fx9j-5664-pqx4",
-      "cve": null,
-      "summary": "Duplicate Advisory: SQL injection in mysql2 under the server's NO_BACKSLASH_ESCAPES SQL mode",
+      "ghsa": "GHSA-c4ww-8wjx-7f4w",
+      "cve": "CVE-2026-133644",
+      "summary": "Apache Struts: HTTP method restriction on action's default method not enforced",
       "severity": "critical",
-      "ecosystem": "npm",
-      "package": "mysql2",
-      "published": "2026-11-30T18:32:20Z",
-      "url": "https://github.com/advisories/GHSA-fx9j-5664-pqx4",
-      "fixed": []
+      "ecosystem": "Maven",
+      "package": "org.apache.struts:struts2-core",
+      "published": "2026-11-30T12:30:30Z",
+      "url": "https://github.com/advisories/GHSA-c4ww-8wjx-7f4w",
+      "fixed": [
+        "7.5.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-mxcr-j5q5-7m98",
+      "cve": "CVE-2026-133642",
+      "summary": "Apache Struts: Path-based access control bypass via action path mapping",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.struts:struts2-core",
+      "published": "2026-11-30T12:30:29Z",
+      "url": "https://github.com/advisories/GHSA-mxcr-j5q5-7m98",
+      "fixed": [
+        "6.13.0",
+        "7.5.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-pjj3-3jg9-6632",
+      "cve": "CVE-2026-133649",
+      "summary": "Apache Struts: HTTP method restriction on an action class is not enforced",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.struts:struts2-core",
+      "published": "2026-11-30T12:30:28Z",
+      "url": "https://github.com/advisories/GHSA-pjj3-3jg9-6632",
+      "fixed": [
+        "6.10.0"
+      ]
     },
     {
       "ghsa": "GHSA-rxxp-22w8-2353",
@@ -1201,6 +1535,21 @@
       "url": "https://github.com/advisories/GHSA-743w-g9pf-8p94",
       "fixed": [
         "4.3.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-hjgg-fgrg-v37h",
+      "cve": "CVE-2026-118028",
+      "summary": "Apache Tomcat - RewriteValve [F]/[G]/[R] rule matches do not stop processing",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.tomcat:tomcat-catalina",
+      "published": "2026-11-20T00:31:32Z",
+      "url": "https://github.com/advisories/GHSA-hjgg-fgrg-v37h",
+      "fixed": [
+        "10.1.62",
+        "11.0.29",
+        "9.0.124"
       ]
     },
     {
@@ -1376,6 +1725,17 @@
       ]
     },
     {
+      "ghsa": "GHSA-988f-c54m-f8jj",
+      "cve": "CVE-2026-90436",
+      "summary": "Apache Axis 1.x: Unauthenticated SOAP faults can trigger remote code execution",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.axis:axis",
+      "published": "2026-11-06T18:35:15Z",
+      "url": "https://github.com/advisories/GHSA-988f-c54m-f8jj",
+      "fixed": []
+    },
+    {
       "ghsa": "GHSA-6jp4-8v48-cc5v",
       "cve": "CVE-2026-117601",
       "summary": "Electrum: Malicious server can replace a just-broadcast tx and try to trick user into RBF-ing it",
@@ -1386,6 +1746,48 @@
       "url": "https://github.com/advisories/GHSA-6jp4-8v48-cc5v",
       "fixed": [
         "4.8.3"
+      ]
+    },
+    {
+      "ghsa": "GHSA-j27v-m9ww-p89m",
+      "cve": "CVE-2026-110985",
+      "summary": "Apache Kafka OAUTHBEARER default validator may accept unsigned JWTs",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.kafka:kafka-clients",
+      "published": "2026-10-28T18:32:03Z",
+      "url": "https://github.com/advisories/GHSA-j27v-m9ww-p89m",
+      "fixed": [
+        "4.2.2",
+        "4.3.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-7xcv-9qfj-9q57",
+      "cve": "CVE-2026-111115",
+      "summary": "Apache Kafka: Broker OutOfMemoryError via tagged-field allocation amplification in flexible protocol request parsing",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.kafka:kafka-clients",
+      "published": "2026-10-28T18:32:03Z",
+      "url": "https://github.com/advisories/GHSA-7xcv-9qfj-9q57",
+      "fixed": [
+        "4.2.2",
+        "4.3.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-ppj6-m59w-vr92",
+      "cve": "CVE-2026-111108",
+      "summary": "Apache Kafka generated protocol readers allow excessive array preallocation",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.kafka:kafka-clients",
+      "published": "2026-10-28T18:32:03Z",
+      "url": "https://github.com/advisories/GHSA-ppj6-m59w-vr92",
+      "fixed": [
+        "4.2.2",
+        "4.3.2"
       ]
     },
     {
@@ -1458,6 +1860,63 @@
       ]
     },
     {
+      "ghsa": "GHSA-6v25-8wq6-xq4j",
+      "cve": "CVE-2026-107726",
+      "summary": "Hazelcast allows arbitrary member memory access by low-privileged client",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "com.hazelcast:hazelcast",
+      "published": "2026-10-08T22:10:29Z",
+      "url": "https://github.com/advisories/GHSA-6v25-8wq6-xq4j",
+      "fixed": [
+        "5.7.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-jmqq-x5g9-9p2w",
+      "cve": "CVE-2026-107282",
+      "summary": "AsyncHttpClient: Replay to a different host sends the original host request and credentials to the new host",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.asynchttpclient:async-http-client",
+      "published": "2026-10-08T16:30:46Z",
+      "url": "https://github.com/advisories/GHSA-jmqq-x5g9-9p2w",
+      "fixed": [
+        "2.16.1",
+        "3.0.13"
+      ]
+    },
+    {
+      "ghsa": "GHSA-rvm3-566m-v7fv",
+      "cve": "CVE-2026-103922",
+      "summary": "Capacitor Android and iOS: remote content can be loaded at the app origin via the internal HTTP proxy path",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "com.capacitorjs:core",
+      "published": "2026-10-05T22:53:10Z",
+      "url": "https://github.com/advisories/GHSA-rvm3-566m-v7fv",
+      "fixed": [
+        "6.2.2",
+        "7.6.9",
+        "8.4.3",
+        "8.5.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-wfm5-pq4p-gff9",
+      "cve": "CVE-2026-104711",
+      "summary": "Apache Struts: OGNL injection in the legacy RESTful action mapper",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.apache.struts:struts2-core",
+      "published": "2026-10-05T21:31:34Z",
+      "url": "https://github.com/advisories/GHSA-wfm5-pq4p-gff9",
+      "fixed": [
+        "6.12.0",
+        "7.4.0"
+      ]
+    },
+    {
       "ghsa": "GHSA-g7vj-c29h-3h5m",
       "cve": "CVE-2026-92161",
       "summary": "FriendsOfFlarum OAuth: Unauthenticated account takeover via unverified email trust in Discord OAuth provider",
@@ -1469,6 +1928,46 @@
       "fixed": [
         "1.7.4",
         "2.0.0-beta.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-cjx3-73hr-rpw7",
+      "cve": "CVE-2026-61741",
+      "summary": "http4s-scala-xml has an XML External Entity (XXE) processing issue",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.http4s:http4s-scala-xml_2.12",
+      "published": "2026-09-24T19:35:16Z",
+      "url": "https://github.com/advisories/GHSA-cjx3-73hr-rpw7",
+      "fixed": [
+        "0.24.1",
+        "1.0.0-M39"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5f42-97gr-vfhq",
+      "cve": "CVE-2026-85724",
+      "summary": "Moquette: Pattern-ACL wildcard injection (cross-tenant authorization bypass) plus a remote-unauthenticated DoS cluster, a Will-message authorization bypass, and a cross-session durable-corruption bug",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "io.moquette:moquette-broker",
+      "published": "2026-09-23T16:11:18Z",
+      "url": "https://github.com/advisories/GHSA-5f42-97gr-vfhq",
+      "fixed": [
+        "0.18.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-26vp-8gxg-v4pg",
+      "cve": "CVE-2025-53837",
+      "summary": "org.xwiki.rendering:xwiki-rendering-xml has an Eval Injection issue",
+      "severity": "critical",
+      "ecosystem": "Maven",
+      "package": "org.xwiki.rendering:xwiki-rendering-xml",
+      "published": "2026-09-18T15:05:13Z",
+      "url": "https://github.com/advisories/GHSA-26vp-8gxg-v4pg",
+      "fixed": [
+        "14.10.2"
       ]
     },
     {

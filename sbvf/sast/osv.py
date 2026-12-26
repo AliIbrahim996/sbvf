@@ -23,6 +23,7 @@ import re
 import tomllib
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -47,7 +48,7 @@ class OSVError(RuntimeError):
 # --------------------------------------------------------------------------- #
 @dataclass
 class Dep:
-    ecosystem: str                 # OSV ecosystem string, case-sensitive: npm / PyPI / Packagist
+    ecosystem: str                 # OSV ecosystem string, case-sensitive: npm / PyPI / Packagist / Maven
     name: str
     version: str
     file: str                      # lockfile path, relative to the scanned root
@@ -56,7 +57,8 @@ class Dep:
     private: bool = False          # scoped / non-public-registry -> never queried
 
 
-_LOCKFILES = ("package-lock.json", "poetry.lock", "composer.lock")
+_LOCKFILES = ("package-lock.json", "poetry.lock", "composer.lock",
+              "gradle.lockfile", "pom.xml")
 _REQ_RE = re.compile(r"requirements.*\.txt$", re.I)
 # name==version, tolerating extras (pkg[extra]) and an env marker (; python_version<'3')
 _REQ_PIN = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)")
@@ -178,10 +180,123 @@ def parse_composer_lock(rel: str, raw: str) -> List[Dep]:
     return out
 
 
+def parse_gradle_lockfile(rel: str, raw: str) -> List[Dep]:
+    """Gradle ``gradle.lockfile`` — pinned ``group:artifact:version=configs`` lines (Maven)."""
+    out: List[Dep] = []
+    for ln, line in enumerate(raw.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#") or s.startswith("empty="):
+            continue
+        coord = s.split("=", 1)[0].strip()
+        parts = coord.split(":")
+        if len(parts) != 3:
+            continue
+        group, artifact, version = (p.strip() for p in parts)
+        if group and artifact and version:
+            out.append(Dep("Maven", f"{group}:{artifact}", version, rel, ln))
+    return out
+
+
+_POM_MAX_BYTES = 3_000_000
+_RANGE_START = ("[", "(")
+
+
+def _pom_local(tag: str) -> str:
+    """ElementTree keeps the XML namespace as ``{uri}tag``; real poms always
+    declare one, so match on the local name."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def parse_pom(rel: str, raw: str) -> List[Dep]:
+    """Maven ``pom.xml`` — direct ``<dependency>`` entries that carry a *literal*
+    version (``${properties}`` and ``${project.version}`` are resolved from the
+    same pom). Managed versions (no ``<version>``, i.e. inherited from a parent
+    or BOM), version ranges and unresolved properties are skipped — the same
+    "only exact pins" stance as ``requirements.txt``; ``dependencyManagement``
+    blocks (version declarations, not real dependencies) are ignored.
+
+    Parsed with the stdlib ElementTree and hardened against XXE (this scanner
+    reads untrusted repositories): any ``<!DOCTYPE``/``<!ENTITY`` is refused and
+    the file size is capped, so no external entities are ever expanded.
+    """
+    if len(raw) > _POM_MAX_BYTES:
+        return []
+    low = raw.lower()
+    if "<!doctype" in low or "<!entity" in low:
+        return []
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return []
+
+    props: Dict[str, str] = {}
+    proj_version = ""
+    for child in list(root):
+        name = _pom_local(child.tag)
+        if name == "properties":
+            for p in list(child):
+                if p.text and p.text.strip():
+                    props[_pom_local(p.tag)] = p.text.strip()
+        elif name == "version" and child.text and child.text.strip():
+            proj_version = child.text.strip()
+        elif name == "parent":
+            for p in list(child):
+                if _pom_local(p.tag) == "version" and p.text and p.text.strip() \
+                        and not proj_version:
+                    proj_version = p.text.strip()
+
+    def resolve(v: str) -> str:
+        v = (v or "").strip()
+        m = re.fullmatch(r"\$\{([^}]+)\}", v)
+        if m:
+            key = m.group(1)
+            if key in ("project.version", "pom.version", "project.parent.version"):
+                return proj_version
+            return props.get(key, "")
+        return v
+
+    out: List[Dep] = []
+    seen: set = set()
+    used: set = set()
+
+    def walk(el, in_mgmt: bool) -> None:
+        tag = _pom_local(el.tag)
+        if tag == "dependencyManagement":
+            in_mgmt = True
+        if tag == "dependency" and not in_mgmt:
+            g = a = v = scope = ""
+            for c in list(el):
+                ct, txt = _pom_local(c.tag), (c.text or "").strip()
+                if ct == "groupId":
+                    g = txt
+                elif ct == "artifactId":
+                    a = txt
+                elif ct == "version":
+                    v = txt
+                elif ct == "scope":
+                    scope = txt.lower()
+            v = resolve(v)
+            if g and a and v and "${" not in v and not v.startswith(_RANGE_START):
+                name = f"{g}:{a}"
+                if name not in seen:
+                    seen.add(name)
+                    out.append(Dep("Maven", name, v, rel,
+                                   _find_line(raw, f"<artifactId>{a}", used),
+                                   scope in ("test", "provided")))
+            return                                  # never recurse into a dependency
+        for c in list(el):
+            walk(c, in_mgmt)
+
+    walk(root, False)
+    return out
+
+
 _PARSERS = {
     "package-lock.json": parse_package_lock,
     "poetry.lock": parse_poetry_lock,
     "composer.lock": parse_composer_lock,
+    "gradle.lockfile": parse_gradle_lockfile,
+    "pom.xml": parse_pom,
 }
 
 

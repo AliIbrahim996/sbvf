@@ -9,6 +9,18 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Java / Maven dependency scanning** (`--osv`): the known-CVE dependency scan
+  now reads `gradle.lockfile` (pinned `group:artifact:version`) and `pom.xml`
+  dependencies that carry a literal version (resolving `${properties}` and
+  `${project.version}`), querying the OSV.dev **Maven** ecosystem. The pom parser
+  is hardened against XXE (any `<!DOCTYPE`/`<!ENTITY` is refused, size-capped) and
+  skips versions managed by a parent/BOM, ranges and `dependencyManagement` —
+  Spring Boot starters that omit the version need a resolved dependency tree,
+  which is a follow-up. The public advisory board gains a **Java** filter, and all
+  ecosystem labels are now language-first (Python, JavaScript, PHP, Java).
+
 ### Changed
 
 - **Advisory board ordering**: the public board now lists the most severe first

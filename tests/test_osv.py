@@ -173,6 +173,76 @@ class TestParsers(unittest.TestCase):
         got = {(d.name, d.version, d.dev) for d in deps}
         self.assertEqual(got, {("jinja2", "2.10", False), ("pytest", "7.0", True)})
 
+    def test_gradle_lockfile(self):
+        deps = osv.parse_gradle_lockfile(
+            "gradle.lockfile",
+            "# Gradle lockfile\n"
+            "com.fasterxml.jackson.core:jackson-databind:2.9.8=compileClasspath,runtimeClasspath\n"
+            "org.apache.commons:commons-lang3:3.12.0=runtimeClasspath\n"
+            "not-a-coordinate\n"
+            "empty=annotationProcessor\n")
+        got = {(d.ecosystem, d.name, d.version) for d in deps}
+        self.assertEqual(got, {
+            ("Maven", "com.fasterxml.jackson.core:jackson-databind", "2.9.8"),
+            ("Maven", "org.apache.commons:commons-lang3", "3.12.0")})
+
+    def test_pom_namespace_properties_and_management(self):
+        # Real poms declare an xmlns; the parser must still find dependencies.
+        pom = ('<?xml version="1.0"?>\n'
+               '<project xmlns="http://maven.apache.org/POM/4.0.0">\n'
+               '  <version>1.4.2</version>\n'
+               '  <properties><jackson.version>2.9.8</jackson.version></properties>\n'
+               '  <dependencies>\n'
+               '    <dependency><groupId>com.fasterxml.jackson.core</groupId>'
+               '<artifactId>jackson-databind</artifactId>'
+               '<version>${jackson.version}</version></dependency>\n'
+               '    <dependency><groupId>org.springframework.boot</groupId>'
+               '<artifactId>spring-boot-starter-web</artifactId></dependency>\n'
+               '    <dependency><groupId>junit</groupId><artifactId>junit</artifactId>'
+               '<version>4.13.2</version><scope>test</scope></dependency>\n'
+               '    <dependency><groupId>com.example</groupId><artifactId>self</artifactId>'
+               '<version>${project.version}</version></dependency>\n'
+               '    <dependency><groupId>org.foo</groupId><artifactId>ranged</artifactId>'
+               '<version>[1.0,2.0)</version></dependency>\n'
+               '  </dependencies>\n'
+               '  <dependencyManagement><dependencies>\n'
+               '    <dependency><groupId>mgmt</groupId><artifactId>skip</artifactId>'
+               '<version>9.9</version></dependency>\n'
+               '  </dependencies></dependencyManagement>\n'
+               '</project>\n')
+        got = {(d.name, d.version, d.dev) for d in osv.parse_pom("pom.xml", pom)}
+        self.assertEqual(got, {
+            ("com.fasterxml.jackson.core:jackson-databind", "2.9.8", False),  # ${prop}
+            ("junit:junit", "4.13.2", True),                                   # test scope
+            ("com.example:self", "1.4.2", False)})                            # ${project.version}
+        # managed (no version), unresolved property, range, and
+        # dependencyManagement entries are all skipped.
+        names = {d.name for d in osv.parse_pom("pom.xml", pom)}
+        self.assertNotIn("org.springframework.boot:spring-boot-starter-web", names)
+        self.assertNotIn("org.foo:ranged", names)
+        self.assertNotIn("mgmt:skip", names)
+
+    def test_pom_refuses_xxe(self):
+        xxe = ('<?xml version="1.0"?>\n'
+               '<!DOCTYPE project [<!ENTITY e SYSTEM "file:///etc/passwd">]>\n'
+               '<project xmlns="http://maven.apache.org/POM/4.0.0"><dependencies>'
+               '<dependency><groupId>a</groupId><artifactId>b</artifactId>'
+               '<version>1.0</version></dependency></dependencies></project>')
+        self.assertEqual(osv.parse_pom("pom.xml", xxe), [])
+
+    def test_pom_routes_to_maven_parser(self):
+        # A pom.xml must not fall through to the pip requirements parser.
+        self.assertIs(osv._PARSERS.get("pom.xml"), osv.parse_pom)
+        self.assertIs(osv._PARSERS.get("gradle.lockfile"), osv.parse_gradle_lockfile)
+        root = _project({"pom.xml":
+                         '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                         '<dependencies><dependency><groupId>g</groupId>'
+                         '<artifactId>a</artifactId><version>1.2.3</version>'
+                         '</dependency></dependencies></project>'})
+        deps = osv.collect_deps(root)
+        self.assertEqual([(d.ecosystem, d.name, d.version) for d in deps],
+                         [("Maven", "g:a", "1.2.3")])
+
 
 class TestLookup(unittest.TestCase):
     def test_alias_pair_collapses_to_one_finding(self):
@@ -242,6 +312,20 @@ class TestLookup(unittest.TestCase):
             self.assertIsNone(findings[0]["osv"]["reachable"])
         finally:
             _HITS.pop("monolog/monolog", None)
+
+    def test_maven_reachability_is_none(self):
+        # Maven isn't source-traceable (not in _SRC_EXT), so reachability is None.
+        root = _project({"gradle.lockfile":
+                         "org.apache.commons:commons-lang3:3.12.0=runtimeClasspath\n"})
+        _HITS["org.apache.commons:commons-lang3"] = ["GHSA-p6mc-m468-83gw"]
+        try:
+            with _Server() as s:
+                findings, _ = osv.scan_lockfiles(root, base_api=s.base,
+                                                 reachability=True)
+            self.assertIsNone(findings[0]["osv"]["reachable"])
+            self.assertEqual(findings[0]["osv"]["ecosystem"], "Maven")
+        finally:
+            _HITS.pop("org.apache.commons:commons-lang3", None)
 
 
 class TestEngineIsolation(unittest.TestCase):
