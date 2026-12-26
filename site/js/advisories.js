@@ -17,6 +17,17 @@
   var all = [];
   var docMeta = {};
 
+  // Default order: most severe first (critical before high), then newest first
+  // within each — so the newest critical advisories sit at the very top.
+  var SEV_RANK = { critical: 0, high: 1 };
+  function bySeverityThenNewest(a, b) {
+    var sa = SEV_RANK[a.severity], sb = SEV_RANK[b.severity];
+    if (sa == null) sa = 2;
+    if (sb == null) sb = 2;
+    if (sa !== sb) return sa - sb;
+    return String(b.published || "").localeCompare(String(a.published || ""));
+  }
+
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -51,7 +62,19 @@
     top.appendChild(el("span", "advEco", a.ecosystem));
     c.appendChild(top);
 
-    if (a.summary) c.appendChild(el("p", "advSummary", a.summary));
+    if (a.summary) {
+      // The summary is the big tap target: when there's a GHSA id it links to
+      // the advisory so the whole line navigates, not just the id below.
+      if (a.ghsa) {
+        var sLink = el("a", "advSummary", a.summary);
+        sLink.href = "https://github.com/advisories/" + encodeURIComponent(a.ghsa);
+        sLink.target = "_blank";
+        sLink.rel = "noopener noreferrer";
+        c.appendChild(sLink);
+      } else {
+        c.appendChild(el("p", "advSummary", a.summary));
+      }
+    }
 
     var ids = el("div", "advIds");
     if (a.ghsa) {
@@ -119,7 +142,7 @@
   }
 
   function init(doc) {
-    all = (doc.advisories || []).slice();
+    all = (doc.advisories || []).slice().sort(bySeverityThenNewest);
     docMeta = { ecosystems: doc.ecosystems, generated: doc.generated, source: doc.source };
     render();
     groupHandler(ecoEl, "eco");
