@@ -95,7 +95,8 @@ def main(argv=None):
     ap.add_argument("--osv", action="store_true",
                     help="OPT-IN NETWORK: look up pinned dependencies in committed "
                     "lockfiles (package-lock.json, poetry.lock, composer.lock, "
-                    "requirements.txt ==) against the OSV.dev advisory database and "
+                    "gradle.lockfile, pom.xml literal versions, requirements.txt ==) "
+                    "against the OSV.dev advisory database and "
                     "report known CVEs. Only {ecosystem, name, version} is sent; off "
                     "by default because it is the only SAST step that leaves the host.")
     ap.add_argument("--slopsquat", action="store_true",

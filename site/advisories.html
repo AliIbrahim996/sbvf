@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Provenra — security advisories</title>
-  <meta name="description" content="A browsable board of recent high and critical security advisories for the package ecosystems Provenra scans — PyPI, npm and Packagist — with fix status. Snapshot from the GitHub Advisory Database, refreshed on every deploy.">
+  <meta name="description" content="A browsable board of recent high and critical security advisories for the package ecosystems Provenra scans — Python (PyPI), JavaScript (npm), PHP (Composer) and Java (Maven) — with fix status. Snapshot from the GitHub Advisory Database, refreshed on every deploy.">
   <script>
     (function () {
       var t = null;
@@ -20,7 +20,7 @@
   <meta name="theme-color" content="#0e1116">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Provenra — security advisories">
-  <meta property="og:description" content="Recent high/critical advisories for PyPI, npm and Packagist with fix status — a public board, no scan needed. Snapshot from the GitHub Advisory Database.">
+  <meta property="og:description" content="Recent high/critical advisories for Python, JavaScript, PHP and Java (incl. Spring Boot) with fix status — a public board, no scan needed. Snapshot from the GitHub Advisory Database.">
 
   <style>
     /* Advisory board — reuses the site tokens; only the board-specific bits here. */
@@ -108,14 +108,15 @@
       <div class="wrap">
         <p class="eyebrow">Security advisories · the ecosystems Provenra scans</p>
         <h1 class="demoPageH1">What's been announced, <span class="mark">and is it fixed.</span></h1>
-        <p class="lead">Recent <b>high</b> and <b>critical</b> advisories for the package ecosystems Provenra checks your lockfiles against — <b>PyPI</b>, <b>npm</b> and <b>Packagist</b> — each with whether a fixed version exists. Browse them here without running a scan; to see which of these affect <em>your</em> project, run a scan with the known-CVE check on.</p>
+        <p class="lead">Recent <b>high</b> and <b>critical</b> advisories for the package ecosystems Provenra checks your lockfiles against — <b>Python (PyPI)</b>, <b>JavaScript (npm)</b>, <b>PHP (Composer)</b> and <b>Java (Maven)</b> — each with whether a fixed version exists. Spring Boot and other Spring libraries live under Java/Maven (search <em>spring</em>). Browse them here without running a scan; to see which of these affect <em>your</em> project, run a scan with the known-CVE check on.</p>
 
         <div class="advToolbar" role="region" aria-label="Filter advisories">
           <div class="advGroup" id="advEco" role="group" aria-label="Ecosystem">
             <button type="button" class="advChip" data-eco="all" aria-pressed="true">All</button>
-            <button type="button" class="advChip" data-eco="PyPI" aria-pressed="false">PyPI</button>
-            <button type="button" class="advChip" data-eco="npm" aria-pressed="false">npm</button>
-            <button type="button" class="advChip" data-eco="Packagist" aria-pressed="false">Packagist</button>
+            <button type="button" class="advChip" data-eco="PyPI" aria-pressed="false">Python</button>
+            <button type="button" class="advChip" data-eco="npm" aria-pressed="false">JavaScript</button>
+            <button type="button" class="advChip" data-eco="Packagist" aria-pressed="false">PHP</button>
+            <button type="button" class="advChip" data-eco="Maven" aria-pressed="false">Java</button>
           </div>
           <div class="advGroup" id="advSev" role="group" aria-label="Severity">
             <button type="button" class="advChip" data-sev="all" aria-pressed="true">All</button>

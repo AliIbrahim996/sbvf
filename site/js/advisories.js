@@ -19,6 +19,13 @@
 
   // Default order: most severe first (critical before high), then newest first
   // within each — so the newest critical advisories sit at the very top.
+  // Friendly names for the ecosystem codes (the raw code is the OSV ecosystem
+  // and the filter value; most people don't know "Packagist" means PHP).
+  var ECO_LABEL = { PyPI: "Python", npm: "JavaScript", Packagist: "PHP", Maven: "Java" };
+  var ECO_FULL = { PyPI: "Python (PyPI)", npm: "JavaScript (npm)",
+                   Packagist: "PHP (Composer)", Maven: "Java (Maven)" };
+  function ecoLabel(e) { return ECO_LABEL[e] || e; }
+
   var SEV_RANK = { critical: 0, high: 1 };
   function bySeverityThenNewest(a, b) {
     var sa = SEV_RANK[a.severity], sb = SEV_RANK[b.severity];
@@ -59,7 +66,7 @@
 
     var top = el("div", "advTop");
     top.appendChild(el("span", "advPkg", a.package));
-    top.appendChild(el("span", "advEco", a.ecosystem));
+    top.appendChild(el("span", "advEco", ecoLabel(a.ecosystem)));
     c.appendChild(top);
 
     if (a.summary) {
@@ -101,7 +108,9 @@
 
   function writeMeta(rows) {
     var withFix = rows.filter(function (a) { return a.fixed && a.fixed.length; }).length;
-    var ecos = (docMeta.ecosystems || []).join(", ");
+    var ecos = (docMeta.ecosystems || []).map(function (e) {
+      return ECO_FULL[e] || e;
+    }).join(", ");
     metaEl.textContent = "";
     metaEl.appendChild(document.createTextNode(
       "Showing " + rows.length + " of " + all.length +
