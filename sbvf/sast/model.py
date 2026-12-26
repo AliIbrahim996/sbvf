@@ -477,6 +477,60 @@ VULN_INFO = {
             "Install from a vetted internal mirror that only proxies approved names.",
         ],
     },
+    # --- OWASP LLM Top 10 (sbvf/sast/python_analyzer.py, apps that USE an LLM) ---
+    "llm_prompt_injection": {
+        "cwe": "CWE-1427", "severity": "high",
+        "title": "LLM Prompt Injection (untrusted input in instructions)",
+        "owasp_2021": "A03", "owasp_2025": "A05", "owasp_llm": "LLM01:2025",
+        "desc": "Untrusted request input flows into the INSTRUCTION part of an LLM "
+                "prompt — a system/developer message, an `instructions` / `system` "
+                "argument, or a role-less prompt string — so an attacker-controlled "
+                "value can override the model's instructions (OWASP LLM01).",
+        "owner": "Engineering", "exposure": ["Data", "Accounts", "Systems"],
+        "impact": "Putting user input where the model reads its instructions lets an "
+                  "attacker rewrite those instructions: exfiltrate the system prompt "
+                  "or other users' data, bypass guardrails, or — when the model's "
+                  "output drives tools, SQL, shell or HTTP — turn the injection into "
+                  "downstream code/command/SSRF execution.",
+        "fix": [
+            "Keep untrusted input in a dedicated user-role message; never concatenate "
+            "it into the system/developer instructions or a role-less prompt.",
+            "State the trusted instructions separately and treat user text as data "
+            "(delimit it and tell the model it is untrusted).",
+            "Constrain and validate what the model is allowed to do with its output "
+            "(allowlists, schemas) rather than trusting an instruction-level prompt.",
+        ],
+    },
+    "llm_sensitive_info_in_prompt": {
+        "cwe": "CWE-201", "severity": "high",
+        "title": "Hard-coded Secret Sent in an LLM Prompt",
+        "owasp_2021": "A02", "owasp_2025": "A04", "owasp_llm": "LLM02:2025",
+        "desc": "A hard-coded secret / credential literal flows into a prompt sent to "
+                "a third-party LLM API, disclosing it to the provider — and to any "
+                "request logging or training retention on their side (OWASP LLM02).",
+        "owner": "Engineering", "exposure": ["Accounts", "Data", "Systems"],
+        "impact": "A secret placed in prompt text is transmitted to an external party "
+                  "that has no need for it (CWE-201) and is routinely logged or "
+                  "retained provider-side, so it must be treated as leaked and "
+                  "rotated — quite apart from being a hard-coded credential in source.",
+        "fix": [
+            "Never put secrets in prompt text; pass credentials only where the SDK "
+            "expects them (e.g. the client's `api_key` argument), from a secret store.",
+            "Remove the literal from source, rotate it, and load it from an "
+            "environment variable or secrets manager.",
+            "Review what context is sent to the model so sensitive data is excluded.",
+        ],
+    },
+}
+
+# OWASP Top 10 for LLM Applications (2025) category titles, for the classes that
+# carry an ``owasp_llm`` code. Surfaced in SARIF only (a report/CSV column would
+# change every scan's output); the web Top 10 owasp_2021/owasp_2025 above are the
+# nearest-fit web categories (CWE-1427 and CWE-201 are on no official web Top 10
+# list — see the nearest-category note below).
+OWASP_LLM_2025 = {
+    "LLM01:2025": "Prompt Injection",
+    "LLM02:2025": "Sensitive Information Disclosure",
 }
 
 # OWASP Top 10 category names, per edition. Each VULN_INFO class carries an
@@ -496,6 +550,11 @@ VULN_INFO = {
 # "Software and Data Integrity Failures" — whose guidance is to "Ensure libraries
 # and dependencies ... are consuming trusted repositories" (installing a
 # nonexistent or look-alike name is exactly an untrusted-source/integrity failure).
+# llm_prompt_injection (CWE-1427) and llm_sensitive_info_in_prompt (CWE-201) are
+# OWASP-LLM risks (LLM01 / LLM02; see owasp_llm + OWASP_LLM_2025); neither CWE is on
+# any web Top 10 list, so they map to the nearest web category by theme: prompt
+# injection -> Injection (2025 A05 / 2021 A03); a secret disclosed to the model ->
+# the sensitive-data-exposure category, Cryptographic Failures (2025 A04 / 2021 A02).
 OWASP_2021 = {
     "A01": "Broken Access Control",
     "A02": "Cryptographic Failures",

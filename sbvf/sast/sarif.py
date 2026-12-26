@@ -75,10 +75,13 @@ def _rule_for(vuln: str) -> Dict:
         tags.append(f"external/cwe/cwe-{num}")
     owasp_2025 = info.get("owasp_2025")
     owasp_2021 = info.get("owasp_2021")
+    owasp_llm = info.get("owasp_llm")
     if owasp_2025:
         tags.append(f"external/owasp/2025/{owasp_2025.lower()}")
     if owasp_2021:
         tags.append(f"external/owasp/2021/{owasp_2021.lower()}")
+    if owasp_llm:                                   # OWASP LLM Top 10, e.g. LLM01:2025
+        tags.append(f"external/owasp-llm/{owasp_llm.split(':')[0].lower()}")
     props: Dict = {"tags": tags, "security-severity": _SECURITY_SEVERITY.get(severity, "3.1")}
     if cwe:
         props["cwe"] = cwe
@@ -86,6 +89,8 @@ def _rule_for(vuln: str) -> Dict:
         props["owasp-2025"] = owasp_2025
     if owasp_2021:
         props["owasp-2021"] = owasp_2021
+    if owasp_llm:
+        props["owasp-llm"] = owasp_llm
 
     rule: Dict = {
         "id": vuln,

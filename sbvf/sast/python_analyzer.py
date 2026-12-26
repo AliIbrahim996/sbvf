@@ -31,6 +31,92 @@ from typing import Callable, List, Optional, Tuple
 from .model import INJECTION_CLASSES, Finding
 
 
+# --- OWASP LLM Top 10 (apps that call an LLM SDK) ---------------------------
+# Only analyze LLM calls when the file imports a supported SDK (kills the
+# `something.create(` collision with ORM/other `.create` calls).
+_LLM_IMPORT = re.compile(r"(?m)^\s*(?:from|import)\s+(?:openai|anthropic)\b")
+# Dotted-name suffixes of an LLM completion/response "create" call (OpenAI +
+# Anthropic): client.chat.completions.create, client.completions.create,
+# client.responses.create, client.messages.create (sync or awaited).
+_LLM_CREATE_SUFFIXES = (".chat.completions.create", ".completions.create",
+                        ".responses.create", ".messages.create")
+# Keyword args that are instruction slots (LLM01): a role-less / system prompt.
+_LLM_INSTRUCTION_KW = {"system", "instructions", "prompt"}
+# Keyword args that carry prompt content of any kind (for the secret check).
+_LLM_PROMPT_KW = {"system", "instructions", "prompt", "input"}
+# message-dict roles that are instruction (not user-data) positions.
+_INSTRUCTION_ROLES = {"system", "developer"}
+# High-confidence hard-coded secret value shapes (provider key prefixes + PEM).
+# Deliberately narrow: we flag a value that is unmistakably a live credential, not
+# any long string, so a prompt that merely contains base64 data is not a finding.
+_SECRET_VALUE_RE = re.compile(
+    r"(sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{20,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+
+
+def _is_llm_create(fname: str) -> bool:
+    return any(fname.endswith(sfx) for sfx in _LLM_CREATE_SUFFIXES)
+
+
+def _iter_list_elts(node):
+    return node.elts if isinstance(node, (ast.List, ast.Tuple)) else []
+
+
+def _dict_value(node, key: str):
+    """Value for a constant string *key* in a dict literal, or None."""
+    if not isinstance(node, ast.Dict):
+        return None
+    for k, v in zip(node.keys, node.values):
+        if k is not None and _const_str(k) == key:
+            return v
+    return None
+
+
+def _llm_instruction_args(node) -> list:
+    """Arg expressions that sit in an INSTRUCTION slot of an LLM call."""
+    out = []
+    for k in node.keywords:
+        if k.arg in _LLM_INSTRUCTION_KW:
+            out.append(k.value)
+        elif k.arg == "messages":
+            for el in _iter_list_elts(k.value):
+                if _const_str(_dict_value(el, "role")) in _INSTRUCTION_ROLES:
+                    c = _dict_value(el, "content")
+                    if c is not None:
+                        out.append(c)
+    return out
+
+
+def _llm_prompt_args(node) -> list:
+    """Arg expressions carrying any prompt content of an LLM call."""
+    out = []
+    for k in node.keywords:
+        if k.arg in _LLM_PROMPT_KW:
+            out.append(k.value)
+        elif k.arg == "messages":
+            for el in _iter_list_elts(k.value):
+                c = _dict_value(el, "content")
+                if c is not None:
+                    out.append(c)
+    return out
+
+
+def _is_secret_literal(node) -> bool:
+    return (isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and bool(_SECRET_VALUE_RE.search(node.value)))
+
+
+def _expr_has_secret(node, scope) -> bool:
+    """A hard-coded secret literal (direct, or via a var assigned one) in *node*."""
+    for sub in ast.walk(node):
+        if _is_secret_literal(sub):
+            return True
+        if isinstance(sub, ast.Name) and sub.id in scope.secret_vars:
+            return True
+    return False
+
+
 # --- Source recognition -----------------------------------------------------
 
 # Request attributes that carry user input (Django / Flask / FastAPI Request).
@@ -168,6 +254,7 @@ class _FuncScope:
         self.tainted = {}   # var name -> human-readable source description
         self.sanitized = {} # var name -> frozenset of classes it is already safe for
         self.origin = {}    # var name -> (request param, input method)
+        self.secret_vars = set()  # var names assigned a hard-coded secret literal
         # Inter-procedural summaries (improvement 4.2): name -> {params,
         # returns_source, sink_params}. Shared ref so fixpoint updates are visible.
         self.summaries = summaries if summaries is not None else {}
@@ -400,6 +487,7 @@ class PythonAnalyzer:
         self._rel = rel_path
         self._on_source = on_source
         self._template_names = _template_class_names(tree)
+        self._has_llm_sdk = bool(_LLM_IMPORT.search(source))
         findings: List[Finding] = []
 
         # Inter-procedural summaries (improvement 4.2): learn, for every function
@@ -799,6 +887,11 @@ class PythonAnalyzer:
             for t in node.targets:
                 for targets, value in self._pair(t, node.value):
                     gen_kill(targets, value)
+            # track a var assigned a hard-coded secret literal (for LLM02)
+            if _is_secret_literal(node.value):
+                for t in node.targets:
+                    for name in self._target_names(t):
+                        scope.secret_vars.add(name)
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             gen_kill([node.target], node.value)
         elif isinstance(node, ast.AugAssign):
@@ -826,6 +919,22 @@ class PythonAnalyzer:
                 t = scope.taint_of(a, vuln)
                 if t and not isinstance(a, ast.Constant):
                     return t
+            return None
+
+        # OWASP LLM01/LLM02 — only in files that import a supported LLM SDK, and
+        # only on a completion/response create() call (so `.create` does not collide
+        # with ORM/other create methods). No other sink matches a create() call.
+        if getattr(self, "_has_llm_sdk", False) and _is_llm_create(fname):
+            for a in _llm_instruction_args(node):          # LLM01: taint in instructions
+                src = scope.taint_of(a, "llm_prompt_injection")
+                if src and not isinstance(a, ast.Constant):
+                    self._emit(findings, "llm_prompt_injection", node, fname, src, scope)
+                    break
+            for a in _llm_prompt_args(node):               # LLM02: hard-coded secret
+                if _expr_has_secret(a, scope):
+                    self._emit(findings, "llm_sensitive_info_in_prompt", node, fname,
+                               "a hard-coded secret in the prompt", scope)
+                    break
             return None
 
         # SQL injection

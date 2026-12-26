@@ -513,6 +513,30 @@ Two limits, stated honestly:
   (py/js/php). A secret committed only in a `.env` / `.yml` / `.json` file is **not**
   covered — widening the rule is deliberately out of scope here.
 
+#### LLM application security (OWASP LLM Top 10)
+
+For apps that call an LLM, the Python taint engine detects two OWASP-LLM risks.
+This is part of the default static scan (no flag), and runs only in files that
+`import openai` / `anthropic`, so an ordinary `.create()` call is never mistaken
+for an LLM call.
+
+- **`llm_prompt_injection`** (CWE-1427, OWASP **LLM01:2025**): untrusted request
+  input reaches an **instruction** slot of an LLM call — an Anthropic `system=`, an
+  OpenAI Responses `instructions=`, a `role: system` / `developer` message, or a
+  role-less `prompt=`. Putting user input in a normal `user`-role message is the
+  correct pattern and is **not** flagged; if the role cannot be determined
+  statically (e.g. a `messages` list built with `.append`), it is not flagged.
+- **`llm_sensitive_info_in_prompt`** (CWE-201, OWASP **LLM02:2025**): a hard-coded
+  secret literal (a provider key prefix such as `sk-…`/`ghp_…`, or a PEM key) flows
+  into prompt content sent to the provider. The client-constructor `api_key=` is
+  *not* flagged (that is where the key belongs; a literal key there is still caught
+  by the existing `hardcoded_secret` rule).
+
+Both are rated high and surfaced as SARIF `external/owasp-llm/llm01|llm02` tags;
+for the existing exports they map to the nearest web Top 10 categories (Injection;
+Cryptographic Failures). JavaScript SDKs, LangChain and litellm are a planned
+follow-up.
+
 #### Pull/merge request review bot (GitHub and GitLab)
 
 `sbvf-review` comments on a pull or merge request with **only the new findings**: one
