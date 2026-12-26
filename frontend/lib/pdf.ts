@@ -184,7 +184,7 @@ export function exportPdf(scan: ScanResult) {
     <h2 class="sec">Findings</h2>
     ${findings.map(section).join("") || '<div class="none">No vulnerabilities found in this scan.</div>'}
 
-    <footer>SBVF static analysis · remediation guidance is general and should be reviewed for your context · all targets run on 127.0.0.1 for academic use.</footer>
+    <footer>SBVF static analysis · remediation guidance is general and should be reviewed for your context · all targets run on 127.0.0.1.</footer>
   </div>
   </body></html>`;
 

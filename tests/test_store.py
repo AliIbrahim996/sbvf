@@ -78,6 +78,32 @@ class TestStoreRoundTrip(unittest.TestCase):
         self.assertEqual(store.repository.get_scan(scan_id)["findings"], [])
         store.repository.delete_scan(scan_id)
 
+    def test_osv_advisory_round_trip(self):
+        """A vulnerable_dependency finding's `osv` detail and the scan-level OSV
+        report survive save -> get; a non-OSV finding carries no `osv` key."""
+        osv_detail = {"id": "GHSA-xxxx", "cve": "CVE-2020-1", "aliases": ["CVE-2020-1"],
+                      "severity": "high", "severity_label": "High", "fixed": ["2.0.0"],
+                      "reachable": False, "ecosystem": "PyPI", "package": "demo",
+                      "version": "1.0.0", "dev": False}
+        result = _sample_result()
+        result["osv"] = {"queried": 1, "lockfiles": ["requirements.txt"],
+                         "dependencies": 1, "advisories": 1, "truncated": False}
+        result["findings"].append({
+            "vuln": "vulnerable_dependency", "cwe": "CWE-1395", "severity": "high",
+            "title": "Vulnerable dependency", "file": "requirements.txt", "line": 1,
+            "sink": "demo@1.0.0", "source": "PyPI lockfile", "code": "GHSA-xxxx",
+            "message": "demo 1.0.0 is affected by CVE-2020-1", "confidence": "possible",
+            "osv": osv_detail,
+        })
+        scan_id = store.repository.save_scan(result, scan_type="local")
+        self.assertIsInstance(scan_id, int)
+        scan = store.repository.get_scan(scan_id)
+        self.assertEqual(scan.get("osv", {}).get("advisories"), 1)
+        by_vuln = {f["vuln"]: f for f in scan["findings"]}
+        self.assertEqual(by_vuln["vulnerable_dependency"]["osv"], osv_detail)
+        self.assertNotIn("osv", by_vuln["sqli"])     # stripped when empty
+        store.repository.delete_scan(scan_id)
+
 
 @unittest.skipUnless(_HAS_DB and _HAS_PSYCOPG,
                      "needs DATABASE_URL + psycopg (persistence layer)")
@@ -257,6 +283,20 @@ class TestRepositorySqlShape(unittest.TestCase):
         self.assertEqual(rows[0][cols.index("dynamic")], self.DYN)        # evidence persisted
         self.assertEqual(rows[0][cols.index("vuln")], "sqli")
 
+    def test_scans_insert_columns_placeholders_and_params_agree(self):
+        res = _sample_result()
+        res["osv"] = {"queried": 2, "advisories": 1, "truncated": False}
+        script = lambda kind, sql: (9,) if kind == "one" else None
+        _, cur, re = self._run(lambda: store.repository.save_scan(res), script)
+        sql, params = next((c for c in cur.calls if "INSERT INTO scans" in c[0]))
+        cols = [c.strip() for c in
+                re.search(r"INSERT INTO scans\s*\((.*?)\)", sql, re.S).group(1).split(",")]
+        placeholders = re.search(r"VALUES\s*\((.*?)\)", sql, re.S).group(1).count("%s")
+        self.assertEqual(len(cols), placeholders)
+        self.assertEqual(len(params), placeholders)
+        self.assertIn("osv", cols)                        # scan-level OSV report persisted
+        self.assertEqual(params[cols.index("osv")], res["osv"])
+
     def test_unconfirmed_finding_stores_an_empty_object(self):
         script = lambda kind, sql: (7,) if kind == "one" else None
         _, cur, re = self._run(lambda: store.repository.save_scan(_sample_result()), script)
@@ -273,8 +313,10 @@ class TestRepositorySqlShape(unittest.TestCase):
 
         def script(kind, sql):
             if "FROM scans" in sql:
+                # columns: id, created_at, display_root, scan_type, frameworks,
+                # files_scanned, counts, status, duration_ms, error, owner_id, osv
                 return (1, datetime.datetime(2026, 12, 10), "root", "sample", {}, 1, {},
-                        "completed", 5, None, None)
+                        "completed", 5, None, None, {})
             if "FROM findings" in sql:
                 cols = [c.strip() for c in re.search(r"SELECT\s+(.*?)\s+FROM findings",
                                                      sql, re.S).group(1).split(",")]
@@ -300,7 +342,7 @@ class TestRepositorySqlShape(unittest.TestCase):
         body = re.search(r"CREATE TABLE IF NOT EXISTS findings \((.*?)\n\);", ddl, re.S).group(1)
         declared = {ln.split()[0] for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("--")}
         declared |= set(re.findall(r"ALTER TABLE findings ADD COLUMN IF NOT EXISTS (\w+)", ddl))
-        inserted = {"scan_id", "idx", "exposure", "fix", "dynamic"} | {c for c, _ in store.repository._FINDING_COLS}
+        inserted = {"scan_id", "idx", "exposure", "fix", "dynamic", "osv"} | {c for c, _ in store.repository._FINDING_COLS}
         self.assertEqual(inserted - declared, set())
 
 

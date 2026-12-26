@@ -407,6 +407,7 @@ class UIHandler(BaseHTTPRequestHandler):
             "sample": str(body.get("sample", "") or ""),
             "path": str(body.get("path", "") or "").strip(),
             "confirm": str(body.get("confirm", "") or "").strip(),
+            "osv": bool(body.get("osv")),        # opt-in known-CVE dependency lookup
             "branch_select": bool(body.get("branch_select")),
             "branch": str(body.get("branch", "") or "").strip(),
             "created": time.monotonic(),
@@ -788,6 +789,7 @@ class UIHandler(BaseHTTPRequestHandler):
         sample = params.get("sample", "")
         custom = (params.get("path", "") or "").strip()
         confirm = (params.get("confirm", "") or "").strip()  # optional live-confirm URL
+        want_osv = bool(params.get("osv"))       # optional known-CVE dependency lookup
         # Branch selection for a cloned repo: `branch_select` makes the stream
         # pause and prompt; `branch=<name>` checks that branch out directly.
         want_select = bool(params.get("branch_select"))
@@ -859,6 +861,33 @@ class UIHandler(BaseHTTPRequestHandler):
                 result["branch"] = branch_label
             elif clone_dir:
                 result["root"] = url
+
+            # Optional known-CVE dependency lookup (opt-in network, off by default).
+            # Mirrors scan_code's --osv: fold advisories into the finding set and
+            # re-derive counts so every surface treats them uniformly. A lookup
+            # failure is recorded in result["osv"]["error"] and never masquerades
+            # as "no advisories".
+            if want_osv:
+                from sbvf.sast.osv import scan_lockfiles
+                from sbvf.sast.engine import counts_of_dicts
+                self._sse("scan_step", {"kind": "osv", "text":
+                          "Looking up pinned dependencies against OSV.dev (network) ...",
+                          "data": {}})
+                # scan_lockfiles records network failures in report["error"], but a
+                # malformed lockfile could still raise; like the confirm block below,
+                # never lose the static result over the advisory lookup.
+                try:
+                    osv_findings, osv_report = scan_lockfiles(target, on_step=on_step)
+                except Exception as exc:
+                    osv_findings, osv_report = [], {"error": str(exc)}
+                result["osv"] = osv_report
+                if osv_report.get("error"):
+                    self._sse("scan_step", {"kind": "osv", "text":
+                              f"OSV lookup failed ({osv_report['error']}); "
+                              f"no advisory data in this scan.", "data": {}})
+                else:
+                    result["findings"].extend(osv_findings)
+                    result["counts"] = counts_of_dicts(result["findings"])
 
             # Optional live confirmation: drive the search against a running
             # instance of the app at a local base URL the user provides. This only

@@ -178,6 +178,76 @@ class TestScanFlow(unittest.TestCase):
             self.assertEqual(status, 404)
 
 
+class TestOsvScanFlow(unittest.TestCase):
+    """The opt-in `osv` flag folds a known-CVE lookup into a scan: advisories are
+    merged into the findings and the scan-level report is attached. The lookup
+    itself is stubbed (no network)."""
+
+    @staticmethod
+    def _read_scan_done(server, token, timeout=30):
+        """Return the parsed scan_done payload. Reads the SSE line by line
+        (``readline`` returns at each newline, so it does not block waiting for an
+        EOF the long-lived stream never sends) and returns the data of the
+        scan_done record."""
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=timeout)
+        try:
+            conn.request("GET", f"/api/scans/{token}/events")
+            resp = conn.getresponse()
+            seen_done = False
+            while True:
+                raw = resp.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "replace")
+                if line.startswith("event: scan_error"):
+                    raise AssertionError("scan_error emitted")
+                if line.startswith("event: scan_done"):
+                    seen_done = True
+                elif seen_done and line.startswith("data: "):
+                    return json.loads(line[len("data: "):])
+            raise AssertionError("no scan_done payload received")
+        finally:
+            conn.close()
+
+    def _fake_lockfiles(self, root, *, on_step=None, **kw):
+        report = {"queried": 1, "lockfiles": ["requirements.txt"], "dependencies": 1,
+                  "advisories": 1, "truncated": False}
+        return [{"vuln": "vulnerable_dependency", "file": "requirements.txt", "line": 1,
+                 "code": "GHSA-stub", "confidence": "possible",
+                 "osv": {"id": "GHSA-stub", "severity": "high", "fixed": ["2.0.0"],
+                         "ecosystem": "PyPI", "package": "demo", "version": "1.0.0"}}], report
+
+    def test_osv_flag_merges_advisories(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_lockfiles)
+        with _Server() as s, mock.patch("sbvf.sast.osv.scan_lockfiles", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native", "osv": True}))
+            token = json.loads(body)["scan_id"]
+            payload = self._read_scan_done(s, token)
+            stub.assert_called_once()                     # the flag wired the lookup in
+            vd = [f for f in payload["findings"] if f["vuln"] == "vulnerable_dependency"]
+            self.assertEqual(len(vd), 1)                  # advisory folded into findings
+            self.assertEqual(vd[0]["osv"]["id"], "GHSA-stub")
+            self.assertEqual(payload["osv"]["advisories"], 1)   # scan-level report attached
+            self.assertGreaterEqual(                      # counts re-derived over the merge
+                payload["counts"]["by_vuln"].get("vulnerable_dependency", 0), 1)
+
+    def test_no_osv_flag_runs_no_lookup(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_lockfiles)
+        with _Server() as s, mock.patch("sbvf.sast.osv.scan_lockfiles", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native"}))
+            token = json.loads(body)["scan_id"]
+            payload = self._read_scan_done(s, token)
+            stub.assert_not_called()
+            self.assertNotIn("osv", payload)
+
+
 class TestRunFlow(unittest.TestCase):
     def test_get_run_no_longer_starts_a_benchmark(self):
         # The old GET /api/run start route is gone, so a forced cross-site GET

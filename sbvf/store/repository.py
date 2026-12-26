@@ -52,24 +52,24 @@ def save_scan(result: Dict, *, target: str = "", scan_type: str = "sample",
                 cur.execute(
                     """INSERT INTO scans
                        (target, display_root, scan_type, frameworks, files_scanned,
-                        counts, status, duration_ms, error, owner_id)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        counts, status, duration_ms, error, owner_id, osv)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     (target, result.get("root", ""), scan_type,
                      _jsonb(result.get("frameworks", {})),
                      int(result.get("files_scanned", 0) or 0),
                      _jsonb(result.get("counts", {})), status, duration_ms, error,
-                     owner_id),
+                     owner_id, _jsonb(result.get("osv") or {})),
                 )
                 scan_id = cur.fetchone()[0]
 
-                cols = (["scan_id", "idx", "exposure", "fix", "dynamic"]
+                cols = (["scan_id", "idx", "exposure", "fix", "dynamic", "osv"]
                         + [c for c, _ in _FINDING_COLS])
                 placeholders = ",".join(["%s"] * len(cols))
                 sql = f"INSERT INTO findings ({','.join(cols)}) VALUES ({placeholders})"
                 rows = []
                 for i, f in enumerate(findings):
                     row = [scan_id, i, _jsonb(f.get("exposure", [])), _jsonb(f.get("fix", [])),
-                           _jsonb(f.get("dynamic") or {})]
+                           _jsonb(f.get("dynamic") or {}), _jsonb(f.get("osv") or {})]
                     row += [f.get(key) for _, key in _FINDING_COLS]
                     rows.append(row)
                 if rows:
@@ -134,7 +134,7 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
         with pool.connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT id, created_at, display_root, scan_type, frameworks,
-                          files_scanned, counts, status, duration_ms, error, owner_id
+                          files_scanned, counts, status, duration_ms, error, owner_id, osv
                    FROM scans WHERE id = %s""", (scan_id,))
             row = cur.fetchone()
             if row is None:
@@ -146,21 +146,25 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
                 "scan_type": row[3], "frameworks": row[4], "files_scanned": row[5],
                 "counts": row[6], "status": row[7], "duration_ms": row[8], "error": row[9],
             }
+            if row[11]:                        # scan-level OSV report, when present
+                scan["osv"] = row[11]
             cur.execute(
                 """SELECT vuln, cwe, severity, title, file, line, col, sink, source,
                           param, method, function, framework, rule, code, message,
-                          how_in, impact, owner, action, exposure, fix, dynamic
+                          how_in, impact, owner, action, exposure, fix, dynamic, osv
                    FROM findings WHERE scan_id = %s ORDER BY idx""", (scan_id,))
             names = ["vuln", "cwe", "severity", "title", "file", "line", "column", "sink",
                      "source", "param", "method", "function", "framework", "rule", "code",
                      "message", "how_in", "impact", "owner", "action", "exposure", "fix",
-                     "dynamic"]
+                     "dynamic", "osv"]
             findings = []
             for fr in cur.fetchall():
                 d = dict(zip(names, fr))
                 d["location"] = f"{d['file']}:{d['line']}" if d.get("file") else ""
                 if not d.get("dynamic"):
                     d.pop("dynamic", None)     # keep the API shape when not confirmed
+                if not d.get("osv"):
+                    d.pop("osv", None)         # only vulnerable_dependency carries it
                 # proven when the stored evidence says so, else derived from the rule
                 d["confidence"] = confidence_of(d)
                 findings.append(d)

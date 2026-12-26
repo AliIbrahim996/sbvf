@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
+import { Advisories } from "@/components/Advisories";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
@@ -24,6 +25,7 @@ export default function ScanPage() {
   const [sample, setSample] = useState("php_native");
   const [path, setPath] = useState("");
   const [confirmUrl, setConfirmUrl] = useState("");
+  const [osv, setOsv] = useState(false);
   const [steps, setSteps] = useState<{ kind: string; text: string }[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -82,6 +84,7 @@ export default function ScanPage() {
     // only prompts when the target is really a git repo with more than one branch.
     const payload: Record<string, unknown> = t ? { path: t, branch_select: true } : { sample };
     if (confirmUrl.trim()) payload.confirm = confirmUrl.trim();
+    if (osv) payload.osv = true;
 
     let eventsUrl: string;
     try {
@@ -252,6 +255,12 @@ export default function ScanPage() {
             placeholder="http://127.0.0.1:8000 — localhost only; SBVF connects and replays requests"
           />
         </div>
+        <div className="field" style={{ justifyContent: "flex-end" }}>
+          <label className="osv-toggle" title="Look up pinned dependencies against OSV.dev for known CVEs. Opt-in network request; only {ecosystem, name, version} is sent.">
+            <input type="checkbox" checked={osv} disabled={scanning} onChange={(e) => setOsv(e.target.checked)} />
+            Known-CVE dependency scan (OSV, network)
+          </label>
+        </div>
         <button className="btn btn-primary" onClick={scan} disabled={scanning}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
             <path d="M8 5v14l11-7z" />
@@ -334,9 +343,11 @@ export default function ScanPage() {
           )}
         </div>
       </div>
+
+      <Advisories findings={result?.findings ?? findings} report={result?.osv} />
       </AuthGate>
 
-      <footer>SBVF research prototype · all targets run on 127.0.0.1 · for academic use only</footer>
+      <footer>SBVF · all targets run on 127.0.0.1 · your code stays on your machine</footer>
     </div>
   );
 }

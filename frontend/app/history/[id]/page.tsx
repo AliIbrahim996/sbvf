@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
+import { Advisories } from "@/components/Advisories";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
@@ -256,6 +257,8 @@ export default function ScanDetail({ params }: { params: Promise<{ id: string }>
             </div>
           </div>
 
+          <Advisories findings={findings} report={scan?.osv} />
+
           {activity.length > 0 && (
             <div className="card">
               <div className="card-head"><h2>Activity</h2></div>
@@ -274,7 +277,7 @@ export default function ScanDetail({ params }: { params: Promise<{ id: string }>
       ) : null}
       </AuthGate>
 
-      <footer>SBVF research prototype · all targets run on 127.0.0.1 · for academic use only</footer>
+      <footer>SBVF · all targets run on 127.0.0.1 · your code stays on your machine</footer>
     </div>
   );
 }

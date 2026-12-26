@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS findings (
 -- redacted curl line, status, response excerpt and timestamp per check.
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS dynamic jsonb NOT NULL DEFAULT '{}'::jsonb;
 
+-- OSV advisory detail per vulnerable_dependency finding (id/cve/severity/fixed/
+-- reachable/package/version); {} for every other finding class.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS osv jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- Scan-level OSV lookup report ({queried, lockfiles, dependencies, advisories,
+-- error?}); {} when the known-CVE check was not requested. Kept so a stored scan
+-- can tell "lookup failed" apart from "no advisories".
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS osv jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- Append-only audit / change log of every meaningful event.
 CREATE TABLE IF NOT EXISTS activity_log (
     id          BIGSERIAL PRIMARY KEY,
