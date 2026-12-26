@@ -9,6 +9,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mobile site navigation**: the header's section tabs (including **Try it** and
+  **Advisories**) were hidden below 760px, which left the separate pages —
+  notably the public advisory board — unreachable on phones. They now wrap onto
+  their own horizontally-scrollable row on small screens instead of being hidden.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added
