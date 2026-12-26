@@ -445,6 +445,41 @@ hides a finding. Advisories are rated **high** as a class (a known-exploitable
 component is in use); each one's own CVSS tier and fixed version ride in the
 finding message and the report's `osv` section.
 
+#### Slopsquat / hallucinated-dependency check (`--slopsquat`, opt-in network)
+
+AI coding assistants routinely invent plausible-looking package names, and
+attackers pre-register them to catch the hallucination (and ordinary typos) —
+"slopsquatting". `--slopsquat` reads a project's **declared** dependency names
+(`package.json`, `requirements*.txt`) and checks each public name against its
+registry:
+
+```bash
+python -m sbvf.scan_code . --slopsquat
+python -m sbvf.scan_code . --slopsquat --sarif out.sarif
+```
+
+- `hallucinated_dependency` (**high**, CWE-1357 / OWASP 2025 A03): the exact name
+  returns **404** on PyPI / npm — it does not exist, so the manifest points at an
+  open supply-chain slot. Only a definitive 404 is reported; a timeout, 5xx or
+  connection error is counted as *unknown* and never reported as missing.
+- `suspicious_dependency` (**medium**): the name exists, was **first published
+  recently** (within ~90 days), and is **one typo away** (including an adjacent
+  character swap) from a bundled popular-package name — the typosquat signature.
+
+Only the bare, normalized package name leaves the host (sent to `pypi.org` /
+`registry.npmjs.org`). **Scoped npm names** (`@scope/pkg`) and VCS/URL/file/
+workspace specs are **skipped, never queried**, and so is a whole ecosystem when
+the project is configured to install from a private registry — a `requirements`
+file with a private `--index-url` / `--extra-index-url`, a project `.npmrc`
+(`registry=`), `pip.conf` / `pip.ini` (`index-url`), or the `PIP_INDEX_URL`,
+`PIP_EXTRA_INDEX_URL` and `npm_config_registry` environment variables. A name
+already pinned in a committed lockfile resolved at install time, so it is not
+re-queried. The popular-name reference lists under `sbvf/sast/data/` are a dated,
+curated snapshot of widely-used packages, not a live download ranking.
+
+Declared names are read from `package.json` and `requirements*.txt`;
+`pyproject.toml` (PEP 621) manifests are not parsed yet (a planned follow-up).
+
 #### Secret scanning in git history (`--history`, opt-in)
 
 The ordinary scan finds hardcoded secrets in the files that exist **now**. But a
