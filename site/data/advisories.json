@@ -1,0 +1,1584 @@
+{
+  "generated": "2026-12-26T22:40:31Z",
+  "source": "GitHub Advisory Database",
+  "ecosystems": [
+    "PyPI",
+    "npm",
+    "Packagist"
+  ],
+  "severities": [
+    "critical",
+    "high"
+  ],
+  "count": 119,
+  "advisories": [
+    {
+      "ghsa": "GHSA-wm65-64rq-rh8r",
+      "cve": "CVE-2026-55560",
+      "summary": "WsgiDAV: Intermediate-symlink escape bypasses FilesystemProvider containment",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "wsgidav",
+      "published": "2026-12-23T22:00:01Z",
+      "url": "https://github.com/advisories/GHSA-wm65-64rq-rh8r",
+      "fixed": [
+        "4.3.5"
+      ]
+    },
+    {
+      "ghsa": "GHSA-4pqj-3c56-5fqq",
+      "cve": "CVE-2026-59261",
+      "summary": "OpenClaw : Workspace dotenv files could override provider credentials",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "openclaw",
+      "published": "2026-12-22T22:46:54Z",
+      "url": "https://github.com/advisories/GHSA-4pqj-3c56-5fqq",
+      "fixed": [
+        "2026.5.28"
+      ]
+    },
+    {
+      "ghsa": "GHSA-crg9-c62w-j2p5",
+      "cve": "CVE-2026-100597",
+      "summary": "OpenClaw : OpenShell filesystem mutations could race path validation",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "openclaw",
+      "published": "2026-12-22T22:46:23Z",
+      "url": "https://github.com/advisories/GHSA-crg9-c62w-j2p5",
+      "fixed": [
+        "2026.7.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8xxh-v4vc-qvm4",
+      "cve": "CVE-2026-100580",
+      "summary": "OpenClaw : Cron tool could accept mixed-case command payloads",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "openclaw",
+      "published": "2026-12-22T22:45:16Z",
+      "url": "https://github.com/advisories/GHSA-8xxh-v4vc-qvm4",
+      "fixed": [
+        "2026.7.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-4wvr-f35r-f8w4",
+      "cve": "CVE-2026-100579",
+      "summary": "OpenClaw : message.action could trust spoofed requester provenance",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "openclaw",
+      "published": "2026-12-22T22:44:44Z",
+      "url": "https://github.com/advisories/GHSA-4wvr-f35r-f8w4",
+      "fixed": [
+        "2026.7.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5mrc-77hj-xjxv",
+      "cve": "CVE-2026-100570",
+      "summary": "OpenClaw: Workspace Cloud SDK arguments could execute code during Gmail setup",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "openclaw",
+      "published": "2026-12-22T22:43:47Z",
+      "url": "https://github.com/advisories/GHSA-5mrc-77hj-xjxv",
+      "fixed": [
+        "2026.8.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-26xg-pprf-xrpv",
+      "cve": "CVE-2026-150361",
+      "summary": "zeep: XML Signature Wrapping in WS-Security signature verification",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "zeep",
+      "published": "2026-12-22T19:48:55Z",
+      "url": "https://github.com/advisories/GHSA-26xg-pprf-xrpv",
+      "fixed": [
+        "5.0.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-67qx-9g9r-35qr",
+      "cve": "CVE-2026-145164",
+      "summary": "domutils: Nested feed items multiply media objects in getFeed()",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "domutils",
+      "published": "2026-12-22T19:48:52Z",
+      "url": "https://github.com/advisories/GHSA-67qx-9g9r-35qr",
+      "fixed": [
+        "4.1.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-q57w-g8rw-8595",
+      "cve": "CVE-2026-86600",
+      "summary": "Snowflake drivers: Workload identity attestation generated before login host validation",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "snowflake-connector-python",
+      "published": "2026-12-22T19:45:53Z",
+      "url": "https://github.com/advisories/GHSA-q57w-g8rw-8595",
+      "fixed": [
+        "4.7.3"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x439-jhfh-v9x2",
+      "cve": "CVE-2026-102343",
+      "summary": "chrome-devtools-axi: DNS rebinding against the unauthenticated local bridge yields full control of the user's Chrome session via arbitrary CDP commands",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "chrome-devtools-axi",
+      "published": "2026-12-22T19:44:50Z",
+      "url": "https://github.com/advisories/GHSA-x439-jhfh-v9x2",
+      "fixed": [
+        "0.1.27"
+      ]
+    },
+    {
+      "ghsa": "GHSA-cj6c-8r52-wgg4",
+      "cve": "CVE-2026-97386",
+      "summary": "AbstractIntegratedModule: Pickle loads Security Vulnerability in the P2P Layer",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "AbstractIntegratedModule",
+      "published": "2026-12-22T19:44:18Z",
+      "url": "https://github.com/advisories/GHSA-cj6c-8r52-wgg4",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-56qh-7rgp-wfgr",
+      "cve": "CVE-2026-85735",
+      "summary": "mcp-shell-server: Allowlisted `git` permits arbitrary command execution via unfiltered `git -c` config keys (core.fsmonitor, diff.external)",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "mcp-shell-server",
+      "published": "2026-12-22T19:41:25Z",
+      "url": "https://github.com/advisories/GHSA-56qh-7rgp-wfgr",
+      "fixed": [
+        "1.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6v4p-4w5x-9fp2",
+      "cve": "CVE-2026-63347",
+      "summary": "suricata-update: rule archive path traversal allows arbitrary file write",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "suricata-update",
+      "published": "2026-12-22T19:37:16Z",
+      "url": "https://github.com/advisories/GHSA-6v4p-4w5x-9fp2",
+      "fixed": [
+        "1.3.8"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f3h5-h6ch-chp2",
+      "cve": "CVE-2026-81874",
+      "summary": "KeyGuard Express has cross-tenant authorization bypass in org-scoped admin tokens",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "keyguard-express",
+      "published": "2026-12-22T19:37:00Z",
+      "url": "https://github.com/advisories/GHSA-f3h5-h6ch-chp2",
+      "fixed": [
+        "0.4.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-42h4-gpjh-8xhf",
+      "cve": "CVE-2026-145165",
+      "summary": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "domutils",
+      "published": "2026-12-22T18:50:56Z",
+      "url": "https://github.com/advisories/GHSA-42h4-gpjh-8xhf",
+      "fixed": [
+        "4.1.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-vxwm-8m4v-3m2w",
+      "cve": "CVE-2026-150312",
+      "summary": "pypdf allows excessive memory use through crafted CMap entries",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "pypdf",
+      "published": "2026-12-22T18:45:44Z",
+      "url": "https://github.com/advisories/GHSA-vxwm-8m4v-3m2w",
+      "fixed": [
+        "7.2.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-jg5c-8mvg-5wph",
+      "cve": "CVE-2026-145650",
+      "summary": "pnpm v12 global-virtual-store escape: dependency manifest version path traversal writes files outside the store",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "pnpm",
+      "published": "2026-12-22T18:44:10Z",
+      "url": "https://github.com/advisories/GHSA-jg5c-8mvg-5wph",
+      "fixed": [
+        "12.10.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-mc5p-3gj7-h877",
+      "cve": "CVE-2026-144776",
+      "summary": "es-toolkit `compat` `template` compiles attacker-controlled options into executable source (three injection sites)",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "es-toolkit",
+      "published": "2026-12-22T18:43:31Z",
+      "url": "https://github.com/advisories/GHSA-mc5p-3gj7-h877",
+      "fixed": [
+        "1.53.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-q747-mqgr-4gh7",
+      "cve": "CVE-2026-141323",
+      "summary": "better-auth: Phone numbers can be claimed before they are verified",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "better-auth",
+      "published": "2026-12-22T18:41:51Z",
+      "url": "https://github.com/advisories/GHSA-q747-mqgr-4gh7",
+      "fixed": [
+        "1.7.16",
+        "1.8.0-beta.5"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6746-99mh-37fc",
+      "cve": "CVE-2026-139876",
+      "summary": "axios: Prototype-polluted unsubscribe causes an uncaught exception in fetch signal cleanup",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "axios",
+      "published": "2026-12-22T18:38:17Z",
+      "url": "https://github.com/advisories/GHSA-6746-99mh-37fc",
+      "fixed": [
+        "1.21.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-cmj4-5g24-pp37",
+      "cve": "CVE-2026-137952",
+      "summary": "svglib: Unbounded Recursive Fragment Expansion and Exponential DoS via Internal <image href=\"#...\"> Vector References in SvgRenderer.renderNode()",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "svglib",
+      "published": "2026-12-22T18:37:47Z",
+      "url": "https://github.com/advisories/GHSA-cmj4-5g24-pp37",
+      "fixed": [
+        "2.5.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6454-5x88-m6jw",
+      "cve": "CVE-2026-93606",
+      "summary": "vm2 host Promise species handling allows sandbox escape",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "vm2",
+      "published": "2026-12-22T18:36:08Z",
+      "url": "https://github.com/advisories/GHSA-6454-5x88-m6jw",
+      "fixed": [
+        "3.12.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-j89j-5m6r-cr2q",
+      "cve": "CVE-2026-93603",
+      "summary": "vm2: Sandbox escape to host RCE via nullish this-receiver on non-strict host function",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "vm2",
+      "published": "2026-12-22T18:36:06Z",
+      "url": "https://github.com/advisories/GHSA-j89j-5m6r-cr2q",
+      "fixed": [
+        "3.12.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-jqc8-qjfv-5m6r",
+      "cve": "CVE-2026-149205",
+      "summary": "numcodecs: Arbitrary code execution when decoding data with the Pickle codec",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "numcodecs",
+      "published": "2026-12-21T22:57:01Z",
+      "url": "https://github.com/advisories/GHSA-jqc8-qjfv-5m6r",
+      "fixed": [
+        "0.15.2",
+        "0.16.6",
+        "0.17.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-gvwc-5hr5-44p8",
+      "cve": "CVE-2026-134164",
+      "summary": "probe-image-size EXIF sub-IFD fan-out blocks the event loop (9.6 KB JPEG, 23 s)",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "probe-image-size",
+      "published": "2026-12-21T22:54:31Z",
+      "url": "https://github.com/advisories/GHSA-gvwc-5hr5-44p8",
+      "fixed": [
+        "7.5.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f763-mv98-7rv9",
+      "cve": "CVE-2026-139877",
+      "summary": "mysql2: SQL injection under the server's NO_BACKSLASH_ESCAPES SQL mode",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "mysql2",
+      "published": "2026-12-21T19:32:13Z",
+      "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+      "fixed": [
+        "3.25.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-r86g-382c-jjp2",
+      "cve": "CVE-2026-34583",
+      "summary": "TerriaJS Server allows server-side request forgery through incomplete reserved IP filtering",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "terriajs-server",
+      "published": "2026-12-18T23:13:21Z",
+      "url": "https://github.com/advisories/GHSA-r86g-382c-jjp2",
+      "fixed": [
+        "5.0.0-alpha.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5948-5q78-cvg6",
+      "cve": null,
+      "summary": "pretalx: Stored Cross-Site Scripting in Organiser Backend",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "pretalx",
+      "published": "2026-12-18T17:39:45Z",
+      "url": "https://github.com/advisories/GHSA-5948-5q78-cvg6",
+      "fixed": [
+        "2026.2.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-w8m6-r35w-9xrq",
+      "cve": "CVE-2026-59872",
+      "summary": "baserCMS Admin API SQL injection via unvalidated query conditions",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "baserproject/basercms",
+      "published": "2026-12-17T22:23:37Z",
+      "url": "https://github.com/advisories/GHSA-w8m6-r35w-9xrq",
+      "fixed": [
+        "5.2.10"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x786-6gw9-p85p",
+      "cve": "CVE-2026-143945",
+      "summary": "Node.js: V8's JSON parser has a use-after-free",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "node",
+      "published": "2026-12-17T21:34:47Z",
+      "url": "https://github.com/advisories/GHSA-x786-6gw9-p85p",
+      "fixed": [
+        "26.15.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-qc22-rmgc-vg94",
+      "cve": "CVE-2026-133968",
+      "summary": "MONAILabel: Path traversal in datastore upload endpoints allows arbitrary file write",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "monailabel",
+      "published": "2026-12-16T21:47:55Z",
+      "url": "https://github.com/advisories/GHSA-qc22-rmgc-vg94",
+      "fixed": [
+        "0.8.6"
+      ]
+    },
+    {
+      "ghsa": "GHSA-v267-gpq6-pvhv",
+      "cve": "CVE-2026-59719",
+      "summary": "vllm: Oversized images can exhaust server memory and disrupt service",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "vllm",
+      "published": "2026-12-16T18:30:48Z",
+      "url": "https://github.com/advisories/GHSA-v267-gpq6-pvhv",
+      "fixed": [
+        "0.25.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-p4f5-76q4-ffq7",
+      "cve": "CVE-2026-140097",
+      "summary": "Vite: Network-exposed development server permits remote code execution",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "vite",
+      "published": "2026-12-16T17:26:37Z",
+      "url": "https://github.com/advisories/GHSA-p4f5-76q4-ffq7",
+      "fixed": [
+        "1.5.1",
+        "6.4.6",
+        "7.3.8",
+        "8.1.7",
+        "8.2.5",
+        "8.3.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-9q2g-22gh-hmgg",
+      "cve": "CVE-2026-69154",
+      "summary": "Coder VS Code extension allowed workspace settings to trigger command execution",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "coder.coder-remote",
+      "published": "2026-12-15T21:12:36Z",
+      "url": "https://github.com/advisories/GHSA-9q2g-22gh-hmgg",
+      "fixed": [
+        "1.14.6"
+      ]
+    },
+    {
+      "ghsa": "GHSA-3jf7-33vc-hgf4",
+      "cve": null,
+      "summary": "network-ai: APSAdapter fail-open signature verification enables privilege escalation",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "network-ai",
+      "published": "2026-12-15T16:30:33Z",
+      "url": "https://github.com/advisories/GHSA-3jf7-33vc-hgf4",
+      "fixed": [
+        "5.13.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-2mw9-3rwf-qwcg",
+      "cve": "CVE-2026-150442",
+      "summary": "tedious: Infinite Loop in OutgoingMessageStream via ENVCHANGE PACKET_SIZE",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "tedious",
+      "published": "2026-12-14T22:07:23Z",
+      "url": "https://github.com/advisories/GHSA-2mw9-3rwf-qwcg",
+      "fixed": [
+        "20.4.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-27g4-8gfp-mm2j",
+      "cve": "CVE-2026-150447",
+      "summary": "parse-nested-form-data vulnerable to denial of service via large array indices",
+      "severity": "high",
+      "ecosystem": "npm",
+      "package": "parse-nested-form-data",
+      "published": "2026-12-14T18:05:20Z",
+      "url": "https://github.com/advisories/GHSA-27g4-8gfp-mm2j",
+      "fixed": [
+        "1.1.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-v5f6-vr9p-5pr6",
+      "cve": null,
+      "summary": "Convex Auth v1: Account takeover with phone sign-in",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@convex-dev/auth",
+      "published": "2026-12-14T16:22:22Z",
+      "url": "https://github.com/advisories/GHSA-v5f6-vr9p-5pr6",
+      "fixed": [
+        "0.0.99"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8294-qrgq-r2pw",
+      "cve": null,
+      "summary": "Convex Auth v1: Password brute force bypassing the sign-in rate limit",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@convex-dev/auth",
+      "published": "2026-12-14T16:20:54Z",
+      "url": "https://github.com/advisories/GHSA-8294-qrgq-r2pw",
+      "fixed": [
+        "0.0.99"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8hq6-r8cw-gqwh",
+      "cve": "CVE-2026-130175",
+      "summary": "Snipe-IT: FMCS tenant isolation bypass for company-less users — regression of GHSA-jqgw-vpjc-86fc via Company::isCurrentUserHasAccess()",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "snipe/snipe-it",
+      "published": "2026-12-12T00:23:21Z",
+      "url": "https://github.com/advisories/GHSA-8hq6-r8cw-gqwh",
+      "fixed": [
+        "8.8.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-hmvv-g278-4x95",
+      "cve": null,
+      "summary": "Convex-dev/auth: Account takeover via verification-code brute force",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@convex-dev/auth",
+      "published": "2026-12-12T00:16:36Z",
+      "url": "https://github.com/advisories/GHSA-hmvv-g278-4x95",
+      "fixed": [
+        "0.0.98"
+      ]
+    },
+    {
+      "ghsa": "GHSA-xv5j-cwgj-22r4",
+      "cve": "CVE-2026-95858",
+      "summary": "CircleCI MCP Server: Remote transport serves to unauthenticated non-browser clients when request auth is disabled (Host/Origin bypass)",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@circleci/mcp-server-circleci",
+      "published": "2026-12-11T22:26:20Z",
+      "url": "https://github.com/advisories/GHSA-xv5j-cwgj-22r4",
+      "fixed": [
+        "0.19.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-28fh-3wp4-rx6v",
+      "cve": "CVE-2026-150441",
+      "summary": "MLflow has authorization bypass through writable mlflow.artifactLocation trace tag",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "mlflow-skinny",
+      "published": "2026-12-11T21:32:53Z",
+      "url": "https://github.com/advisories/GHSA-28fh-3wp4-rx6v",
+      "fixed": [
+        "3.18.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6552-jmpc-7cjf",
+      "cve": null,
+      "summary": "Duplicate Advisory: XML Signature Wrapping in WS-Security signature verification",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "zeep",
+      "published": "2026-12-11T21:32:52Z",
+      "url": "https://github.com/advisories/GHSA-6552-jmpc-7cjf",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-3mrm-rpjc-6xv3",
+      "cve": null,
+      "summary": "Duplicate Advisory:  pypdf allows excessive memory use through crafted CMap entries",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "pypdf",
+      "published": "2026-12-11T21:32:39Z",
+      "url": "https://github.com/advisories/GHSA-3mrm-rpjc-6xv3",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-xwg7-7579-vg67",
+      "cve": "CVE-2026-85276",
+      "summary": "Braintrust: LiteLLM instrumentation may record provider credentials in Braintrust trace metadata",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "braintrust",
+      "published": "2026-12-11T00:36:09Z",
+      "url": "https://github.com/advisories/GHSA-xwg7-7579-vg67",
+      "fixed": [
+        "0.28.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f5rx-pv38-28f9",
+      "cve": "CVE-2026-63185",
+      "summary": "Bracex: Denial of Service via Exponential-Time Backtracking on Unbalanced Braces",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "bracex",
+      "published": "2026-12-11T00:33:22Z",
+      "url": "https://github.com/advisories/GHSA-f5rx-pv38-28f9",
+      "fixed": [
+        "3.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-q3p5-v4g2-85hm",
+      "cve": "CVE-2026-62981",
+      "summary": "Bracex: Denial of Service via Omission of Empty Comma-Slot Counting",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "bracex",
+      "published": "2026-12-11T00:29:07Z",
+      "url": "https://github.com/advisories/GHSA-q3p5-v4g2-85hm",
+      "fixed": [
+        "2.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-88pj-cgpg-492r",
+      "cve": "CVE-2026-62980",
+      "summary": "Bracex: Denial of Service via Uncontrolled Recursion When Gathering Literals",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "bracex",
+      "published": "2026-12-11T00:28:31Z",
+      "url": "https://github.com/advisories/GHSA-88pj-cgpg-492r",
+      "fixed": [
+        "2.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-c84m-p8px-4wpx",
+      "cve": "CVE-2026-77402",
+      "summary": "Spiral Framework: Session id path traversal in spiral/session leading to arbitrary file write",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "spiral/framework",
+      "published": "2026-12-11T00:27:41Z",
+      "url": "https://github.com/advisories/GHSA-c84m-p8px-4wpx",
+      "fixed": [
+        "3.13.1",
+        "3.17.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-gxwc-9pfr-x84p",
+      "cve": "CVE-2026-111186",
+      "summary": "orjson: Heap buffer overflow in orjson.dumps() when serializing strings followed by numbers",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "orjson",
+      "published": "2026-12-10T15:32:42Z",
+      "url": "https://github.com/advisories/GHSA-gxwc-9pfr-x84p",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-8w9h-qcf8-jg86",
+      "cve": "CVE-2026-111182",
+      "summary": "orjson can reuse the wrong JSON object key after a hash collision",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "orjson",
+      "published": "2026-12-10T15:32:41Z",
+      "url": "https://github.com/advisories/GHSA-8w9h-qcf8-jg86",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-jhx3-h4jg-xvj3",
+      "cve": null,
+      "summary": "Duplicate Advisory: numcodecs: Arbitrary code execution when decoding data with the Pickle codec",
+      "severity": "high",
+      "ecosystem": "PyPI",
+      "package": "numcodecs",
+      "published": "2026-12-10T03:31:14Z",
+      "url": "https://github.com/advisories/GHSA-jhx3-h4jg-xvj3",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-7h2h-f5h3-mjg5",
+      "cve": "CVE-2026-129311",
+      "summary": "Enclave: Sandbox escape through host-realm functions behind the membrane in @enclave-vm/core",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@enclave-vm/core",
+      "published": "2026-12-09T22:54:18Z",
+      "url": "https://github.com/advisories/GHSA-7h2h-f5h3-mjg5",
+      "fixed": [
+        "2.19.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-m9x7-h9px-p447",
+      "cve": "CVE-2026-95856",
+      "summary": "CircleCI MCP Server: Unauthenticated command injection in run_evaluation_tests leads to RCE in the CircleCI runner",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@circleci/mcp-server-circleci",
+      "published": "2026-12-09T22:41:41Z",
+      "url": "https://github.com/advisories/GHSA-m9x7-h9px-p447",
+      "fixed": [
+        "0.16.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-jwj7-74jh-p5c4",
+      "cve": "CVE-2026-95855",
+      "summary": "CircleCI MCP Server: DNS rebinding allows invocation of MCP tools using the server-held PAT",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@circleci/mcp-server-circleci",
+      "published": "2026-12-09T22:41:15Z",
+      "url": "https://github.com/advisories/GHSA-jwj7-74jh-p5c4",
+      "fixed": [
+        "0.17.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-r2vf-x7cg-3g52",
+      "cve": "CVE-2026-103934",
+      "summary": "Enclave: Protection Mechanism Failure in @enclave-vm/core",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "@enclave-vm/core",
+      "published": "2026-12-09T19:38:10Z",
+      "url": "https://github.com/advisories/GHSA-r2vf-x7cg-3g52",
+      "fixed": [
+        "2.15.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6mpw-63xj-mghh",
+      "cve": "CVE-2026-85283",
+      "summary": "Enclave: Sandbox Escape - return-value sanitizer leaks host callback via Proxy .map()",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "enclave-vm",
+      "published": "2026-12-09T19:28:04Z",
+      "url": "https://github.com/advisories/GHSA-6mpw-63xj-mghh",
+      "fixed": [
+        "2.15.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-grmc-r8vw-226r",
+      "cve": "CVE-2026-85282",
+      "summary": "Enclave: Sandbox Escape - callTool().then() leaks unwrapped host Promise",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "enclave-vm",
+      "published": "2026-12-09T19:27:28Z",
+      "url": "https://github.com/advisories/GHSA-grmc-r8vw-226r",
+      "fixed": [
+        "2.15.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-qmhq-mh7j-xr7c",
+      "cve": "CVE-2026-126837",
+      "summary": "MongoDB Node.js driver SRV validation can redirect database traffic outside the expected domain",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "mongodb",
+      "published": "2026-12-08T23:20:41Z",
+      "url": "https://github.com/advisories/GHSA-qmhq-mh7j-xr7c",
+      "fixed": [
+        "7.8.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-68x5-h4fj-7x4j",
+      "cve": "CVE-2026-97388",
+      "summary": "Syliud PayPal Plugin: Access token leak and SSRF via unauthenticated PayPal refund webhook",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "sylius/paypal-plugin",
+      "published": "2026-12-08T21:19:35Z",
+      "url": "https://github.com/advisories/GHSA-68x5-h4fj-7x4j",
+      "fixed": [
+        "1.7.9",
+        "2.0.11"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x24x-6cph-g679",
+      "cve": "CVE-2026-120506",
+      "summary": "orjson: compact serializer can write past the output buffer when closing nested arrays",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "orjson",
+      "published": "2026-12-08T18:33:23Z",
+      "url": "https://github.com/advisories/GHSA-x24x-6cph-g679",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-385w-h9pq-mg7q",
+      "cve": null,
+      "summary": "Duplicate Advisory: pnpm v12 global-virtual-store escape: dependency manifest version path traversal writes files outside the store",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "pnpm",
+      "published": "2026-12-06T03:33:23Z",
+      "url": "https://github.com/advisories/GHSA-385w-h9pq-mg7q",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-c25c-x5r7-2v5m",
+      "cve": "CVE-2026-142610",
+      "summary": "Laravel: Numeric validation can exhaust resources via extreme exponent input",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "laravel/framework",
+      "published": "2026-12-04T00:07:19Z",
+      "url": "https://github.com/advisories/GHSA-c25c-x5r7-2v5m",
+      "fixed": [
+        "12.74.0",
+        "13.44.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8f3c-h6mw-83ch",
+      "cve": "CVE-2026-88991",
+      "summary": "silverstripe/userforms allows server-side template injection in email subjects",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "silverstripe/userforms",
+      "published": "2026-12-03T17:41:03Z",
+      "url": "https://github.com/advisories/GHSA-8f3c-h6mw-83ch",
+      "fixed": [
+        "6.4.10",
+        "7.1.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-32cf-mp5x-gv7j",
+      "cve": "CVE-2026-88990",
+      "summary": "symbiote/silverstripe-advancedworkflow allows server-side code execution through Notify Users email templates",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "symbiote/silverstripe-advancedworkflow",
+      "published": "2026-12-03T17:32:34Z",
+      "url": "https://github.com/advisories/GHSA-32cf-mp5x-gv7j",
+      "fixed": [
+        "6.4.6",
+        "7.2.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-v7c9-gjc9-fv7g",
+      "cve": "CVE-2026-69180",
+      "summary": "TastyIgniter: Forged Webhook Payload Leads to Order Fraud Without Payment",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "tastyigniter/ti-ext-payregister",
+      "published": "2026-12-03T00:38:15Z",
+      "url": "https://github.com/advisories/GHSA-v7c9-gjc9-fv7g",
+      "fixed": [
+        "4.1.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8h64-cpq2-9h2g",
+      "cve": "CVE-2026-142612",
+      "summary": "Laravel: Denial of service via crafted JSON request body",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "laravel/framework",
+      "published": "2026-12-03T00:09:18Z",
+      "url": "https://github.com/advisories/GHSA-8h64-cpq2-9h2g",
+      "fixed": [
+        "12.74.0",
+        "13.38.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8jw7-8qw5-gqr3",
+      "cve": "CVE-2026-85400",
+      "summary": "TYPO3 CMS Lowlevel permits unauthorized configuration changes through Scheduler",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "typo3/cms-lowlevel",
+      "published": "2026-12-02T21:21:36Z",
+      "url": "https://github.com/advisories/GHSA-8jw7-8qw5-gqr3",
+      "fixed": [
+        "14.3.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-c7wh-8726-4mmj",
+      "cve": "CVE-2026-132092",
+      "summary": "Django vulnerable to SQL injection in range and in lookups involving percent signs",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "Django",
+      "published": "2026-12-02T15:32:18Z",
+      "url": "https://github.com/advisories/GHSA-c7wh-8726-4mmj",
+      "fixed": [
+        "5.2.20",
+        "6.0.11",
+        "6.1.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-5w3m-mfwg-9f8r",
+      "cve": "CVE-2026-118513",
+      "summary": "Symfony: X509Authenticator and X509AuthenticationListener Read Escaped RFC 2253 Commas and Bare Slashes Inside a DN Value as RDN Boundaries",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "symfony/security-http",
+      "published": "2026-12-01T21:28:47Z",
+      "url": "https://github.com/advisories/GHSA-5w3m-mfwg-9f8r",
+      "fixed": [
+        "5.4.56",
+        "6.4.50",
+        "7.4.23",
+        "8.1.11"
+      ]
+    },
+    {
+      "ghsa": "GHSA-gq53-v8w2-gjhj",
+      "cve": "CVE-2026-121971",
+      "summary": "Symfony: ScopingHttpClient Sends the Credentials of Its Default Scope to Other Origins Through Network-Path References",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "symfony/http-client",
+      "published": "2026-12-01T21:25:28Z",
+      "url": "https://github.com/advisories/GHSA-gq53-v8w2-gjhj",
+      "fixed": [
+        "5.4.56",
+        "6.4.50",
+        "7.4.23",
+        "8.1.11"
+      ]
+    },
+    {
+      "ghsa": "GHSA-h38r-xrmh-cwhr",
+      "cve": "CVE-2026-118515",
+      "summary": "Symfony: The Serializer Builds UploadedFile Objects From Request Data, Letting a Client Point an Upload at Any Server File",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "symfony/serializer",
+      "published": "2026-12-01T21:17:23Z",
+      "url": "https://github.com/advisories/GHSA-h38r-xrmh-cwhr",
+      "fixed": [
+        "5.4.56",
+        "6.4.50",
+        "7.4.23",
+        "8.1.11"
+      ]
+    },
+    {
+      "ghsa": "GHSA-v36f-rjg3-3v46",
+      "cve": "CVE-2026-140004",
+      "summary": "websocket-driver: Message corruption and denial of service triggered by crafted client message",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "websocket-driver",
+      "published": "2026-12-01T18:20:33Z",
+      "url": "https://github.com/advisories/GHSA-v36f-rjg3-3v46",
+      "fixed": [
+        "0.8.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-ghv9-86vm-4v8m",
+      "cve": "CVE-2026-137199",
+      "summary": "cross-spawn: Command injection on Windows when spawning batch files",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "cross-spawn",
+      "published": "2026-12-01T02:58:48Z",
+      "url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m",
+      "fixed": [
+        "6.0.7",
+        "7.1.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-3r7g-mq96-7hhc",
+      "cve": "CVE-2026-134019",
+      "summary": "PyTables: Remote code execution via auto-unpickled HDF5 attributes",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "tables",
+      "published": "2026-11-30T21:47:58Z",
+      "url": "https://github.com/advisories/GHSA-3r7g-mq96-7hhc",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-p7cw-whjw-crcm",
+      "cve": "CVE-2026-94598",
+      "summary": "NukeViet CMS: Stored XSS via internal marker injection in iframe srcdoc sanitization",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T21:09:47Z",
+      "url": "https://github.com/advisories/GHSA-p7cw-whjw-crcm",
+      "fixed": [
+        "4.5.12"
+      ]
+    },
+    {
+      "ghsa": "GHSA-2cvj-x8hg-6wcq",
+      "cve": "CVE-2026-94597",
+      "summary": "NukeViet CMS: Remote Code Execution via image-upload bypass chain (PHP short-tag detection bypass + double-extension filename)",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T21:05:01Z",
+      "url": "https://github.com/advisories/GHSA-2cvj-x8hg-6wcq",
+      "fixed": [
+        "4.5.12"
+      ]
+    },
+    {
+      "ghsa": "GHSA-cp55-wmv6-wxpp",
+      "cve": "CVE-2026-94567",
+      "summary": "NukeViet CMS: Stored XSS via internal DTD entities in SVG uploads",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T21:03:40Z",
+      "url": "https://github.com/advisories/GHSA-cp55-wmv6-wxpp",
+      "fixed": [
+        "4.5.12"
+      ]
+    },
+    {
+      "ghsa": "GHSA-46f8-hgf3-9p6m",
+      "cve": "CVE-2026-134023",
+      "summary": "TastyIgniter: Password reset code comparison is not constant-time (timing side-channel)",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "tastyigniter/ti-ext-user",
+      "published": "2026-11-30T20:55:51Z",
+      "url": "https://github.com/advisories/GHSA-46f8-hgf3-9p6m",
+      "fixed": [
+        "4.2.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-whc7-2g23-hfwj",
+      "cve": "CVE-2026-134021",
+      "summary": "TastyIgniter: Mollie payment confirmation does not verify payment-to-order binding or amount, allowing order status forgery",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "tastyigniter/ti-ext-payregister",
+      "published": "2026-11-30T20:48:51Z",
+      "url": "https://github.com/advisories/GHSA-whc7-2g23-hfwj",
+      "fixed": [
+        "4.3.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f8rf-rcrx-h6r9",
+      "cve": "CVE-2026-137189",
+      "summary": "Jupyter MCP Server: Host-header spoof bypasses the CVE-2026-77359/GHSA-9x8x-crjq-g64h fix",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "jupyter-mcp-server",
+      "published": "2026-11-30T20:39:44Z",
+      "url": "https://github.com/advisories/GHSA-f8rf-rcrx-h6r9",
+      "fixed": [
+        "2.1.3"
+      ]
+    },
+    {
+      "ghsa": "GHSA-7pv3-g7fw-7xhq",
+      "cve": "CVE-2026-94564",
+      "summary": "NukeViet CMS: Unauthenticated Stored XSS in the Contact Module via HTML Sanitizer Bypass",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T20:37:39Z",
+      "url": "https://github.com/advisories/GHSA-7pv3-g7fw-7xhq",
+      "fixed": [
+        "4.6.01"
+      ]
+    },
+    {
+      "ghsa": "GHSA-662q-v5rm-78gm",
+      "cve": "CVE-2026-94565",
+      "summary": "NukeViet CMS: Unauthenticated Stored XSS in the Contact Module",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T20:33:42Z",
+      "url": "https://github.com/advisories/GHSA-662q-v5rm-78gm",
+      "fixed": [
+        "4.6.01"
+      ]
+    },
+    {
+      "ghsa": "GHSA-hjxg-4v29-j33c",
+      "cve": "CVE-2026-94562",
+      "summary": "NukeViet CMS: Remote Code Execution via unrestricted custom field validation callback in the `users` module",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T20:32:58Z",
+      "url": "https://github.com/advisories/GHSA-hjxg-4v29-j33c",
+      "fixed": [
+        "4.6.01"
+      ]
+    },
+    {
+      "ghsa": "GHSA-8xch-674f-grqr",
+      "cve": "CVE-2026-94561",
+      "summary": "NukeViet: Pre-authentication SSRF via incomplete X-Forwarded-Host fix",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T20:30:45Z",
+      "url": "https://github.com/advisories/GHSA-8xch-674f-grqr",
+      "fixed": [
+        "4.6.01"
+      ]
+    },
+    {
+      "ghsa": "GHSA-9xfw-vx6g-wpmm",
+      "cve": "CVE-2026-61832",
+      "summary": "NukeViet CMS: PHP Object Injection to RCE in extension store via unverified HTTP response",
+      "severity": "high",
+      "ecosystem": "Packagist",
+      "package": "nukeviet/nukeviet",
+      "published": "2026-11-30T19:55:15Z",
+      "url": "https://github.com/advisories/GHSA-9xfw-vx6g-wpmm",
+      "fixed": [
+        "4.6.00"
+      ]
+    },
+    {
+      "ghsa": "GHSA-fx9j-5664-pqx4",
+      "cve": null,
+      "summary": "Duplicate Advisory: SQL injection in mysql2 under the server's NO_BACKSLASH_ESCAPES SQL mode",
+      "severity": "critical",
+      "ecosystem": "npm",
+      "package": "mysql2",
+      "published": "2026-11-30T18:32:20Z",
+      "url": "https://github.com/advisories/GHSA-fx9j-5664-pqx4",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-rxxp-22w8-2353",
+      "cve": "CVE-2026-132165",
+      "summary": "Drupal Core allows Exploiting Incorrectly Configured Access Control Security Levels",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "drupal/core",
+      "published": "2026-11-26T03:30:27Z",
+      "url": "https://github.com/advisories/GHSA-rxxp-22w8-2353",
+      "fixed": [
+        "10.6.22",
+        "11.3.22",
+        "11.4.13"
+      ]
+    },
+    {
+      "ghsa": "GHSA-7wwv-x6mc-pxqx",
+      "cve": "CVE-2026-69179",
+      "summary": "TastyIgniter allows Remote Code Execution (RCE) via Unrestricted file upload in Media Manager",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "tastyigniter/tastyigniter",
+      "published": "2026-11-25T22:24:36Z",
+      "url": "https://github.com/advisories/GHSA-7wwv-x6mc-pxqx",
+      "fixed": [
+        "4.3.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-743w-g9pf-8p94",
+      "cve": "CVE-2026-69178",
+      "summary": "TastyIgniter mail template editor allows remote code execution via server-side template injection",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "tastyigniter/tastyigniter",
+      "published": "2026-11-25T22:24:13Z",
+      "url": "https://github.com/advisories/GHSA-743w-g9pf-8p94",
+      "fixed": [
+        "4.3.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-9x8x-crjq-g64h",
+      "cve": "CVE-2026-77359",
+      "summary": "Jupyter MCP Server: Browser DNS rebinding can hijack the Jupyter backend through management routes",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "jupyter-mcp-server",
+      "published": "2026-11-20T00:12:51Z",
+      "url": "https://github.com/advisories/GHSA-9x8x-crjq-g64h",
+      "fixed": [
+        "1.0.3"
+      ]
+    },
+    {
+      "ghsa": "GHSA-p34x-fmph-9fjx",
+      "cve": "CVE-2026-77312",
+      "summary": "Flyto2 Core: Arbitrary file write via unguarded data.*/file.* modules (incomplete fix of CVE-2026-67429)",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "flyto-core",
+      "published": "2026-11-20T00:09:02Z",
+      "url": "https://github.com/advisories/GHSA-p34x-fmph-9fjx",
+      "fixed": [
+        "2.26.8"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x8q7-6c7m-52gw",
+      "cve": "CVE-2026-128138",
+      "summary": "NLTK incomplete fix: additional JVM/JAR sandbox bypass through unvalidated launcher tokens in java() command arguments",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "nltk",
+      "published": "2026-11-19T23:55:54Z",
+      "url": "https://github.com/advisories/GHSA-x8q7-6c7m-52gw",
+      "fixed": [
+        "3.10.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-q8v2-3j4h-xg2p",
+      "cve": "CVE-2026-63412",
+      "summary": "Jane: Instantiation RCE via query parameter name -> raw PHPDoc */ breakout (jane-php/open-api-3)",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "jane-php/open-api-3",
+      "published": "2026-11-19T16:18:45Z",
+      "url": "https://github.com/advisories/GHSA-q8v2-3j4h-xg2p",
+      "fixed": [
+        "7.12.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x9xr-53qx-9qcf",
+      "cve": "CVE-2026-63413",
+      "summary": "Jane: Instantiation RCE via header parameter name -> raw PHPDoc */ breakout (jane-php/open-api-3)",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "jane-php/open-api-3",
+      "published": "2026-11-19T16:12:22Z",
+      "url": "https://github.com/advisories/GHSA-x9xr-53qx-9qcf",
+      "fixed": [
+        "7.12.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-xwcw-j52r-34x4",
+      "cve": "CVE-2026-63411",
+      "summary": "Jane: Instantiation RCE via parameter description -> raw PHPDoc */ breakout (jane-php/open-api-3)",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "jane-php/open-api-3",
+      "published": "2026-11-19T16:12:11Z",
+      "url": "https://github.com/advisories/GHSA-xwcw-j52r-34x4",
+      "fixed": [
+        "7.12.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-gfv3-m769-5xm3",
+      "cve": "CVE-2026-53998",
+      "summary": "Phoenix: Format String Injection in applyChatTemplate",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "arize-phoenix",
+      "published": "2026-11-17T20:02:29Z",
+      "url": "https://github.com/advisories/GHSA-gfv3-m769-5xm3",
+      "fixed": [
+        "15.7.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-x585-4vv8-2mh2",
+      "cve": "CVE-2026-100397",
+      "summary": "Rucio: Unauthenticated administrator impersonation through SSH challenge tokens",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "rucio",
+      "published": "2026-11-13T01:09:54Z",
+      "url": "https://github.com/advisories/GHSA-x585-4vv8-2mh2",
+      "fixed": [
+        "35.9.1",
+        "38.6.1",
+        "40.4.2",
+        "41.1.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-62m9-f875-rqw6",
+      "cve": "CVE-2026-102894",
+      "summary": "GPUStack: SAML callback trusts an unverified SAMLResponse, allowing authentication bypass and account takeover",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "gpustack",
+      "published": "2026-11-10T15:57:15Z",
+      "url": "https://github.com/advisories/GHSA-62m9-f875-rqw6",
+      "fixed": [
+        "2.2.2"
+      ]
+    },
+    {
+      "ghsa": "GHSA-gj9m-f8ph-pmhr",
+      "cve": "CVE-2026-102895",
+      "summary": "GPUStack: Authentication bypass via trusted loopback source (reverse-proxy TCP peer or X-GPUStack-Real-IP header) grants unauthenticated admin",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "gpustack",
+      "published": "2026-11-09T22:15:27Z",
+      "url": "https://github.com/advisories/GHSA-gj9m-f8ph-pmhr",
+      "fixed": [
+        "2.2.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-p2mm-64f6-gmpp",
+      "cve": "CVE-2026-63471",
+      "summary": "fastapi-code-generator: Import-time RCE via route path -> unescaped @app.get('...') decorator",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "fastapi-code-generator",
+      "published": "2026-11-09T19:48:08Z",
+      "url": "https://github.com/advisories/GHSA-p2mm-64f6-gmpp",
+      "fixed": [
+        "0.8.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6xmv-cjr5-w3q8",
+      "cve": "CVE-2026-63469",
+      "summary": "fastapi-code-generator: Import-time RCE via response status-code key -> unescaped @app.get(..., responses={...}) dict",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "fastapi-code-generator",
+      "published": "2026-11-09T19:46:27Z",
+      "url": "https://github.com/advisories/GHSA-6xmv-cjr5-w3q8",
+      "fixed": [
+        "0.8.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-h667-4jj2-cgv4",
+      "cve": "CVE-2026-63470",
+      "summary": "fastapi-code-generator: Call-time RCE via operation summary -> unescaped route-handler docstring",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "fastapi-code-generator",
+      "published": "2026-11-09T18:50:00Z",
+      "url": "https://github.com/advisories/GHSA-h667-4jj2-cgv4",
+      "fixed": [
+        "0.8.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6jp4-8v48-cc5v",
+      "cve": "CVE-2026-117601",
+      "summary": "Electrum: Malicious server can replace a just-broadcast tx and try to trick user into RBF-ing it",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "electrum",
+      "published": "2026-10-28T21:23:44Z",
+      "url": "https://github.com/advisories/GHSA-6jp4-8v48-cc5v",
+      "fixed": [
+        "4.8.3"
+      ]
+    },
+    {
+      "ghsa": "GHSA-26p8-2jq9-3vq9",
+      "cve": "CVE-2026-116692",
+      "summary": "MLflow vulnerable to remote code execution on unauthenticated servers via third-party scorer deserialization importing caller-placed artifact modules",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "mlflow",
+      "published": "2026-10-27T21:26:32Z",
+      "url": "https://github.com/advisories/GHSA-26p8-2jq9-3vq9",
+      "fixed": [
+        "3.17.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-6v38-4h7w-rj9h",
+      "cve": "CVE-2026-96760",
+      "summary": "Authlib: empty signatures validation in JWS JSON deserialization",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "authlib",
+      "published": "2026-10-27T14:50:18Z",
+      "url": "https://github.com/advisories/GHSA-6v38-4h7w-rj9h",
+      "fixed": [
+        "1.9.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-m4w4-3r8h-jw98",
+      "cve": "CVE-2026-35002",
+      "summary": "Agno: Arbitrary code execution via `eval()` on `field_type` in `FunctionCall`",
+      "severity": "critical",
+      "ecosystem": "PyPI",
+      "package": "agno",
+      "published": "2026-10-27T13:30:41Z",
+      "url": "https://github.com/advisories/GHSA-m4w4-3r8h-jw98",
+      "fixed": [
+        "2.3.24"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f9x3-7vq9-cph6",
+      "cve": "CVE-2026-114509",
+      "summary": "Laravel TokenGuard authentication bypass through non-string API credentials",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "laravel/framework",
+      "published": "2026-10-23T21:50:27Z",
+      "url": "https://github.com/advisories/GHSA-f9x3-7vq9-cph6",
+      "fixed": [
+        "10.50.4",
+        "11.56.1",
+        "12.68.0",
+        "13.27.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-628f-v4f6-p37r",
+      "cve": "CVE-2026-107845",
+      "summary": "Contao: Cross-site scripting in the comments bundle",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "contao/comments-bundle",
+      "published": "2026-10-09T20:53:50Z",
+      "url": "https://github.com/advisories/GHSA-628f-v4f6-p37r",
+      "fixed": [
+        "5.3.50",
+        "5.7.12"
+      ]
+    },
+    {
+      "ghsa": "GHSA-g7vj-c29h-3h5m",
+      "cve": "CVE-2026-92161",
+      "summary": "FriendsOfFlarum OAuth: Unauthenticated account takeover via unverified email trust in Discord OAuth provider",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "fof/oauth",
+      "published": "2026-09-25T15:55:07Z",
+      "url": "https://github.com/advisories/GHSA-g7vj-c29h-3h5m",
+      "fixed": [
+        "1.7.4",
+        "2.0.0-beta.4"
+      ]
+    },
+    {
+      "ghsa": "GHSA-f8wv-xp27-6gq7",
+      "cve": "CVE-2026-75827",
+      "summary": "Grav: Blueprint dynamic-data bare-function branch is denylist-gated and omits error_log, giving arbitrary file write",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "getgrav/grav",
+      "published": "2026-09-17T20:44:16Z",
+      "url": "https://github.com/advisories/GHSA-f8wv-xp27-6gq7",
+      "fixed": [
+        "2.0.15"
+      ]
+    },
+    {
+      "ghsa": "GHSA-vfmf-q6x9-cw96",
+      "cve": "CVE-2026-75828",
+      "summary": "Grav: detectXss() misses an event-handler attribute after an unpaired quote in an unquoted attribute value, giving stored XSS",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "getgrav/grav",
+      "published": "2026-09-17T20:43:43Z",
+      "url": "https://github.com/advisories/GHSA-vfmf-q6x9-cw96",
+      "fixed": [
+        "2.0.15"
+      ]
+    },
+    {
+      "ghsa": "GHSA-vjqc-q4mp-2rvf",
+      "cve": "CVE-2026-79752",
+      "summary": "CakePHP: Multiple methods in FunctionsBuilder vulnerable to SQL injection",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "cakephp/database",
+      "published": "2026-09-17T20:28:14Z",
+      "url": "https://github.com/advisories/GHSA-vjqc-q4mp-2rvf",
+      "fixed": [
+        "4.5.12",
+        "4.6.5",
+        "5.1.9",
+        "5.2.14",
+        "5.3.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-g4c3-4g96-6g4m",
+      "cve": "CVE-2026-45140",
+      "summary": "Chamilo LMS CStudio upload flow allows unauthenticated remote code execution",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "chamilo/chamilo-lms",
+      "published": "2026-09-17T20:23:39Z",
+      "url": "https://github.com/advisories/GHSA-g4c3-4g96-6g4m",
+      "fixed": [
+        "2.0.1"
+      ]
+    },
+    {
+      "ghsa": "GHSA-w6f5-v2h6-g786",
+      "cve": "CVE-2026-84372",
+      "summary": "Predis: Redis command injection and denial of service via CRLF smuggling in pipelined commands on aggregate connections",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "predis/predis",
+      "published": "2026-09-08T20:57:50Z",
+      "url": "https://github.com/advisories/GHSA-w6f5-v2h6-g786",
+      "fixed": [
+        "3.3.0"
+      ]
+    },
+    {
+      "ghsa": "GHSA-fxf7-vhh8-7vpq",
+      "cve": "CVE-2026-77635",
+      "summary": "CakePHP: FunctionsBuilder::jsonValue() vulerable to SQL injection with PostgresDriver",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "cakephp/cakephp",
+      "published": "2026-09-08T20:56:41Z",
+      "url": "https://github.com/advisories/GHSA-fxf7-vhh8-7vpq",
+      "fixed": [
+        "5.1.10",
+        "5.2.15",
+        "5.3.7"
+      ]
+    },
+    {
+      "ghsa": "GHSA-fj37-xm58-mf28",
+      "cve": "CVE-2026-75650",
+      "summary": "Magento Open Source has a template injection vulnerability that allows unauthenticated remote code execution",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "magento/community-edition",
+      "published": "2026-09-07T21:30:22Z",
+      "url": "https://github.com/advisories/GHSA-fj37-xm58-mf28",
+      "fixed": []
+    },
+    {
+      "ghsa": "GHSA-9x44-4gxf-8c25",
+      "cve": "CVE-2026-55634",
+      "summary": "Pimcore Vulnerable to Remote Code Execution via DataObject Class-Definition Field Name",
+      "severity": "critical",
+      "ecosystem": "Packagist",
+      "package": "pimcore/pimcore",
+      "published": "2026-08-28T19:17:42Z",
+      "url": "https://github.com/advisories/GHSA-9x44-4gxf-8c25",
+      "fixed": [
+        "12.3.10",
+        "2026.1.6"
+      ]
+    }
+  ]
+}

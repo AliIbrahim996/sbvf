@@ -30,6 +30,17 @@ rm -f "$OUT/demo/sbvf.zip"            # never ship a stale local zip
 echo "==> bundling the static engine -> _site/demo/sbvf.zip"
 "$PY" "$ROOT/scripts/zip_engine.py" "$OUT/demo/sbvf.zip"
 
+# Refresh the public advisory board's snapshot at DEPLOY time so the page itself
+# never calls an external host. A failure (offline / rate-limited) is non-fatal:
+# the committed site/data/advisories.json was already staged and is kept as-is.
+echo "==> refreshing advisory snapshot -> _site/data/advisories.json"
+if "$PY" "$ROOT/scripts/fetch_advisories.py" "$OUT/data/advisories.json"; then
+  :
+else
+  echo "    (advisory fetch failed; keeping the committed snapshot)"
+  echo "::warning::advisory fetch failed; serving the committed site/data/advisories.json snapshot"
+fi
+
 echo "==> vendoring Pyodide ${PYODIDE_VER} (pinned + verified)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
