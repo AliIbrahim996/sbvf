@@ -11,6 +11,16 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **Public advisory board on the Provenra site** (`site/advisories.html`): a
+  browsable board of recent **high/critical** advisories for the ecosystems SBVF
+  scans — **PyPI, npm, Packagist** — each with its GHSA/CVE ids, published date and
+  whether a fix exists, filterable by ecosystem/severity and searchable. No scan
+  needed. The data is a snapshot fetched from the GitHub Advisory Database **at
+  deploy time** (`scripts/fetch_advisories.py`, run by `build-site.sh`), so the page
+  only ever loads JSON from our own origin — it makes no external request at
+  runtime. A committed `site/data/advisories.json` is the fallback served when the
+  deploy-time fetch is skipped or unavailable. Linked from the site nav.
+
 - **Per-scan dependency advisories in the dashboard**: the `frontend/` scanner and
   history pages now surface published CVEs affecting a project's pinned
   dependencies. Tick **Known-CVE dependency scan (OSV)** before a scan and the

@@ -12,8 +12,17 @@ The public marketing page — branded **Provenra** ("don't just detect, prove it
 powered by the SBVF engine — is a self-contained static site in [`site/`](site/)
 (no build step, no dependencies). It deploys to GitHub Pages from
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main`
-that touches `site/`. Enable Pages once under **Settings → Pages → Source: GitHub
-Actions** for the first deploy to publish.
+that touches `site/` (and daily, to refresh advisories — see below). Enable Pages
+once under **Settings → Pages → Source: GitHub Actions** for the first deploy to
+publish.
+
+The site also hosts a public **[security advisory board](site/advisories.html)**: a
+browsable list of recent high/critical advisories for the ecosystems SBVF scans
+(PyPI, npm, Packagist) with fix status, no scan required. Its data is a snapshot
+fetched from the GitHub Advisory Database **at deploy time**
+([`scripts/fetch_advisories.py`](scripts/fetch_advisories.py)), so the page itself
+never calls an external host; a committed `site/data/advisories.json` is the
+fallback when the fetch is unavailable.
 
 ## Web dashboard
 

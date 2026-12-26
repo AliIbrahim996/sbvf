@@ -22,7 +22,12 @@ on:
       - "sbvf/**"
       - "scripts/build-site.sh"
       - "scripts/zip_engine.py"
+      - "scripts/fetch_advisories.py"
       - ".github/workflows/pages.yml"
+  # Redeploy daily so the public advisory board's snapshot stays current even when
+  # no code changes (the `pages` concurrency group collapses overlapping runs).
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -46,8 +51,12 @@ jobs:
         with:
           python-version: "3.12"
       - uses: actions/configure-pages@v5
-      - name: Build the site (engine zip + vendored Pyodide)
+      - name: Build the site (engine zip + vendored Pyodide + advisory snapshot)
         run: bash scripts/build-site.sh
+        env:
+          # Lets fetch_advisories.py query the GitHub Advisory DB without hitting
+          # the low unauthenticated rate limit; the build still succeeds without it.
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
