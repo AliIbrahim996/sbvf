@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-26
+
 ### Added
 
 - **Slopsquat / hallucinated-dependency detection** (`--slopsquat`, opt-in
@@ -250,7 +252,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.4.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.5.0...HEAD
+[1.5.0]: https://github.com/AliIbrahim996/sbvf/compare/1.4.0...1.5.0
 [1.4.0]: https://github.com/AliIbrahim996/sbvf/compare/1.3.0...1.4.0
 [1.3.0]: https://github.com/AliIbrahim996/sbvf/compare/1.2.0...1.3.0
 [1.2.0]: https://github.com/AliIbrahim996/sbvf/compare/1.1.0...1.2.0
