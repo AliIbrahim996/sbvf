@@ -9,6 +9,28 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Per-scan dependency advisories in the dashboard**: the `frontend/` scanner and
+  history pages now surface published CVEs affecting a project's pinned
+  dependencies. Tick **Known-CVE dependency scan (OSV)** before a scan and the
+  backend folds an [OSV.dev](https://osv.dev) lookup into the run (same engine as
+  `scan_code --osv`; opt-in, only `{ecosystem, name, version}` is sent). A
+  **Dependency advisories** panel groups advisories by package, orders them
+  worst-severity first, and shows each advisory's GHSA/CVE ids, the version it is
+  *fixed in*, and whether the package is actually imported. The scan-level OSV
+  report and each advisory are persisted (new `osv` columns on `scans` and
+  `findings`), so an opened history entry shows the same panel. A lookup failure is
+  recorded distinctly and never masquerades as "no advisories". The lightweight
+  `ui/index.html` page does not render this panel.
+
+### Changed
+
+- Dropped "academic use" / "research prototype" wording from the user-facing
+  surfaces — the dashboard page footers, the generated PDF report footer, and the
+  README intro and ethics note — in favour of neutral product framing. (Disclaimers
+  inside the bundled intentionally-vulnerable testbed apps are unchanged.)
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

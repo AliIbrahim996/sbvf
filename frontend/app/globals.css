@@ -326,6 +326,29 @@ a.btn { text-decoration: none; }
 .sev-high, .sev-critical { background: var(--crit-soft); color: var(--crit); }
 .sev-medium { background: var(--med-soft); color: var(--med); }
 .sev-low { background: var(--low-soft); color: var(--low); }
+.sev-unknown { background: var(--surface-2); color: var(--muted); }
+
+.osv-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+  cursor: pointer; user-select: none; white-space: nowrap; }
+.osv-toggle input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+
+/* ---- Dependency advisories (Phase 3: per-scan known-CVE view) ---- */
+.advisories { display: flex; flex-direction: column; gap: 12px; }
+.adv-group { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.adv-pkg { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.adv-name { font-family: var(--font-mono-stack); font-size: 13px; font-weight: 650; }
+.adv-pkg .reach-yes { color: var(--crit); }
+.adv-pkg .reach-no { color: var(--muted); }
+.adv-list { list-style: none; margin: 0; padding: 0; }
+.adv-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; }
+.adv-row + .adv-row { border-top: 1px solid var(--line); }
+.adv-id { font-family: var(--font-mono-stack); font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.adv-id:hover { text-decoration: underline; }
+.adv-cve { font-family: var(--font-mono-stack); font-size: 12px; color: var(--muted); }
+.adv-fix { font-size: 12px; font-weight: 600; }
+.adv-fix.has-fix { color: var(--low); }
+.adv-fix.no-fix { color: var(--muted); }
 .ftitle { font-weight: 650; font-size: 15px; letter-spacing: -.01em; min-width: 0; }
 .ftitle .cwe { color: var(--faint); font-weight: 500; font-size: 12px; margin-left: 9px; font-family: var(--font-mono-stack); }
 .floc { color: var(--muted); font-family: var(--font-mono-stack); font-size: 12px; }

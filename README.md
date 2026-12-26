@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/AliIbrahim996/sbvf/actions/workflows/ci.yml/badge.svg)](https://github.com/AliIbrahim996/sbvf/actions/workflows/ci.yml)
 
-Master's research prototype: a **search-based** framework that compares a Genetic
+A **search-based** application-security framework that compares a Genetic
 Algorithm (GA), Cuckoo Search (CS) and Random Search (RS) for detecting **XSS**,
 **SQL Injection** and **Clickjacking** vulnerabilities in local web applications.
 
@@ -22,6 +22,15 @@ landing page, a live scanner that streams every analysis step, finding cards tha
 explain *how it got in*, *business impact* and *how to close it*, and a one-click
 PDF report. Light and dark themes.
 
+Tick **Known-CVE dependency scan (OSV)** before scanning to also look the project's
+pinned dependencies up against [OSV.dev](https://osv.dev) (opt-in; only
+`{ecosystem, name, version}` leaves your machine). Matching advisories appear in a
+**Dependency advisories** panel — grouped by package, ordered worst-severity first,
+each with its GHSA/CVE ids, the version it is *fixed in*, and whether the package is
+actually imported — and persist with the scan, so an opened history entry shows them
+too. (The lightweight checkout-run page at `ui/index.html` does not render this
+panel; use the `frontend/` dashboard or `scan_code --osv`.)
+
 | Landing | Live scanner | Finding detail |
 | --- | --- | --- |
 | ![Landing page](assets/screenshots/landing.jpg) | ![Live scanner](assets/screenshots/dashboard.jpg) | ![Finding detail](assets/screenshots/finding.jpg) |
@@ -33,7 +42,7 @@ API on `:8080`), or in dev with `python -m ui.server` and `npm run dev` in `fron
 
 All targets run on `127.0.0.1`. The framework **refuses non-local hosts** unless
 `allow_remote=True` is passed explicitly for a target you are authorized to test.
-The bundled apps are intentionally vulnerable and are for academic use only.
+The bundled apps are intentionally vulnerable and are for testing and training only.
 
 ## Requirements
 

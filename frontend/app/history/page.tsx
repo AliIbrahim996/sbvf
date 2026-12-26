@@ -148,7 +148,7 @@ export default function HistoryPage() {
       )}
       </AuthGate>
 
-      <footer>SBVF research prototype · all targets run on 127.0.0.1 · for academic use only</footer>
+      <footer>SBVF · all targets run on 127.0.0.1 · your code stays on your machine</footer>
     </div>
   );
 }

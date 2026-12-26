@@ -28,6 +28,35 @@ export interface Finding {
   exposure?: string[];
   action?: string;
   dynamic?: DynamicConfirmation;
+  osv?: OsvAdvisory;          // only on vulnerable_dependency findings
+}
+
+/** OSV advisory detail attached to a `vulnerable_dependency` finding (sbvf/sast/osv.py).
+ *  `severity` is the advisory's own tier (not the finding's class-default severity);
+ *  `fixed` lists the published fixed versions; `reachable` is true/false/null. */
+export interface OsvAdvisory {
+  id: string;                 // primary advisory id (GHSA-…, PYSEC-…, …)
+  cve: string;                // CVE alias, or ""
+  aliases: string[];
+  severity: string;           // "critical" | "high" | "medium" | "low" | ""
+  severity_label: string;     // human label (e.g. a CVSS score or ecosystem tier)
+  fixed: string[];            // published fixed versions ([] = none published)
+  reachable: boolean | null;  // imported by the code? (null = not analyzed)
+  ecosystem: string;
+  package: string;
+  version: string;
+  dev: boolean;
+}
+
+/** Scan-level OSV lookup report (sbvf/sast/osv.py `scan_lockfiles`). Present only
+ *  when the known-CVE check ran; `error` set when the lookup itself failed. */
+export interface OsvReport {
+  queried: number;
+  lockfiles: string[];
+  dependencies?: number;
+  advisories?: number;
+  truncated?: boolean;
+  error?: string;
 }
 
 /** Result of live-confirming a finding against a running app (optional). */
@@ -71,6 +100,7 @@ export interface ScanResult {
   files_scanned: number;
   findings: Finding[];
   counts: { by_vuln: Record<string, number>; by_severity: Record<string, number> };
+  osv?: OsvReport;            // scan-level known-CVE lookup report, when requested
 }
 
 export interface ScanStep {
