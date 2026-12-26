@@ -1,0 +1,472 @@
+"""Opt-in slopsquat / hallucinated-dependency detection (OWASP 2025 A03).
+
+AI coding assistants routinely invent plausible-looking package names, and
+attackers register those names to catch the hallucination (and ordinary typos) —
+"slopsquatting". This module reads a project's **declared** dependency manifests
+(``package.json``, ``requirements*.txt``) and checks each public package name
+against its registry:
+
+* ``hallucinated_dependency`` (CWE-1357, high): the exact name returns **404** on
+  the public registry — it does not exist, so the manifest points at an open
+  supply-chain slot. Only a definitive 404 counts; a timeout / 5xx / connection
+  error is recorded as *unknown* and never reported as a finding.
+* ``suspicious_dependency`` (CWE-1357, medium): the name exists, was **first
+  published recently** (within ~90 days), and is **one character away** from a
+  bundled popular-package name (and is not itself on that list) — the signature of
+  a typosquat. Heuristic, so it is rated medium and never fails the exit gate.
+
+Design constraints (deliberate):
+
+* **Declared names only**, never source imports: an import name is not a package
+  name (``yaml`` -> PyPI ``PyYAML``), and importing would leak internal module
+  names off the machine.
+* **Only public coordinates leave the host**: the bare, normalized package name is
+  sent to ``pypi.org`` / ``registry.npmjs.org`` and nothing else. Scoped npm names
+  (``@scope/pkg``), VCS/URL/file/workspace specs, and any ``requirements`` file
+  that configures a non-public index (``--index-url`` / ``--extra-index-url``) are
+  **skipped, never queried**.
+* A name already present in a committed **lockfile** resolved at install time, so
+  it exists — those are skipped (not re-queried).
+
+The registry fetch and the clock are **injected** (``fetch`` / ``now``) so tests
+run fully offline and the recency window is deterministic. Stdlib only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .model import Step
+from .osv import parse_package_lock, parse_poetry_lock
+from .supply_chain import _find_line, iter_manifests
+
+_UA = "sbvf-slopsquat/1.0"          # generic client name; never the operator's identity
+_RECENT_DAYS = 90                   # "recently first published" window for a typosquat
+_MIN_NAME_LEN = 5                   # below this, distance-1 neighbours are noise (six, ...)
+_DATA = os.path.join(os.path.dirname(__file__), "data")
+
+# npm alias spec: "npm:real-name@^1.2.3" -> the real registry package is real-name.
+_NPM_ALIAS = re.compile(r"^npm:((?:@[^/]+/)?[^@]+)(?:@.*)?$")
+# requirement line -> leading package name (before any version op / extras / marker).
+_REQ_NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)")
+# a requirements line that is a bare option / include / editable / hash.
+_REQ_OPTION = re.compile(r"^-")
+# a non-registry spec we must not treat as a public name.
+_NONREGISTRY = ("://", "git+", "git:", "file:", "link:", "workspace:", "github:",
+                "http:", "https:", "ssh:", "portal:", "patch:")
+
+
+# --------------------------------------------------------------------------- #
+# Name normalization
+# --------------------------------------------------------------------------- #
+def normalize_pypi(name: str) -> str:
+    """PEP 503 normalized name (lowercase, runs of -_. collapsed to a single -)."""
+    return re.sub(r"[-_.]+", "-", name).strip().lower()
+
+
+def normalize_npm(name: str) -> str:
+    return name.strip().lower()
+
+
+# --------------------------------------------------------------------------- #
+# Declared dependency extraction (names only; registry ecosystems only)
+# --------------------------------------------------------------------------- #
+@dataclass
+class Declared:
+    ecosystem: str                 # "PyPI" | "npm"
+    name: str                      # raw declared (or alias-resolved) name
+    norm: str                      # normalized name used for queries / comparison
+    file: str                      # manifest path, relative to the scanned root
+    line: int = 1
+
+
+_JSON_DEP_KEYS = ("dependencies", "devDependencies", "peerDependencies",
+                  "optionalDependencies")
+
+
+def _is_registry_npm_spec(spec: str) -> bool:
+    """A npm spec that resolves from the public registry (a semver range / tag)."""
+    s = spec.strip().lower()
+    if not s:
+        return True                 # "" behaves like "*": still a registry name
+    if any(tok in s for tok in _NONREGISTRY):
+        return False
+    if s.startswith((".", "/", "~/")):   # local path
+        return False
+    # bare "user/repo" github shorthand (no scheme) -> not a registry name
+    if "/" in s and not s.startswith("@") and re.match(r"^[\w.-]+/[\w.-]+", s):
+        return False
+    return True
+
+
+def extract_package_json(rel: str, raw: str) -> List[Declared]:
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out: List[Declared] = []
+    seen: set = set()
+    used: set = set()
+    for key in _JSON_DEP_KEYS:
+        deps = data.get(key)
+        if not isinstance(deps, dict):
+            continue
+        for name, spec in deps.items():
+            if not isinstance(name, str) or not isinstance(spec, str):
+                continue
+            target = name
+            m = _NPM_ALIAS.match(spec.strip())
+            if m:                              # "foo": "npm:real@1" -> query real
+                target = m.group(1)
+            elif not _is_registry_npm_spec(spec):
+                continue                       # VCS / URL / file / workspace / github
+            if target.startswith("@"):         # scoped -> private, never queried
+                continue
+            norm = normalize_npm(target)
+            if not norm or norm in seen:
+                continue
+            seen.add(norm)
+            out.append(Declared("npm", target, norm, rel,
+                                _find_line(raw, f'"{name}"', used)))
+    return out
+
+
+def _requirements_private(raw: str) -> bool:
+    """True if the file points pip at a non-public index (so names are not public)."""
+    for line in raw.splitlines():
+        s = line.strip().lower()
+        if s.startswith(("--index-url", "-i ", "--extra-index-url")):
+            # any custom index means we cannot tell which names are public -> skip all
+            url = s.split("=", 1)[-1] if "=" in s else s.split(None, 1)[-1] if " " in s else ""
+            if "pypi.org" not in url and "pythonhosted.org" not in url:
+                return True
+    return False
+
+
+def extract_requirements(rel: str, raw: str) -> List[Declared]:
+    if _requirements_private(raw):
+        return []
+    out: List[Declared] = []
+    seen: set = set()
+    for ln, line in enumerate(raw.splitlines(), 1):
+        s = re.split(r"\s+#", line.strip(), 1)[0].strip()   # drop inline comment
+        if not s or s.startswith("#") or _REQ_OPTION.match(s):
+            continue
+        if any(tok in s.lower() for tok in _NONREGISTRY):    # VCS / URL requirement
+            continue
+        req = s.split(";", 1)[0].strip()                     # drop env marker
+        if "@" in req:                                       # name @ url direct ref
+            continue
+        m = _REQ_NAME.match(req)
+        if not m:
+            continue
+        norm = normalize_pypi(m.group(1))
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        out.append(Declared("PyPI", m.group(1), norm, rel, ln))
+    return out
+
+
+def collect_declared(root: str) -> List[Declared]:
+    """Declared public PyPI/npm dependencies across a project's manifests."""
+    root = os.path.abspath(root)
+    base = root if os.path.isdir(root) else os.path.dirname(root)
+    out: List[Declared] = []
+    for path in iter_manifests(root):
+        fname = os.path.basename(path)
+        if fname == "composer.json":            # Packagist not handled yet
+            continue
+        rel = os.path.relpath(path, base).replace("\\", "/")
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if fname == "package.json":
+            out.extend(extract_package_json(rel, raw))
+        else:                                   # requirements*.txt
+            out.extend(extract_requirements(rel, raw))
+    return out
+
+
+def resolved_names(root: str) -> set:
+    """(ecosystem, normalized name) pairs already pinned in a real lockfile.
+
+    Only true lockfiles (package-lock.json, poetry.lock) are read — never
+    requirements.txt, whose ``==`` pins are exactly the hand-written names we want
+    to verify. A name present here resolved at install time, so it exists.
+    """
+    root = os.path.abspath(root)
+    base = root if os.path.isdir(root) else os.path.dirname(root)
+    found: set = set()
+    walk = ([root] if os.path.isfile(root)
+            else [os.path.join(dp, fn)
+                  for dp, dns, fns in os.walk(root)
+                  if not _skip_dir(base, dp)
+                  for fn in fns])
+    for path in walk:
+        fname = os.path.basename(path)
+        if fname not in ("package-lock.json", "poetry.lock"):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if fname == "package-lock.json":
+            for d in parse_package_lock(fname, raw):
+                found.add(("npm", normalize_npm(d.name)))
+        else:
+            for d in parse_poetry_lock(fname, raw):
+                found.add(("PyPI", normalize_pypi(d.name)))
+    return found
+
+
+def _skip_dir(base: str, dirpath: str) -> bool:
+    parts = set(os.path.relpath(dirpath, base).replace("\\", "/").split("/"))
+    return bool(parts & {"node_modules", "vendor", ".git", "venv", ".venv",
+                         "__pycache__", "dist", "build", ".tox"})
+
+
+# --------------------------------------------------------------------------- #
+# Popular-name reference lists + one-edit distance
+# --------------------------------------------------------------------------- #
+_POPULAR: Dict[str, set] = {}
+
+
+def _load_popular(ecosystem: str) -> set:
+    if ecosystem in _POPULAR:
+        return _POPULAR[ecosystem]
+    fname = {"PyPI": "popular_pypi.txt", "npm": "popular_npm.txt"}.get(ecosystem)
+    names: set = set()
+    if fname:
+        try:
+            with open(os.path.join(_DATA, fname), "r", encoding="utf-8") as fh:
+                for line in fh:
+                    s = line.strip()
+                    if s and not s.startswith("#"):
+                        names.add(s.lower())
+        except OSError:
+            pass
+    _POPULAR[ecosystem] = names
+    return names
+
+
+def within_one_edit(a: str, b: str) -> bool:
+    """True if *a* and *b* are one typo apart (Damerau-Levenshtein distance 1).
+
+    Counts a single insertion, deletion, substitution, or adjacent transposition —
+    the last because character swaps (``reqeusts`` vs ``requests``) are among the
+    most common typos and are a classic typosquat, yet plain Levenshtein scores
+    them as distance 2.
+    """
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        if len(diff) == 1:                       # one substitution
+            return True
+        if len(diff) == 2 and diff[1] == diff[0] + 1:   # adjacent transposition
+            i, j = diff
+            return a[i] == b[j] and a[j] == b[i]
+        return False
+    # lengths differ by one: the shorter must embed in the longer with one gap
+    if la > lb:
+        a, b = b, a                              # a is now the shorter
+    i = j = 0
+    skipped = False
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True                       # consume the extra char in b
+            j += 1
+    return True
+
+
+def nearest_popular(ecosystem: str, norm: str) -> Optional[str]:
+    """A popular package name one edit from *norm* (and != norm), or None."""
+    if len(norm) < _MIN_NAME_LEN:
+        return None
+    popular = _load_popular(ecosystem)
+    if norm in popular:
+        return None                              # it *is* the popular package
+    for name in popular:
+        if within_one_edit(norm, name):
+            return name
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Registry status (injectable; default talks to PyPI / npm)
+# --------------------------------------------------------------------------- #
+@dataclass
+class RegistryStatus:
+    state: str                                   # "exists" | "missing" | "unknown"
+    first_release: Optional[datetime] = None     # UTC, for the recency heuristic
+    detail: str = ""
+
+
+def _parse_iso(ts: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _http_json(url: str, timeout: float) -> Tuple[str, Optional[dict], str]:
+    """(state, body, detail). state is exists/missing/unknown. 404 -> missing;
+    any other HTTP code, URL error or timeout -> unknown (never 'missing')."""
+    req = urllib.request.Request(url, headers={"User-Agent": _UA}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return "exists", json.loads(resp.read().decode("utf-8")), ""
+    except urllib.error.HTTPError as exc:        # subclass of URLError -> check first
+        if exc.code == 404:
+            return "missing", None, "404"
+        return "unknown", None, f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+        return "unknown", None, str(exc)
+
+
+def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0) -> RegistryStatus:
+    """Live default fetch. Sends only the bare normalized name to the registry."""
+    if ecosystem == "PyPI":
+        state, body, detail = _http_json(f"https://pypi.org/pypi/{norm}/json", timeout)
+        first = None
+        if state == "exists" and isinstance(body, dict):
+            times = []
+            for files in (body.get("releases") or {}).values():
+                for f in files or []:
+                    dt = _parse_iso(str(f.get("upload_time_iso_8601", "")))
+                    if dt:
+                        times.append(dt)
+            first = min(times) if times else None
+        return RegistryStatus(state, first, detail)
+    if ecosystem == "npm":
+        state, body, detail = _http_json(f"https://registry.npmjs.org/{norm}", timeout)
+        first = None
+        if state == "exists" and isinstance(body, dict):
+            first = _parse_iso(str((body.get("time") or {}).get("created", "")))
+        return RegistryStatus(state, first, detail)
+    return RegistryStatus("unknown", None, f"unsupported ecosystem {ecosystem}")
+
+
+# --------------------------------------------------------------------------- #
+# Finding dicts (serialized to_dict shape + a 'slopsquat' detail block)
+# --------------------------------------------------------------------------- #
+def _finding(dep: Declared, vuln: str, message: str, extra: dict) -> dict:
+    # code is a stable fingerprint input: ecosystem + normalized name only, with no
+    # line number or date, so a baseline keyed on it does not churn.
+    return {
+        "vuln": vuln,
+        "file": dep.file,
+        "line": dep.line,
+        "sink": f"{dep.name} ({dep.ecosystem})"[:80],
+        "source": "dependency manifest",
+        "framework": "",
+        "code": f"{dep.ecosystem}:{dep.norm}",
+        "message": message,
+        "method": "",
+        "param": "",
+        "function": "",
+        "rule": "A03-slopsquat",
+        "how": message,
+        "confidence": "possible",               # explicit -> survives recount
+        "slopsquat": extra,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Orchestration
+# --------------------------------------------------------------------------- #
+def scan_declared(root: str, *,
+                  fetch: Optional[Callable[[str, str], RegistryStatus]] = None,
+                  now: Optional[datetime] = None,
+                  on_step: Optional[Callable[[Step], None]] = None,
+                  ) -> Tuple[List[dict], dict]:
+    """Check declared PyPI/npm dependencies under *root* for slopsquat signals.
+
+    Returns ``(findings, report)``. ``fetch(ecosystem, norm) -> RegistryStatus`` and
+    ``now`` are injected for offline, deterministic tests; the defaults talk to the
+    real registries and use the real UTC clock. Never raises: a registry failure is
+    recorded as *unknown* in the report, never reported as a missing package.
+    """
+    fetch = fetch or (lambda eco, norm: registry_status(eco, norm))
+    now = now or datetime.now(timezone.utc)
+
+    def step(text: str, **data):
+        if on_step:
+            on_step(Step(kind="slopsquat", text=text, data=data))
+
+    declared = collect_declared(root)
+    resolved = resolved_names(root)
+    manifests = sorted({d.file for d in declared})
+    report: dict = {"manifests": manifests, "declared": len(declared),
+                    "resolved": 0, "queried": 0, "missing": 0, "suspicious": 0,
+                    "unknown": 0, "unknown_names": []}
+    if not declared:
+        step("No declared PyPI/npm dependencies found in any manifest.")
+        return [], report
+
+    findings: List[dict] = []
+    for dep in declared:
+        if (dep.ecosystem, dep.norm) in resolved:
+            report["resolved"] += 1              # pinned in a lockfile -> exists
+            continue
+        report["queried"] += 1
+        status = fetch(dep.ecosystem, dep.norm)
+        if status.state == "missing":
+            report["missing"] += 1
+            msg = (f"{dep.name} ({dep.ecosystem}) is declared in {dep.file} but does "
+                   f"not exist on the public registry (404). A nonexistent dependency "
+                   f"name is an open supply-chain slot — verify the name and remove or "
+                   f"correct it before an attacker registers it (slopsquatting).")
+            findings.append(_finding(dep, "hallucinated_dependency", msg,
+                                     {"registry": "404", "ecosystem": dep.ecosystem,
+                                      "package": dep.norm}))
+            step(f"MISSING: {dep.name} ({dep.ecosystem}) -> 404 on registry.")
+            continue
+        if status.state == "unknown":
+            report["unknown"] += 1
+            report["unknown_names"].append(f"{dep.ecosystem}:{dep.norm}")
+            continue
+        # exists: typosquat heuristic
+        neighbour = nearest_popular(dep.ecosystem, dep.norm)
+        recent = (status.first_release is not None
+                  and (now - status.first_release).days <= _RECENT_DAYS)
+        if neighbour and recent:
+            report["suspicious"] += 1
+            age = (now - status.first_release).days
+            msg = (f"{dep.name} ({dep.ecosystem}) is one character from the popular "
+                   f"package '{neighbour}' and was first published {age} day(s) ago — "
+                   f"the signature of a typosquat. Confirm this is the package you "
+                   f"intended before trusting it.")
+            findings.append(_finding(dep, "suspicious_dependency", msg,
+                                     {"neighbour": neighbour, "ecosystem": dep.ecosystem,
+                                      "package": dep.norm,
+                                      "first_release": status.first_release.isoformat(),
+                                      "age_days": age}))
+            step(f"SUSPICIOUS: {dep.name} ~ '{neighbour}' ({dep.ecosystem}), "
+                 f"first published {age}d ago.")
+
+    step(f"Slopsquat: {report['missing']} missing, {report['suspicious']} suspicious "
+         f"of {report['queried']} queried ({report['resolved']} already in a lockfile, "
+         f"{report['unknown']} unknown).")
+    return findings, report

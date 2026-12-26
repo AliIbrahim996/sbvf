@@ -69,3 +69,10 @@ version = { attr = "sbvf.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["sbvf*"]
+
+[tool.setuptools.package-data]
+# Ship non-Python data files loaded at runtime via __file__ (the popular-package
+# reference lists for slopsquat detection, and the store's SQL schema) so they are
+# present in a built wheel, not only in a source checkout.
+"sbvf.sast" = ["data/*.txt"]
+"sbvf.store" = ["*.sql"]

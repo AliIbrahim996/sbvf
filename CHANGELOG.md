@@ -11,6 +11,21 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **Slopsquat / hallucinated-dependency detection** (`--slopsquat`, opt-in
+  network): checks a project's **declared** dependency names (`package.json`,
+  `requirements*.txt`) against PyPI / npm and flags `hallucinated_dependency`
+  (name returns 404 — nonexistent, the AI-"slopsquat" supply-chain risk; rated
+  high) and `suspicious_dependency` (exists, first published within ~90 days, and
+  one typo — including an adjacent swap — from a bundled popular-package name;
+  rated medium). Both are CWE-1357, OWASP 2025 A03 (Software Supply Chain
+  Failures) / 2021 A08. Only the bare normalized name leaves the host; scoped npm
+  names, VCS/URL/file/workspace specs, and private-`--index-url` requirements are
+  skipped, and lockfile-resolved names are not re-queried. A registry
+  error/timeout is recorded as *unknown*, never reported as missing. Folded into
+  the finding set like `--osv` so filters/baseline/diff and the exit gate treat
+  it uniformly. The default (no-flag) scan is unchanged.
+- Wheels now ship the runtime data files (`sbvf/sast/data/*.txt`,
+  `sbvf/store/*.sql`) via `tool.setuptools.package-data`.
 - **CSV and HTML export, plus OWASP Top 10 compliance mapping** (reviewer item
   7.9): `scan_code --csv FILE` writes one row per finding (with OWASP 2025/2021
   and CWE columns), and `--html FILE` writes a self-contained, offline HTML

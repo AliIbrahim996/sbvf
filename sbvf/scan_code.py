@@ -98,6 +98,15 @@ def main(argv=None):
                     "requirements.txt ==) against the OSV.dev advisory database and "
                     "report known CVEs. Only {ecosystem, name, version} is sent; off "
                     "by default because it is the only SAST step that leaves the host.")
+    ap.add_argument("--slopsquat", action="store_true",
+                    help="OPT-IN NETWORK: check DECLARED dependency names "
+                    "(package.json, requirements*.txt) against the public PyPI / npm "
+                    "registries and flag names that do not exist (404 -> hallucinated, "
+                    "the 'slopsquat' AI-coding risk) or look like a typosquat of a "
+                    "popular package. Only the bare normalized package name is sent to "
+                    "pypi.org / registry.npmjs.org; scoped npm names, VCS/URL/file "
+                    "specs, and requirements files using a private --index-url are "
+                    "skipped. Off by default (it leaves the host).")
     ap.add_argument("--ai-detect", action="store_true",
                     help="OPT-IN NETWORK + SENDS SOURCE: run an LLM second-opinion "
                     "detector that flags vulnerabilities the taint engine missed "
@@ -150,6 +159,24 @@ def main(argv=None):
                       f"no advisory data in this report.", file=sys.stderr)
             else:
                 result["findings"].extend(osv_findings)
+                result["counts"] = counts_of_dicts(result["findings"])
+        if args.slopsquat:
+            # Opt-in network lookup of declared dependency names. Folded into the
+            # finding set (same reasoning as --osv) so --min-confidence / --baseline /
+            # --diff and the exit gate treat the findings uniformly.
+            from .sast.slopsquat import scan_declared
+            from .sast.engine import counts_of_dicts
+            print("[*] Slopsquat: checking declared dependency names against "
+                  "PyPI / npm (network) ...")
+            slop_findings, slop_report = scan_declared(
+                os.path.abspath(target), on_step=_printer(args.verbose))
+            result["slopsquat"] = slop_report
+            if slop_report.get("unknown"):
+                print(f"[!] Slopsquat: {slop_report['unknown']} name(s) could not be "
+                      f"checked (registry error/timeout); they are NOT reported as "
+                      f"missing.", file=sys.stderr)
+            if slop_findings:
+                result["findings"].extend(slop_findings)
                 result["counts"] = counts_of_dicts(result["findings"])
         if args.ai_detect:
             # Opt-in LLM second opinion. Runs inside the try (clone still present),
@@ -268,6 +295,11 @@ def main(argv=None):
             print(f"  OSV           : {osv['advisories']} advisory(ies) on "
                   f"{osv['queried']} dependency(ies) from {len(osv['lockfiles'])} "
                   f"lockfile(s)" + (" (truncated)" if osv.get("truncated") else ""))
+    slop = result.get("slopsquat")
+    if slop:
+        print(f"  slopsquat     : {slop['missing']} nonexistent, {slop['suspicious']} "
+              f"suspicious of {slop['queried']} name(s) queried "
+              f"({slop['resolved']} already in a lockfile, {slop['unknown']} unchecked)")
     hist = result.get("history")
     if hist:
         print(f"  history       : {hist['deleted_secrets']} committed-then-deleted "

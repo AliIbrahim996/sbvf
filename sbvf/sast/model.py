@@ -433,6 +433,50 @@ VULN_INFO = {
             "Track advisories continuously (e.g. OSV / Dependabot) and re-scan lockfiles in CI.",
         ],
     },
+    "hallucinated_dependency": {
+        "cwe": "CWE-1357", "severity": "high",
+        "title": "Hallucinated / Nonexistent Dependency",
+        "owasp_2021": "A08", "owasp_2025": "A03",
+        "desc": "A dependency is declared in a manifest but does not exist on its "
+                "public registry (the registry returns 404 for the exact package "
+                "name). AI coding assistants routinely invent plausible-looking "
+                "package names; installing one is 'slopsquatting' — an attacker who "
+                "registers that name controls code that runs on every install.",
+        "owner": "DevOps / platform", "exposure": ["Systems", "Data", "Accounts"],
+        "impact": "A declared-but-missing package name is an open supply-chain slot: "
+                  "whoever registers it first (often an attacker watching for common "
+                  "AI hallucinations and typos) gets arbitrary code execution on "
+                  "every developer and CI machine that runs an install.",
+        "fix": [
+            "Remove the package or replace it with the correct, existing package name.",
+            "Verify every dependency name against its registry before committing; do "
+            "not trust names suggested by an AI assistant without checking.",
+            "Pin to a lockfile and install with --frozen / --require-hashes so a "
+            "later squatted registration cannot be pulled in silently.",
+        ],
+    },
+    "suspicious_dependency": {
+        "cwe": "CWE-1357", "severity": "medium",
+        "title": "Suspicious Dependency (possible typosquat)",
+        "owasp_2021": "A08", "owasp_2025": "A03",
+        "desc": "A declared dependency's name is one character away from a widely-used "
+                "package and was itself first published recently — the signature of a "
+                "typosquat/slopsquat that impersonates a popular package to catch "
+                "typos and AI name hallucinations. Heuristic: confirm the intended "
+                "name before trusting it.",
+        "owner": "DevOps / platform", "exposure": ["Systems", "Data", "Accounts"],
+        "impact": "A one-character-off, recently-published look-alike of a popular "
+                  "package is a common malware delivery vector: a single typo or an "
+                  "AI-suggested near-miss pulls attacker-controlled code into the "
+                  "build with the install privileges of the real package.",
+        "fix": [
+            "Confirm this is the package you intended; compare it to the popular "
+            "package it resembles and use the correct name.",
+            "If it is deliberate, pin it to a reviewed version in a lockfile and "
+            "document why a look-alike name is expected.",
+            "Install from a vetted internal mirror that only proxies approved names.",
+        ],
+    },
 }
 
 # OWASP Top 10 category names, per edition. Each VULN_INFO class carries an
@@ -446,6 +490,12 @@ VULN_INFO = {
 # both editions; debug_enabled (CWE-489 -> A05 Security Misconfiguration) and
 # swallowed_exception (CWE-390 -> A04 Insecure Design) in 2021, where the
 # "mishandling of exceptional conditions" theme (2025 A10) had no own category.
+# hallucinated_dependency / suspicious_dependency (CWE-1357) map to 2025 A03
+# "Software Supply Chain Failures", which officially lists CWE-1357; the 2021
+# editions list CWE-1357 in no category, so both map to the nearest, A08
+# "Software and Data Integrity Failures" — whose guidance is to "Ensure libraries
+# and dependencies ... are consuming trusted repositories" (installing a
+# nonexistent or look-alike name is exactly an untrusted-source/integrity failure).
 OWASP_2021 = {
     "A01": "Broken Access Control",
     "A02": "Cryptographic Failures",
