@@ -282,10 +282,10 @@ Live confirmation runs the oracle in strict mode, which adds cross-checks so tha
   Redirecting to the app's login page or to a look-alike host is not counted.
 
 These cross-checks cost a few extra requests per confirmation. The research
-experiments (`sbvf.experiment`) keep the original oracle, so the thesis numbers are
+experiments (`sbvf.experiment`) keep the original oracle, so the baseline numbers are
 reproducible. The open-redirect and timing rules apply in both modes, since neither
-class is part of the thesis benchmark. Time-based SQL injection uses a **separate**
-payload grammar that strict confirmation alone drives, so the thesis `sqli` grammar —
+class is part of the core benchmark. Time-based SQL injection uses a **separate**
+payload grammar that strict confirmation alone drives, so the baseline `sqli` grammar —
 and every seeded search trajectory built on it — is untouched.
 
 #### Proof of exploit (live-confirmed findings)
@@ -764,7 +764,7 @@ testbed/     intentionally-vulnerable apps (bank, blog, shop, wafapp, authapp) +
 testbed/sast_samples/  vulnerable source projects for the static analyzer (8 stacks)
 ui/          real-time dashboard (SSE server + HTML; dynamic + static tabs)
 tests/       unit + integration tests (dynamic + static)
-docs/        thesis chapters (Arabic)
+docs/        design documents (kept locally, not tracked)
 results/     generated CSV/JSON results
 ```
 

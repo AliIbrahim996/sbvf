@@ -20,7 +20,7 @@ SQL_ERRORS = [
 SQL_ERR_RE = re.compile("|".join(SQL_ERRORS), re.IGNORECASE)
 
 # Extra database-error signatures used only by the strict (live-confirmation)
-# oracle. Kept separate from SQL_ERRORS so the thesis experiments are unchanged.
+# oracle. Kept separate from SQL_ERRORS so the baseline experiments are unchanged.
 STRICT_SQL_ERRORS = [
     r"Warning: mysqli?_", r"MySqlException", r"MariaDB server version",
     r"SQLSTATE\[\w+\]", r"Unclosed quotation mark", r"Microsoft OLE DB Provider",
@@ -142,7 +142,7 @@ def command_injection_fitness(payload: str, resp, baseline_elapsed: float = 0.0
 
 # Seconds the time-based SQLi grammar (individual.py "sqli_time") asks the database
 # to sleep. Written literally into every core, and used here as the delay to detect.
-# A strict-only class: the thesis experiments never use it.
+# A strict-only class: the baseline experiments never use it.
 SQLI_TIME_DELAY = 3.0
 # A payload is only time-based evidence if it actually carries a delay primitive, so
 # a slow response to a payload that has none (network jitter) can never confirm.

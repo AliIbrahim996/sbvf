@@ -3,7 +3,7 @@ token through the oracle, detect a dropped session, and re-login automatically
 mid-scan.
 
 Opt-in. A :class:`~sbvf.oracles.Target` with no ``AuthSession`` attached behaves
-exactly as before, so the deterministic thesis experiment (which never builds one)
+exactly as before, so the deterministic baseline experiment (which never builds one)
 is unaffected.
 
 Design notes:

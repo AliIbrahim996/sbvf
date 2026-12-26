@@ -40,7 +40,7 @@ from .repo import clone_repo, remove_tree
 
 # Documented vulnerability classes per app. Keys are model.VULN_INFO classes. An
 # optional file_hint narrows a class to findings whose path contains the substring.
-# Sources: each app's own documentation and the SBVF thesis scan write-ups.
+# Sources: each app's own documentation and the SBVF scan write-ups.
 TARGETS: List[Dict] = [
     {
         "name": "dvna",

@@ -6,7 +6,7 @@ project's **source code**: it reads the files, detects the language and web
 framework, and taint-tracks untrusted user input from sources to dangerous
 sinks, reporting findings with ``file:line`` precision.
 
-Supported stacks (in the scope order of the thesis):
+Supported stacks (in the project's scope order):
   - PHP: native, Yii, Laravel
   - Python: native, FastAPI, Django
 

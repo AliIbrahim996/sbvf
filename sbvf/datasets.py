@@ -4,7 +4,7 @@ To avoid the methodological objection that algorithm parameters were tuned on th
 same cases used to report results, the labelled endpoints are partitioned into:
 
   TRAIN : used by `tune.py` to choose GA/CS hyper-parameters.
-  TEST  : held out; final results in the thesis are reported on these only.
+  TEST  : held out; final results are reported on these only.
 
 The split is stratified so every vulnerability class and both labels
 (vulnerable/safe) appear in each partition.

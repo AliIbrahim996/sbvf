@@ -14,7 +14,7 @@ Taint propagation is flow-insensitive (pass 1 over-approximates every variable
 that is ever tainted), but the sink pass is flow-sensitive for *killing* taint:
 a variable reassigned an unconditional clean value loses its taint for the
 statements that follow (improvement 4.4). The analysis remains intra-file; these
-limitations are noted in the thesis.
+limitations are documented as threats to validity.
 """
 from __future__ import annotations
 

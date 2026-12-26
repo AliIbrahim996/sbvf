@@ -138,7 +138,7 @@ GRAMMARS = {
     # delimiters of the common template engines. Confirmed when the *product*
     # (SSTI_PRODUCT in fitness.py) comes back -- the engine evaluated our input as
     # template code. Arithmetic only: no object traversal, no command execution.
-    # (A separate key: the thesis grammars above are never touched, because adding
+    # (A separate key: the baseline grammars above are never touched, because adding
     # an element to them would change every seeded search trajectory.)
     "ssti": {
         "pre": ["", "x", " "],
@@ -162,7 +162,7 @@ GRAMMARS = {
     # SQLI_TIME_DELAY seconds (fitness.py), so a response that is that much slower
     # than a benign one proves the injection even when the page shows no data or
     # error. A SEPARATE key used ONLY by strict live confirmation (confirm_findings)
-    # -- never by the thesis experiments -- so the "sqli" grammar above is untouched
+    # -- never by the baseline experiments -- so the "sqli" grammar above is untouched
     # (adding an element there would change every seeded search trajectory). The
     # delay is written literally into each core (as the command-injection grammar
     # does with `sleep 3`) so the proven payload is self-describing.
