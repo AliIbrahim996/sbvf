@@ -62,7 +62,7 @@
           <a class="button" href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">Read the source</a>
         </div>
         <ul class="trust reveal" aria-label="In numbers">
-          <li><b data-count="28">28</b> vulnerability classes</li>
+          <li><b data-count="32">32</b> vulnerability classes</li>
           <li><b class="accent" data-count="82" data-suffix="%">82%</b> recall on real apps</li>
           <li><b data-count="500" data-suffix="+">500+</b> tests</li>
           <li><b>0</b> findings you can't reproduce</li>
@@ -182,8 +182,8 @@
     <section class="section" id="finds">
       <div class="wrap">
         <p class="eyebrow reveal">What it finds</p>
-        <h2 class="reveal">28 vulnerability classes, <span class="mark">one</span> engine.</h2>
-        <p class="lead reveal">From injection and template flaws to access-control and configuration issues — each mapped to its CWE.</p>
+        <h2 class="reveal">32 vulnerability classes, <span class="mark">one</span> engine.</h2>
+        <p class="lead reveal">From injection and template flaws to access-control and configuration issues — and the OWASP LLM Top 10 risks in apps that call an LLM — each mapped to its CWE.</p>
         <div class="classGrid" id="classGrid"></div>
         <p class="classMore reveal">&#43; weak crypto, broken TLS, permissive CORS, insecure cookies, JWT weaknesses, mass assignment, error leaks and more — plus opt-in known-CVE dependency scanning via OSV.</p>
       </div>
@@ -261,9 +261,9 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
           <details open><summary>What makes Provenra different from a normal SAST scanner?</summary>
             <p>A static scanner reports where code <i>looks</i> vulnerable. Provenra adds a validation stage: it searches for an input that actually triggers the flaw and replays it against a running target, so a confirmed finding comes with proof you can reproduce — not a guess to triage.</p></details>
           <details><summary>What is SBVF?</summary>
-            <p>SBVF — the Search-Based Vulnerability Framework — is the engine underneath Provenra. It's a master's research prototype that compares search strategies (a Genetic Algorithm, Cuckoo Search and Random Search) for detecting and confirming web-application vulnerabilities.</p></details>
+            <p>SBVF — the Search-Based Vulnerability Framework — is the engine underneath Provenra. It compares search strategies (a Genetic Algorithm, Cuckoo Search and Random Search) to detect and confirm web-application vulnerabilities.</p></details>
           <details><summary>Which languages and vulnerability classes does it cover?</summary>
-            <p>The static core analyses Python, JavaScript/TypeScript and PHP, across 28 vulnerability classes — injection (SQLi, XSS, SSTI, command and code injection), access control (IDOR, missing authorization), configuration, crypto and more, each mapped to a CWE. Known-CVE dependency scanning via OSV is opt-in.</p></details>
+            <p>The static core analyses Python, JavaScript/TypeScript and PHP, across 32 vulnerability classes — injection (SQLi, XSS, SSTI, command and code injection), access control (IDOR, missing authorization), configuration, crypto, the OWASP LLM Top 10 (prompt injection and secrets sent to an LLM, Python) and more, each mapped to a CWE. Known-CVE dependency scanning via OSV is opt-in.</p></details>
           <details><summary>Does it send my code anywhere?</summary>
             <p>No. The static core is standard-library only and runs fully offline. The one feature that reaches the network — opt-in OSV dependency lookups — sends only each dependency's name and version, never your source.</p></details>
           <details><summary>Is it free?</summary>
