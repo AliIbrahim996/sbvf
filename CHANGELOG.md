@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
 ### Added
 
 - **OWASP LLM Top 10 detection (prompt injection + sensitive info in prompts)**:
@@ -268,7 +270,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.5.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.6.0...HEAD
+[1.6.0]: https://github.com/AliIbrahim996/sbvf/compare/1.5.0...1.6.0
 [1.5.0]: https://github.com/AliIbrahim996/sbvf/compare/1.4.0...1.5.0
 [1.4.0]: https://github.com/AliIbrahim996/sbvf/compare/1.3.0...1.4.0
 [1.3.0]: https://github.com/AliIbrahim996/sbvf/compare/1.2.0...1.3.0
