@@ -63,6 +63,10 @@ def main(argv=None):
     ap.add_argument("--json", help="write the full report to this JSON file")
     ap.add_argument("--sarif", help="write findings as a SARIF 2.1.0 log to this "
                     "file (for GitHub code scanning / GitLab SAST ingestion)")
+    ap.add_argument("--csv", help="write findings as CSV to this file (one row per "
+                    "finding, with OWASP Top 10 2025/2021 and CWE columns)")
+    ap.add_argument("--html", help="write a self-contained HTML report to this file "
+                    "(offline, no external assets; OWASP compliance breakdown)")
     ap.add_argument("--diff", metavar="BASE",
                     help="report only findings on lines changed vs BASE (a git ref "
                     "or SHA, e.g. origin/main) — diff mode for pull-request CI")
@@ -281,6 +285,19 @@ def main(argv=None):
         with open(args.sarif, "w", encoding="utf-8") as fh:
             json.dump(to_sarif(result), fh, indent=2, ensure_ascii=False)
         print(f"  SARIF written to {args.sarif}")
+
+    if args.csv:
+        from .sast.report import to_csv
+        # utf-8-sig so Excel reads non-ASCII cleanly; newline="" per csv docs.
+        with open(args.csv, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(to_csv(result))
+        print(f"  CSV written to {args.csv}")
+
+    if args.html:
+        from .sast.report import to_html
+        with open(args.html, "w", encoding="utf-8") as fh:
+            fh.write(to_html(result))
+        print(f"  HTML report written to {args.html}")
 
     # non-zero exit if any high-severity finding (useful in CI gates)
     return 1 if counts["by_severity"].get("high", 0) else 0

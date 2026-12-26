@@ -223,6 +223,20 @@ export default function ScanDetail({ params }: { params: Promise<{ id: string }>
                 </svg>
                 Export PDF
               </button>
+              {(["csv", "html"] as const).map((fmt) => (
+                <a
+                  key={fmt}
+                  className={`btn btn-ghost${findings.length === 0 ? " disabled" : ""}`}
+                  href={findings.length === 0 ? undefined : `/api/scans/${id}/export?format=${fmt}`}
+                  aria-disabled={findings.length === 0}
+                  download
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+                  </svg>
+                  {fmt.toUpperCase()}
+                </a>
+              ))}
             </div>
             <ConfidenceFilter findings={findings} active={confFilter.active} onToggle={confFilter.toggle} />
             <div className="findings">

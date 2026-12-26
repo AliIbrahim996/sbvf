@@ -2381,6 +2381,10 @@ class TestSarif(unittest.TestCase):
             if r["id"] in ("sqli", "xss", "command_injection"):
                 self.assertTrue(r["helpUri"].startswith("https://cwe.mitre.org/"))
                 self.assertTrue(any(t.startswith("external/cwe/cwe-") for t in props["tags"]))
+                # OWASP Top 10 tags for both editions (7.9 compliance mapping)
+                self.assertTrue(any(t.startswith("external/owasp/2025/a") for t in props["tags"]))
+                self.assertTrue(any(t.startswith("external/owasp/2021/a") for t in props["tags"]))
+                self.assertIn("owasp-2025", props)
 
     def test_fingerprint_stable_across_line_shift(self):
         from sbvf.sast.sarif import _fingerprint
@@ -3521,6 +3525,106 @@ class TestHistorySecretsGit(unittest.TestCase):
         filtered = filter_by_confidence(merged, "possible")
         import json as _json
         self.assertNotIn("deadtestval-01", _json.dumps(filtered))
+
+
+class TestOwaspMapping(unittest.TestCase):
+    """Every vulnerability class carries a valid OWASP Top 10 code for both
+    editions (reviewer 7.9 compliance mapping). A typo in the table fails here."""
+
+    def _vuln_classes(self):
+        from sbvf.sast.model import VULN_INFO
+        # the real vuln classes carry a "cwe"; the severity-tier entries do not
+        return {k: v for k, v in VULN_INFO.items()
+                if isinstance(v, dict) and "cwe" in v}
+
+    def test_every_class_maps_to_a_valid_category(self):
+        from sbvf.sast.model import OWASP_2021, OWASP_2025
+        for name, info in self._vuln_classes().items():
+            self.assertIn(info.get("owasp_2021"), OWASP_2021,
+                          f"{name}: bad/missing owasp_2021")
+            self.assertIn(info.get("owasp_2025"), OWASP_2025,
+                          f"{name}: bad/missing owasp_2025")
+
+    def test_severity_tiers_have_no_owasp(self):
+        # critical/high/medium/low are severity metadata, not vuln classes.
+        from sbvf.sast.model import VULN_INFO
+        for tier in ("critical", "high", "medium", "low"):
+            if tier in VULN_INFO:
+                self.assertNotIn("owasp_2025", VULN_INFO[tier])
+
+    def test_owasp_label_format_and_known_mappings(self):
+        from sbvf.sast.model import owasp_label
+        self.assertEqual(owasp_label("sqli", "2025"), "A05:2025 - Injection")
+        self.assertEqual(owasp_label("sqli", "2021"), "A03:2021 - Injection")
+        # SSRF is the headline mover: its own 2021 category, folded into A01 in 2025
+        self.assertTrue(owasp_label("ssrf", "2021").startswith("A10:2021"))
+        self.assertTrue(owasp_label("ssrf", "2025").startswith("A01:2025"))
+        # a dependency CVE: 2021 components -> 2025 supply chain
+        self.assertTrue(owasp_label("vulnerable_dependency", "2025").startswith("A03:2025"))
+        # verified against the official per-category CWE lists (owasp.org/Top10):
+        # CWE-209 is on the 2021 A04 Insecure Design list; the error-handling theme
+        # became its own 2025 A10 category
+        self.assertTrue(owasp_label("error_info_leak", "2021").startswith("A04:2021"))
+        self.assertTrue(owasp_label("error_info_leak", "2025").startswith("A10:2025"))
+        # CWE-327 Broken Crypto: 2021 A02 Cryptographic Failures -> 2025 A04
+        self.assertTrue(owasp_label("weak_crypto", "2021").startswith("A02:2021"))
+        self.assertTrue(owasp_label("weak_crypto", "2025").startswith("A04:2025"))
+        self.assertEqual(owasp_label("not_a_class", "2025"), "")
+
+
+class TestReport(unittest.TestCase):
+    """CSV and HTML exporters (reviewer 7.9): injection-safe and exploitability-first."""
+
+    RESULT = {
+        "root": "/app", "frameworks": ["flask"], "files_scanned": 4,
+        "findings": [
+            # a possible (pattern) finding first in the list, to prove re-ordering
+            {"vuln": "security_misconfig", "file": "s.py", "line": 1,
+             "code": "DEBUG=True", "severity": "medium", "rule": "A02-debug"},
+            # a proven one that must sort to the top
+            {"vuln": "xss", "file": "=danger.php", "line": 2,
+             "code": '"><img src=x onerror=alert(1)>', "sink": "echo",
+             "source": "$_GET", "severity": "high",
+             "message": "</style><script>pwn()</script>",
+             "dynamic": {"confirmed": True}},
+        ],
+    }
+
+    def test_csv_header_and_formula_injection_guard(self):
+        from sbvf.sast.report import to_csv, CSV_COLUMNS
+        csv_txt = to_csv(self.RESULT)
+        rows = csv_txt.splitlines()
+        self.assertEqual(rows[0], ",".join(CSV_COLUMNS))
+        # the file cell "=danger.php" must be neutralised with a leading apostrophe
+        self.assertTrue(any(c.startswith("'=danger.php") for c in rows[1].split(",")),
+                        "formula-injection cell not prefixed")
+
+    def test_csv_exploitability_first(self):
+        from sbvf.sast.report import to_csv
+        rows = to_csv(self.RESULT).splitlines()[1:]
+        # proven xss sorts above the possible misconfig even though it was second
+        self.assertIn("xss", rows[0])
+
+    def test_html_escapes_everything_and_sets_csp(self):
+        from sbvf.sast.report import to_html
+        html_txt = to_html(self.RESULT)
+        self.assertIn("<!DOCTYPE html>", html_txt)
+        self.assertIn("default-src 'none'", html_txt)
+        # no attacker-controlled markup survives as live tags
+        self.assertNotIn("<script>pwn", html_txt)
+        self.assertNotIn("<img src=x onerror", html_txt)
+        self.assertIn("&lt;", html_txt)                 # escaping happened
+        # OWASP compliance breakdown is present
+        self.assertIn("OWASP Top 10", html_txt)
+
+    def test_html_omits_proof_response_excerpt(self):
+        from sbvf.sast.report import to_html
+        res = {"root": "/a", "frameworks": [], "files_scanned": 1, "findings": [
+            {"vuln": "sqli", "file": "a.py", "line": 1, "code": "x", "severity": "high",
+             "dynamic": {"confirmed": True,
+                         "proof": {"response_excerpt": "PROOF-BODY-MARKER-XYZ"}}},
+        ]}
+        self.assertNotIn("PROOF-BODY-MARKER-XYZ", to_html(res))
 
 
 if __name__ == "__main__":
