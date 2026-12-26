@@ -9,6 +9,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Changed
+
+- **Advisory board ordering**: the public board now lists the most severe first
+  (critical before high) and newest first within each, so the newest critical
+  advisories are at the top. Each advisory's summary is now a link to its GitHub
+  advisory page, a larger tap target than the GHSA id alone.
+
 ### Fixed
 
 - **Mobile site navigation**: the header's section tabs (including **Try it** and
