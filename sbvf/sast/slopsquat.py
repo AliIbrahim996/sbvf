@@ -43,8 +43,13 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .model import Step
-from .osv import parse_package_lock, parse_poetry_lock
+from .osv import iter_lockfiles, parse_package_lock, parse_poetry_lock
 from .supply_chain import _find_line, iter_manifests
+
+PYPI_BASE = "https://pypi.org"
+NPM_BASE = "https://registry.npmjs.org"
+_PUBLIC_PYPI = ("pypi.org", "pythonhosted.org")
+_PUBLIC_NPM = "registry.npmjs.org"
 
 _UA = "sbvf-slopsquat/1.0"          # generic client name; never the operator's identity
 _RECENT_DAYS = 90                   # "recently first published" window for a typosquat
@@ -203,17 +208,11 @@ def resolved_names(root: str) -> set:
 
     Only true lockfiles (package-lock.json, poetry.lock) are read — never
     requirements.txt, whose ``==`` pins are exactly the hand-written names we want
-    to verify. A name present here resolved at install time, so it exists.
+    to verify. A name present here resolved at install time, so it exists. Reuses
+    :func:`sbvf.sast.osv.iter_lockfiles` (which already prunes vendor dirs).
     """
-    root = os.path.abspath(root)
-    base = root if os.path.isdir(root) else os.path.dirname(root)
     found: set = set()
-    walk = ([root] if os.path.isfile(root)
-            else [os.path.join(dp, fn)
-                  for dp, dns, fns in os.walk(root)
-                  if not _skip_dir(base, dp)
-                  for fn in fns])
-    for path in walk:
+    for path in iter_lockfiles(root):
         fname = os.path.basename(path)
         if fname not in ("package-lock.json", "poetry.lock"):
             continue
@@ -231,10 +230,62 @@ def resolved_names(root: str) -> set:
     return found
 
 
-def _skip_dir(base: str, dirpath: str) -> bool:
-    parts = set(os.path.relpath(dirpath, base).replace("\\", "/").split("/"))
-    return bool(parts & {"node_modules", "vendor", ".git", "venv", ".venv",
-                         "__pycache__", "dist", "build", ".tox"})
+def _points_public(url: str, public) -> bool:
+    url = (url or "").lower()
+    if isinstance(public, str):
+        public = (public,)
+    return any(p in url for p in public)
+
+
+def private_ecosystems(root: str) -> set:
+    """Ecosystems whose declared names must NOT be queried because the project is
+    configured to install from a non-public registry (so names may be internal).
+
+    Checks project-local config (``.npmrc`` ``registry=``; ``pip.conf`` / ``pip.ini``
+    ``index-url``) and the environment (``npm_config_registry``, ``PIP_INDEX_URL``,
+    ``PIP_EXTRA_INDEX_URL``). A custom registry means we cannot tell which names are
+    public, so the whole ecosystem is skipped.
+    """
+    root = os.path.abspath(root)
+    base = root if os.path.isdir(root) else os.path.dirname(root)
+    private: set = set()
+
+    # --- npm ---
+    reg = os.environ.get("npm_config_registry", "")
+    if reg and not _points_public(reg, _PUBLIC_NPM):
+        private.add("npm")
+    npmrc = os.path.join(base, ".npmrc")
+    if os.path.isfile(npmrc):
+        try:
+            with open(npmrc, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    s = line.strip()
+                    if s.startswith("registry=") and not _points_public(
+                            s.split("=", 1)[1], _PUBLIC_NPM):
+                        private.add("npm")
+        except OSError:
+            pass
+
+    # --- PyPI ---
+    for var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"):
+        val = os.environ.get(var, "")
+        if val and not _points_public(val, _PUBLIC_PYPI):
+            private.add("PyPI")
+    for cfg in ("pip.conf", "pip.ini"):
+        path = os.path.join(base, cfg)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    s = line.strip().lower()
+                    if (s.startswith("index-url") or s.startswith("extra-index-url")) \
+                            and "=" in s and not _points_public(
+                                s.split("=", 1)[1], _PUBLIC_PYPI):
+                        private.add("PyPI")
+        except OSError:
+            pass
+    return private
 
 
 # --------------------------------------------------------------------------- #
@@ -345,10 +396,16 @@ def _http_json(url: str, timeout: float) -> Tuple[str, Optional[dict], str]:
         return "unknown", None, str(exc)
 
 
-def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0) -> RegistryStatus:
-    """Live default fetch. Sends only the bare normalized name to the registry."""
+def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0,
+                    pypi_base: str = PYPI_BASE, npm_base: str = NPM_BASE,
+                    ) -> RegistryStatus:
+    """Live default fetch. Sends only the bare normalized name to the registry.
+
+    The base URLs are parameters so tests can point at a local stand-in server.
+    """
     if ecosystem == "PyPI":
-        state, body, detail = _http_json(f"https://pypi.org/pypi/{norm}/json", timeout)
+        state, body, detail = _http_json(
+            f"{pypi_base.rstrip('/')}/pypi/{norm}/json", timeout)
         first = None
         if state == "exists" and isinstance(body, dict):
             times = []
@@ -360,7 +417,7 @@ def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0) -> Regi
             first = min(times) if times else None
         return RegistryStatus(state, first, detail)
     if ecosystem == "npm":
-        state, body, detail = _http_json(f"https://registry.npmjs.org/{norm}", timeout)
+        state, body, detail = _http_json(f"{npm_base.rstrip('/')}/{norm}", timeout)
         first = None
         if state == "exists" and isinstance(body, dict):
             first = _parse_iso(str((body.get("time") or {}).get("created", "")))
@@ -417,16 +474,24 @@ def scan_declared(root: str, *,
 
     declared = collect_declared(root)
     resolved = resolved_names(root)
+    private = private_ecosystems(root)
     manifests = sorted({d.file for d in declared})
     report: dict = {"manifests": manifests, "declared": len(declared),
-                    "resolved": 0, "queried": 0, "missing": 0, "suspicious": 0,
-                    "unknown": 0, "unknown_names": []}
+                    "resolved": 0, "skipped": 0, "queried": 0, "missing": 0,
+                    "suspicious": 0, "unknown": 0, "unknown_names": [],
+                    "private_ecosystems": sorted(private)}
     if not declared:
         step("No declared PyPI/npm dependencies found in any manifest.")
         return [], report
+    if private:
+        step(f"Skipping {', '.join(sorted(private))}: project is configured for a "
+             f"private registry, so names are not queried.")
 
     findings: List[dict] = []
     for dep in declared:
+        if dep.ecosystem in private:             # private registry -> never queried
+            report["skipped"] += 1
+            continue
         if (dep.ecosystem, dep.norm) in resolved:
             report["resolved"] += 1              # pinned in a lockfile -> exists
             continue

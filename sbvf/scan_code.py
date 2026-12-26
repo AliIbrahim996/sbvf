@@ -45,7 +45,7 @@ from .sast.repo import RepoURLError, clone_repo, is_repo_url, normalize_repo_url
 
 def _printer(verbose: bool):
     def on_step(step: Step):
-        if step.kind in ("detect", "summary", "osv"):
+        if step.kind in ("detect", "summary", "osv", "slopsquat"):
             print(f"[*] {step.text}")
         elif step.kind == "finding":
             print(f"    {step.text}")
@@ -106,7 +106,9 @@ def main(argv=None):
                     "popular package. Only the bare normalized package name is sent to "
                     "pypi.org / registry.npmjs.org; scoped npm names, VCS/URL/file "
                     "specs, and requirements files using a private --index-url are "
-                    "skipped. Off by default (it leaves the host).")
+                    "skipped (as is a whole ecosystem configured for a private "
+                    "registry via .npmrc / pip.conf / PIP_INDEX_URL / "
+                    "npm_config_registry). Off by default (it leaves the host).")
     ap.add_argument("--ai-detect", action="store_true",
                     help="OPT-IN NETWORK + SENDS SOURCE: run an LLM second-opinion "
                     "detector that flags vulnerabilities the taint engine missed "
@@ -299,7 +301,8 @@ def main(argv=None):
     if slop:
         print(f"  slopsquat     : {slop['missing']} nonexistent, {slop['suspicious']} "
               f"suspicious of {slop['queried']} name(s) queried "
-              f"({slop['resolved']} already in a lockfile, {slop['unknown']} unchecked)")
+              f"({slop['resolved']} already in a lockfile, "
+              f"{slop.get('skipped', 0)} private/skipped, {slop['unknown']} unchecked)")
     hist = result.get("history")
     if hist:
         print(f"  history       : {hist['deleted_secrets']} committed-then-deleted "

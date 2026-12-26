@@ -8,17 +8,23 @@ manifest naming a nonexistent package is ever committed.
 
 Runnable with pytest or `python -m tests.test_slopsquat`.
 """
+import json
 import os
+import socket
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sbvf.sast import slopsquat as s                        # noqa: E402
 from sbvf.sast.engine import counts_of_dicts                # noqa: E402
 from sbvf.sast.model import VULN_INFO, OWASP_2021, OWASP_2025, owasp_label  # noqa: E402
+from sbvf.sast.report import to_csv, to_html                # noqa: E402
+from sbvf.sast.sarif import to_sarif                         # noqa: E402
 
 NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
 
@@ -244,6 +250,146 @@ class TestScanDeclared(unittest.TestCase):
             findings, report = s.scan_declared(d, fetch=_fetch_map({}), now=NOW)
         self.assertEqual(findings, [])
         self.assertEqual(report["declared"], 0)
+
+
+class TestPrivateEcosystems(unittest.TestCase):
+    def test_project_npmrc_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, ".npmrc", "registry=https://npm.mycorp.local/\n")
+            self.assertIn("npm", s.private_ecosystems(d))
+
+    def test_public_npmrc_not_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, ".npmrc", "registry=https://registry.npmjs.org/\n")
+            self.assertNotIn("npm", s.private_ecosystems(d))
+
+    def test_pip_conf_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pip.conf", "[global]\nindex-url = https://pypi.mycorp.local/simple\n")
+            self.assertIn("PyPI", s.private_ecosystems(d))
+
+    def test_env_pip_index_url_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.environ.get("PIP_INDEX_URL")
+            os.environ["PIP_INDEX_URL"] = "https://pypi.mycorp.local/simple"
+            try:
+                self.assertIn("PyPI", s.private_ecosystems(d))
+            finally:
+                if old is None:
+                    os.environ.pop("PIP_INDEX_URL", None)
+                else:
+                    os.environ["PIP_INDEX_URL"] = old
+
+    def test_private_ecosystem_names_not_queried(self):
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, ".npmrc", "registry=https://npm.mycorp.local/\n")
+            _write(d, "package.json", '{"dependencies": {"internal-widget": "1.0.0"}}')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [])
+        self.assertEqual(report["skipped"], 1)
+        self.assertEqual(findings, [])
+
+
+class _Handler(BaseHTTPRequestHandler):
+    responses = {}                      # path -> (status, body-dict-or-None)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        status, body = self.responses.get(self.path, (404, None))
+        self.send_response(status)
+        self.end_headers()
+        if body is not None:
+            self.wfile.write(json.dumps(body).encode("utf-8"))
+
+
+class TestRegistryStatus(unittest.TestCase):
+    """Exercise the real registry_status / _http_json against a local server."""
+
+    def setUp(self):
+        _Handler.responses = {
+            "/pypi/ghostpkg/json": (404, None),
+            "/pypi/boompkg/json": (500, None),
+            "/pypi/realpkg/json": (200, {"releases": {
+                "1.0": [{"upload_time_iso_8601": "2020-01-02T00:00:00Z"}],
+                "1.1": [{"upload_time_iso_8601": "2019-05-01T00:00:00Z"}]}}),
+            "/goodnpm": (200, {"time": {"created": "2021-07-01T00:00:00Z"}}),
+            "/ghostnpm": (404, None),
+        }
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def test_pypi_404_is_missing(self):
+        r = s.registry_status("PyPI", "ghostpkg", pypi_base=self.base)
+        self.assertEqual(r.state, "missing")
+
+    def test_pypi_500_is_unknown(self):
+        r = s.registry_status("PyPI", "boompkg", pypi_base=self.base)
+        self.assertEqual(r.state, "unknown")
+
+    def test_pypi_200_earliest_upload(self):
+        r = s.registry_status("PyPI", "realpkg", pypi_base=self.base)
+        self.assertEqual(r.state, "exists")
+        self.assertEqual(r.first_release,
+                         datetime(2019, 5, 1, tzinfo=timezone.utc))
+
+    def test_npm_200_created(self):
+        r = s.registry_status("npm", "goodnpm", npm_base=self.base)
+        self.assertEqual(r.state, "exists")
+        self.assertEqual(r.first_release,
+                         datetime(2021, 7, 1, tzinfo=timezone.utc))
+
+    def test_npm_404_is_missing(self):
+        r = s.registry_status("npm", "ghostnpm", npm_base=self.base)
+        self.assertEqual(r.state, "missing")
+
+    def test_connection_refused_is_unknown(self):
+        # a definitely-closed port -> URLError, must be unknown (never missing)
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        r = s.registry_status("PyPI", "whatever",
+                              pypi_base=f"http://127.0.0.1:{port}", timeout=2.0)
+        self.assertEqual(r.state, "unknown")
+
+
+class TestExportersAcceptSlopsquatFindings(unittest.TestCase):
+    """A slopsquat finding dict must flow through CSV / HTML / SARIF exporters."""
+
+    def _result(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "requirements.txt", "ghostpkg-xyz==1.0\n")
+            fetch = _fetch_map({("PyPI", "ghostpkg-xyz"):
+                                s.RegistryStatus("missing", None, "404")})
+            findings, _ = s.scan_declared(d, fetch=fetch, now=NOW)
+        return {"root": "x", "frameworks": {}, "files_scanned": 1,
+                "findings": findings, "counts": counts_of_dicts(findings)}
+
+    def test_csv(self):
+        out = to_csv(self._result())
+        self.assertIn("CWE-1357", out)
+        self.assertIn("A03", out)
+
+    def test_html(self):
+        out = to_html(self._result())
+        self.assertIn("CWE-1357", out)
+
+    def test_sarif(self):
+        out = json.dumps(to_sarif(self._result()))
+        self.assertIn("CWE-1357", out)
 
 
 class TestVulnInfoClasses(unittest.TestCase):

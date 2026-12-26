@@ -467,12 +467,18 @@ python -m sbvf.scan_code . --slopsquat --sarif out.sarif
   character swap) from a bundled popular-package name — the typosquat signature.
 
 Only the bare, normalized package name leaves the host (sent to `pypi.org` /
-`registry.npmjs.org`). **Scoped npm names** (`@scope/pkg`), VCS/URL/file/workspace
-specs, and any `requirements` file configured with a private `--index-url` /
-`--extra-index-url` are **skipped, never queried**. A name already pinned in a
-committed lockfile resolved at install time, so it is not re-queried. The
-popular-name reference lists under `sbvf/sast/data/` are a dated, curated
-snapshot of widely-used packages, not a live download ranking.
+`registry.npmjs.org`). **Scoped npm names** (`@scope/pkg`) and VCS/URL/file/
+workspace specs are **skipped, never queried**, and so is a whole ecosystem when
+the project is configured to install from a private registry — a `requirements`
+file with a private `--index-url` / `--extra-index-url`, a project `.npmrc`
+(`registry=`), `pip.conf` / `pip.ini` (`index-url`), or the `PIP_INDEX_URL`,
+`PIP_EXTRA_INDEX_URL` and `npm_config_registry` environment variables. A name
+already pinned in a committed lockfile resolved at install time, so it is not
+re-queried. The popular-name reference lists under `sbvf/sast/data/` are a dated,
+curated snapshot of widely-used packages, not a live download ranking.
+
+Declared names are read from `package.json` and `requirements*.txt`;
+`pyproject.toml` (PEP 621) manifests are not parsed yet (a planned follow-up).
 
 #### Secret scanning in git history (`--history`, opt-in)
 
