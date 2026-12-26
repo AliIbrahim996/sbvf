@@ -17,7 +17,7 @@ only when those A-specific tokens show up in what B was served.
 
 Design / safety:
   - **Confirm-only and grammar-free.** This runs no search and touches none of the
-    thesis ``GRAMMARS`` / ``TRANSFORMS``; it is never added to ``DYNAMIC_VULNS`` or
+    baseline ``GRAMMARS`` / ``TRANSFORMS``; it is never added to ``DYNAMIC_VULNS`` or
     the experiment bridge, so the deterministic research experiment is unaffected.
   - **GET only.** Replaying B's request against A's object must never change state,
     so any non-GET endpoint is skipped (``state-changing``).

@@ -171,7 +171,7 @@ class Oracle:
         # open_redirect grammar; without it those payloads are skipped.
         self.redirect_decoy = redirect_decoy
         # strict=True (used by live confirmation of static findings, never by the
-        # thesis experiments) adds cross-checks before an XSS / SQLi verdict counts:
+        # baseline experiments) adds cross-checks before an XSS / SQLi verdict counts:
         # the evidence must be absent from a benign response and must reproduce.
         # They cost extra requests, so the default keeps the research oracle exact.
         self.strict = strict

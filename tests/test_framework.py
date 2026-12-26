@@ -547,8 +547,8 @@ class TestSSTIOracle(unittest.TestCase):
             # arithmetic only: no object traversal or shell access in the payloads
             self.assertNotRegex(core, r"__|class|import|system|exec|popen|config")
 
-    def test_thesis_grammars_are_untouched(self):
-        # The thesis results are seeded searches over these exact lists; adding an
+    def test_baseline_grammars_are_untouched(self):
+        # The baseline results are seeded searches over these exact lists; adding an
         # element to any of them would silently change every reported number.
         import hashlib
         import json
@@ -806,14 +806,14 @@ class TestOracleHardening(unittest.TestCase):
         self.assertIsNotNone(o.proof)
 
     def test_sqli_time_is_strict_only_not_a_research_class(self):
-        # The thesis experiments and the external runner must never drive it.
+        # The baseline experiments and the external runner must never drive it.
         from sbvf.sast.bridge import DYNAMIC_VULNS
         self.assertNotIn("sqli_time", DYNAMIC_VULNS)
 
     # --- XSS ---------------------------------------------------------------
 
     def test_alert_already_on_the_page_is_not_proof(self):
-        # the research oracle accepts it (unchanged for the thesis) ...
+        # the research oracle accepts it (unchanged for the baseline) ...
         self.assertTrue(self._search(self.base, "/static_alert", "q", "xss", False)[1].confirmed)
         # ... the strict oracle used by live confirmation does not
         o, res = self._search(self.base, "/static_alert", "q", "xss", True, budget=60)

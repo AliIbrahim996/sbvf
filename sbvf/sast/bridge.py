@@ -34,7 +34,7 @@ request and inspecting the response:
     - Yii / native Python / native Node have no statically-recoverable route table
       here, so their findings stay static-only.
 
-These limitations are documented in the thesis as threats to validity.
+These limitations are documented as threats to validity.
 """
 from __future__ import annotations
 

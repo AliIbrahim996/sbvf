@@ -20,7 +20,7 @@ This is deliberately a lightweight prototype analyzer: it is intra-procedural
 flow-insensitive (a variable that becomes tainted stays tainted), but the sink
 pass is flow-sensitive for *killing* taint: a variable reassigned an
 unconditional clean value loses its taint downstream (improvement 4.4). These
-limitations are discussed in the thesis as threats to validity.
+limitations are discussed as threats to validity.
 """
 from __future__ import annotations
 

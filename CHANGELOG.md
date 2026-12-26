@@ -174,12 +174,12 @@ How releases are cut is described in [Releasing](README.md#releasing).
   makes the database pause (`SLEEP` / `pg_sleep` / `WAITFOR DELAY`) confirms injection
   on blind points that show no data or error, run as a fallback when the
   boolean/error check did not already confirm the endpoint. Uses a separate payload
-  grammar, so the thesis experiments are unchanged.
+  grammar, so the baseline experiments are unchanged.
 
 ## [1.0.0] - 2026-12-12
 
 First tagged release. SBVF pairs a search-based dynamic vulnerability finder (the
-thesis contribution) with a static analyzer, live exploit confirmation, a dashboard
+core contribution) with a static analyzer, live exploit confirmation, a dashboard
 and CI/CD integrations.
 
 ### Added

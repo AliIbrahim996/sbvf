@@ -1,4 +1,4 @@
-# Thesis documents are tracked separately, not in this code repo
+# Design/research documents are kept separately, not in this code repo
 docs/
 
 # Generated experiment output
