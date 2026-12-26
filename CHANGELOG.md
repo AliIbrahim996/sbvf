@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
 ### Added
 
 - **Public advisory board on the Provenra site** (`site/advisories.html`): a
@@ -302,7 +304,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.6.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.7.0...HEAD
+[1.7.0]: https://github.com/AliIbrahim996/sbvf/compare/1.6.0...1.7.0
 [1.6.0]: https://github.com/AliIbrahim996/sbvf/compare/1.5.0...1.6.0
 [1.5.0]: https://github.com/AliIbrahim996/sbvf/compare/1.4.0...1.5.0
 [1.4.0]: https://github.com/AliIbrahim996/sbvf/compare/1.3.0...1.4.0
