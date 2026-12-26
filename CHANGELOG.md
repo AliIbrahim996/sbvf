@@ -11,6 +11,23 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **AI second-opinion detector** (opt-in `--ai-detect`; reviewer item 7.8): an LLM
+  pass reads each source file and proposes vulnerabilities the per-file taint engine
+  misses (unusual sinks, flows it doesn't model), then every candidate is
+  **validated against the real file** — its verbatim line quote must match within ±3
+  lines or it is dropped — so a hallucinated line never becomes a finding or reaches
+  confirmation. New
+  `sbvf/agents/detector.py` (hardened: source is wrapped in delimiters and declared
+  *data, not instructions*) and `sbvf/aidetect.py` (anonymization, validation,
+  engine-vs-AI merge keyed by `(file, class, line±2)`). Privacy: a detector sends
+  whole files to the provider, so it is **off by default** (honours item 3.6's
+  `SBVF_AI_SEND_CODE` promise) and runs only on the explicit opt-in. New
+  `benchmarks/ai_detection.py` measures the AI delta on the labeled third-party apps
+  (engine / AI-alone / union rows, precision scored via the apps' fixed files, scores
+  reported with **and** without anonymization to expose training-data contamination,
+  DVWA AI-only candidates oracle-confirmed); it refuses to emit a snapshot under the
+  offline FakeProvider. CI tests the mechanism offline; the headline numbers come from
+  a documented real-provider run.
 - **OpenAPI / Postman import for the dynamic scan** (`python -m sbvf.apiscan`,
   reviewer item 7.7): point SBVF at an app's OpenAPI/Swagger or Postman spec and
   every importable injection point is confirmed against the *running* app with the
