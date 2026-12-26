@@ -243,3 +243,81 @@ def confirm_findings(findings: List[dict], base_url: str, *,
             findings_confirmed += 1
     return {"attempted": attempted, "confirmed": confirmed,
             "findings": findings_confirmed}
+
+
+def confirm_endpoints(endpoints: List, base_url: str, *, budget: int = 60,
+                      algorithm: str = "GA", allow_remote: bool = False,
+                      cookies: Optional[dict] = None, auth=None,
+                      time_based: bool = False,
+                      on_step: Optional[Callable] = None) -> dict:
+    """Confirm an explicit list of :class:`~sbvf.external.ExternalEndpoint` against
+    the app running at *base_url*, with the strict live-confirmation oracle.
+
+    This is the entry used when the endpoints come from an imported OpenAPI/Postman
+    spec (:mod:`sbvf.apispec`) rather than from a static finding: each endpoint is
+    driven by one search pass with ``Oracle(strict=True)``, so an unlabelled API
+    surface yields proofs, not guesses. (It never launches the app; the user runs
+    it and SBVF connects, same contract as :func:`confirm_findings`.)
+
+    Returns ``{"attempted", "confirmed", "results"}`` where *results* is one row per
+    endpoint ``{vuln, path, param, method, where, confirmed, [algorithm, evals,
+    payload, proof, error]}``. Raises :class:`TargetUnreachable` if the base URL is
+    down, and ``Target`` raises ``ValueError`` for a non-local host unless
+    *allow_remote* is set."""
+    from ..oracles import Target, Oracle
+    from ..algorithms import ALGORITHMS
+    from ..proof import build_proof
+
+    algo = ALGORITHMS.get(algorithm) or ALGORITHMS["GA"]
+
+    def step(kind: str, text: str, **data):
+        if on_step:
+            on_step(Step(kind=kind, text=text, data=data))
+
+    if auth is not None:
+        auth.login()
+
+    probe = Target(base_url, allow_remote=allow_remote, cookies=cookies, auth=auth)
+    try:
+        probe.get("/")
+    except Exception as exc:
+        raise TargetUnreachable(
+            f"could not reach {base_url} - is the application running there? ({exc})")
+
+    eps = _with_time_based(endpoints) if time_based else list(endpoints)
+    attempted = confirmed = 0
+    results: List[dict] = []
+    confirmed_sqli: set = set()
+    for e in eps:
+        if e.vuln == "sqli_time" and (e.path, e.param, e.method, e.where) in confirmed_sqli:
+            continue
+        attempted += 1
+        label = _LABEL.get(e.vuln, e.vuln)
+        where = _where_suffix(e.param, e.where)
+        row = {"vuln": e.vuln, "path": e.path, "param": e.param,
+               "method": e.method, "where": e.where, "confirmed": False}
+        try:
+            t = Target(base_url, allow_remote=allow_remote, cookies=cookies, auth=auth)
+            o = Oracle(t, e.path, e.param, e.vuln, extra=e.extra, method=e.method,
+                       where=e.where, path_template=e.path_template,
+                       strict=True, redirect_decoy=getattr(e, "decoy", None))
+            res = algo(o, budget, 0)
+        except Exception as exc:
+            row["error"] = str(exc)
+            results.append(row)
+            step("confirm", f"   could not test {label} at {e.path}{where}: {exc}")
+            continue
+        if res.confirmed:
+            if e.vuln == "sqli":
+                confirmed_sqli.add((e.path, e.param, e.method, e.where))
+            row.update(confirmed=True, algorithm=res.algorithm,
+                       evals=res.evals_to_first, payload=res.best_payload)
+            if o.proof:
+                row["proof"] = build_proof(e.vuln, o.proof, param=e.param)
+            confirmed += 1
+            step("confirm", f"   CONFIRMED {label}: {e.method} {e.path}{where} "
+                            f"in {res.evals_to_first} request(s)")
+        else:
+            step("confirm", f"   not reproduced: {label} at {e.path}{where}")
+        results.append(row)
+    return {"attempted": attempted, "confirmed": confirmed, "results": results}

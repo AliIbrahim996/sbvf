@@ -605,6 +605,39 @@ figure — how many statically-reported points the search proves exploitable —
 runs the algorithm
 on real open-source code, not just the benchmark apps.
 
+### Spec-driven dynamic scan (`sbvf.apiscan`)
+
+When route recovery is unsupported (Laravel, Yii, Rails, …) or you simply have the
+contract already, point SBVF at the app's **OpenAPI/Swagger or Postman** spec. It
+launches and clones nothing — you run the app yourself, SBVF imports its endpoints,
+parameters and types from the spec and confirms each importable injection point
+against the running app with the strict oracle:
+
+```bash
+python -m sbvf.apiscan \
+  --base http://127.0.0.1:8000 \
+  --spec openapi.json            # or --openapi / --postman; autodetected
+```
+
+- **Any stack.** The spec supplies the surface, so this works where source-based
+  route recovery does not.
+- **The spec's host is ignored** — only request *paths* are used, against `--base`.
+  A spec that points at a production URL never becomes a remote scan;
+  `--allow-remote` stays the only way off localhost (local lab instances only).
+  Pass `--base` as the origin only (`scheme://host:port`, no path) — the spec's own
+  base path (`servers[0].url` / `basePath`) is applied on top.
+- **Tight, type-driven probing.** A string param is tried for XSS and SQLi, an
+  integer for SQLi; redirect-looking names (`url`, `redirect_uri`, `next`, …) add
+  open redirect; command-injection and SSTI run only on name hints (`cmd`, `host`,
+  `template`, …) or with `--all-classes`. Identity/page classes (IDOR, RBAC, …) are
+  not imported — they need context a spec does not carry.
+- **Not-yet-drivable inputs are skipped with a reason, never silently dropped:**
+  JSON request bodies (the oracle form-encodes), header/cookie params, booleans,
+  and state-changing methods (PUT/PATCH/DELETE). A count is printed up front and
+  `--max-endpoints` caps the probe volume. YAML specs aren't read (the core is
+  dependency-free) — convert to JSON first. The command exits non-zero when a
+  vulnerability is confirmed (`--exit-zero` to override), so it gates CI.
+
 ## Next.js frontend (optional)
 
 A modern React/Next.js client lives in `frontend/`. It reuses the Python SSE API

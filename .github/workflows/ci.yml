@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The five unittest suites, run as modules exactly as the README documents
+        # The unittest suites, run as modules exactly as the README documents
         # (python -m tests.<suite>). The core and the dashboard are stdlib-only, so
         # no pip install is needed: test_store skips without DATABASE_URL and
         # test_agents runs against an injected fake provider.
@@ -36,6 +36,9 @@ jobs:
           - test_ui_server
           - test_auth
           - test_mrbot
+          - test_idor
+          - test_osv
+          - test_apispec
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12
