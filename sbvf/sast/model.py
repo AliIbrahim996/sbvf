@@ -19,6 +19,7 @@ from typing import Optional
 VULN_INFO = {
     "sqli": {
         "cwe": "CWE-89", "severity": "high", "title": "SQL Injection",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input reaches a SQL query without parameterization or escaping.",
         "owner": "Backend / data access", "exposure": ["Data", "Accounts", "Systems"],
         "impact": "An attacker can read or modify the whole database — user records, "
@@ -33,6 +34,7 @@ VULN_INFO = {
     },
     "xss": {
         "cwe": "CWE-79", "severity": "high", "title": "Cross-Site Scripting (XSS)",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input is written to an HTML response without output encoding.",
         "owner": "Frontend / templating", "exposure": ["Accounts", "Data"],
         "impact": "An attacker can run script in victims' browsers: steal session cookies "
@@ -47,6 +49,7 @@ VULN_INFO = {
     },
     "command_injection": {
         "cwe": "CWE-78", "severity": "high", "title": "OS Command Injection",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input reaches an operating-system command interpreter.",
         "owner": "Backend / platform", "exposure": ["Systems", "Data", "Accounts"],
         "impact": "An attacker can run arbitrary commands on the server with the app's "
@@ -61,6 +64,7 @@ VULN_INFO = {
     },
     "code_injection": {
         "cwe": "CWE-94", "severity": "high", "title": "Code Injection",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input reaches a dynamic code-evaluation sink (eval/exec).",
         "owner": "Backend", "exposure": ["Systems", "Data", "Accounts"],
         "impact": "An attacker can execute arbitrary application code, equivalent to full "
@@ -73,6 +77,7 @@ VULN_INFO = {
     },
     "file_inclusion": {
         "cwe": "CWE-98", "severity": "high", "title": "File Inclusion",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input controls an include/require path.",
         "owner": "Backend", "exposure": ["Systems", "Data"],
         "impact": "An attacker can include local or remote files — leaking source and "
@@ -85,6 +90,7 @@ VULN_INFO = {
     },
     "path_traversal": {
         "cwe": "CWE-22", "severity": "medium", "title": "Path Traversal",
+        "owasp_2021": "A01", "owasp_2025": "A01",
         "desc": "User input controls a filesystem path passed to a file operation.",
         "owner": "Backend", "exposure": ["Data"],
         "impact": "An attacker can read or write files outside the intended directory "
@@ -98,6 +104,7 @@ VULN_INFO = {
     },
     "open_redirect": {
         "cwe": "CWE-601", "severity": "medium", "title": "Open Redirect",
+        "owasp_2021": "A01", "owasp_2025": "A01",
         "desc": "User input controls a redirect target.",
         "owner": "Backend / auth", "exposure": ["Accounts"],
         "impact": "An attacker can send users to an attacker-controlled site from a "
@@ -110,6 +117,7 @@ VULN_INFO = {
     },
     "ssti": {
         "cwe": "CWE-1336", "severity": "critical", "title": "Server-Side Template Injection",
+        "owasp_2021": "A03", "owasp_2025": "A05",
         "desc": "User input is used as the template source itself (not as data passed to a "
                 "template), so the template engine evaluates attacker-written expressions.",
         "owner": "Backend / security engineering", "exposure": ["Systems", "Data", "Accounts"],
@@ -126,6 +134,7 @@ VULN_INFO = {
     },
     "ssrf": {
         "cwe": "CWE-918", "severity": "medium", "title": "Server-Side Request Forgery",
+        "owasp_2021": "A10", "owasp_2025": "A01",
         "desc": "User input controls the URL of an outbound server request.",
         "owner": "Backend / platform", "exposure": ["Systems", "Data"],
         "impact": "An attacker can make the server call internal services and cloud "
@@ -139,6 +148,7 @@ VULN_INFO = {
     },
     "idor": {
         "cwe": "CWE-639", "severity": "high", "title": "Insecure Direct Object Reference (IDOR)",
+        "owasp_2021": "A01", "owasp_2025": "A01",
         "desc": "A request-supplied object id reaches a data lookup with no ownership or "
                 "access-control check.",
         "owner": "Backend / auth", "exposure": ["Data", "Accounts"],
@@ -153,6 +163,7 @@ VULN_INFO = {
     },
     "missing_auth": {
         "cwe": "CWE-306", "severity": "high", "title": "Missing Authentication (Public Endpoint)",
+        "owasp_2021": "A07", "owasp_2025": "A07",
         "desc": "A sensitive endpoint returns protected data with no authentication, so an "
                 "unauthenticated caller can read it directly.",
         "owner": "Backend / auth", "exposure": ["Data", "Accounts"],
@@ -167,6 +178,7 @@ VULN_INFO = {
     },
     "weak_crypto": {
         "cwe": "CWE-327", "severity": "medium", "title": "Weak or Broken Cryptography",
+        "owasp_2021": "A02", "owasp_2025": "A04",
         "desc": "A weak hash (MD5/SHA-1) or a broken cipher/mode (DES, 3DES, RC4, ECB) is used.",
         "owner": "Backend / security engineering", "exposure": ["Data", "Accounts"],
         "impact": "Hashes can be cracked or forged with commodity hardware, and weak "
@@ -181,6 +193,7 @@ VULN_INFO = {
     },
     "broken_tls": {
         "cwe": "CWE-295", "severity": "high", "title": "Improper Certificate Validation",
+        "owasp_2021": "A07", "owasp_2025": "A07",
         "desc": "TLS certificate or hostname verification is disabled for an outbound connection.",
         "owner": "Backend / platform", "exposure": ["Data", "Accounts", "Systems"],
         "impact": "Anyone on the network path can impersonate the remote service and read "
@@ -195,6 +208,7 @@ VULN_INFO = {
     },
     "hardcoded_secret": {
         "cwe": "CWE-798", "severity": "high", "title": "Hard-coded Credentials or Key",
+        "owasp_2021": "A07", "owasp_2025": "A07",
         "desc": "A key, secret, password, token or IV is embedded as a literal in source code.",
         "owner": "Backend / DevOps", "exposure": ["Accounts", "Data", "Systems"],
         "impact": "Anyone with read access to the repository, a build artifact or a leaked "
@@ -210,6 +224,7 @@ VULN_INFO = {
     },
     "weak_random": {
         "cwe": "CWE-338", "severity": "medium", "title": "Insecure Randomness",
+        "owasp_2021": "A02", "owasp_2025": "A04",
         "desc": "A non-cryptographic PRNG (random, Math.random, rand/mt_rand/uniqid) generates a secret value.",
         "owner": "Backend / security engineering", "exposure": ["Accounts", "Data"],
         "impact": "Tokens, reset links, session ids and keys can be predicted from a few "
@@ -223,6 +238,7 @@ VULN_INFO = {
     # --- OWASP A02: Security Misconfiguration (sbvf/sast/rules.py) ------------
     "debug_enabled": {
         "cwe": "CWE-489", "severity": "high", "title": "Debug Mode Enabled",
+        "owasp_2021": "A05", "owasp_2025": "A02",
         "desc": "A debug/development flag is turned on (DEBUG=True, app.debug, WP_DEBUG).",
         "owner": "Backend / DevOps", "exposure": ["Systems", "Data"],
         "impact": "Debug mode returns stack traces, source and configuration to users, "
@@ -236,6 +252,7 @@ VULN_INFO = {
     },
     "permissive_cors": {
         "cwe": "CWE-942", "severity": "medium", "title": "Permissive CORS Policy",
+        "owasp_2021": "A05", "owasp_2025": "A02",
         "desc": "Cross-Origin Resource Sharing allows any origin (wildcard or reflected).",
         "owner": "Backend / platform", "exposure": ["Data", "Accounts"],
         "impact": "Any website can make credentialed requests and read the responses, so "
@@ -248,6 +265,7 @@ VULN_INFO = {
     },
     "insecure_cookie": {
         "cwe": "CWE-614", "severity": "medium", "title": "Insecure Cookie Flags",
+        "owasp_2021": "A05", "owasp_2025": "A02",
         "desc": "A session or security cookie is set without the Secure and/or HttpOnly flag.",
         "owner": "Backend / auth", "exposure": ["Accounts"],
         "impact": "Without Secure the cookie is sent over plain HTTP and can be sniffed; "
@@ -261,6 +279,7 @@ VULN_INFO = {
     },
     "security_misconfig": {
         "cwe": "CWE-16", "severity": "medium", "title": "Security Misconfiguration",
+        "owasp_2021": "A05", "owasp_2025": "A02",
         "desc": "An insecure setting (wildcard ALLOWED_HOSTS, verbose error display, "
                 "server fingerprint exposure).",
         "owner": "Backend / DevOps", "exposure": ["Systems", "Data"],
@@ -276,6 +295,7 @@ VULN_INFO = {
     # --- OWASP A08: Software and Data Integrity Failures (sbvf/sast/rules.py) -
     "insecure_deserialization": {
         "cwe": "CWE-502", "severity": "high", "title": "Insecure Deserialization",
+        "owasp_2021": "A08", "owasp_2025": "A08",
         "desc": "Data is deserialized with a format that can reconstruct arbitrary objects "
                 "(pickle, marshal, PHP unserialize, node-serialize, unsafe YAML).",
         "owner": "Backend / security engineering", "exposure": ["Systems", "Data", "Accounts"],
@@ -293,6 +313,7 @@ VULN_INFO = {
     # --- Improvement 4.6: XXE (A02), JWT (A07), mass assignment (A08) ---------
     "xxe": {
         "cwe": "CWE-611", "severity": "high", "title": "XML External Entity (XXE)",
+        "owasp_2021": "A05", "owasp_2025": "A02",
         "desc": "An XML parser is configured to expand entities or load external DTDs.",
         "owner": "Backend / security engineering", "exposure": ["Systems", "Data"],
         "impact": "A crafted XML document can make the parser read local files (config, "
@@ -306,6 +327,7 @@ VULN_INFO = {
     },
     "jwt_weak": {
         "cwe": "CWE-347", "severity": "high", "title": "JWT Not Properly Verified",
+        "owasp_2021": "A02", "owasp_2025": "A04",
         "desc": "A JSON Web Token is decoded without signature or expiry checks, or the "
                 "'none' algorithm is accepted.",
         "owner": "Backend / auth", "exposure": ["Accounts", "Data"],
@@ -319,6 +341,7 @@ VULN_INFO = {
     },
     "mass_assignment": {
         "cwe": "CWE-915", "severity": "medium", "title": "Mass Assignment",
+        "owasp_2021": "A08", "owasp_2025": "A08",
         "desc": "The whole request body is bound onto a data model, or the model guards no fields.",
         "owner": "Backend / API", "exposure": ["Accounts", "Data"],
         "impact": "A client can set fields the form never offered, such as role, is_admin, "
@@ -332,6 +355,7 @@ VULN_INFO = {
     # --- OWASP A10: Mishandling Exceptions (sbvf/sast/rules.py) ---------------
     "error_info_leak": {
         "cwe": "CWE-209", "severity": "medium", "title": "Sensitive Data in Error Message",
+        "owasp_2021": "A04", "owasp_2025": "A10",
         "desc": "An exception message, stack trace or traceback is returned or echoed to the "
                 "client instead of being logged server-side.",
         "owner": "Backend / security engineering", "exposure": ["Systems", "Data"],
@@ -348,6 +372,7 @@ VULN_INFO = {
     },
     "swallowed_exception": {
         "cwe": "CWE-390", "severity": "low", "title": "Swallowed or Overly Broad Exception",
+        "owasp_2021": "A04", "owasp_2025": "A10",
         "desc": "An exception is caught and silently ignored (empty catch / except: pass) or a "
                 "bare/overly broad handler hides the error condition.",
         "owner": "Backend / engineering", "exposure": ["Systems", "Data"],
@@ -363,6 +388,7 @@ VULN_INFO = {
     # --- OWASP A03: Supply Chain (sbvf/sast/supply_chain.py) ------------------
     "unpinned_dependency": {
         "cwe": "CWE-1104", "severity": "low", "title": "Unpinned Dependency Version",
+        "owasp_2021": "A06", "owasp_2025": "A03",
         "desc": "A dependency is declared with a floating or unbounded version "
                 "(*, latest, a 1.x wildcard, or an open >= range) instead of a pinned version.",
         "owner": "DevOps / platform", "exposure": ["Systems", "Data"],
@@ -377,6 +403,7 @@ VULN_INFO = {
     },
     "insecure_dependency_source": {
         "cwe": "CWE-829", "severity": "high", "title": "Insecure Dependency Source",
+        "owasp_2021": "A08", "owasp_2025": "A08",
         "desc": "A dependency is fetched over an untrusted channel (http://, git:// or git+http).",
         "owner": "DevOps / platform", "exposure": ["Systems", "Data", "Accounts"],
         "impact": "Code pulled over a non-TLS or unverified channel can be tampered with in "
@@ -390,6 +417,7 @@ VULN_INFO = {
     },
     "vulnerable_dependency": {
         "cwe": "CWE-1395", "severity": "high", "title": "Vulnerable Dependency (Known CVE)",
+        "owasp_2021": "A06", "owasp_2025": "A03",
         "desc": "A pinned dependency version carries a published security advisory "
                 "(CVE / GHSA) according to the OSV.dev database. The advisory's own "
                 "severity and fixed version are reported per finding; the finding "
@@ -406,6 +434,58 @@ VULN_INFO = {
         ],
     },
 }
+
+# OWASP Top 10 category names, per edition. Each VULN_INFO class carries an
+# ``owasp_2021`` and ``owasp_2025`` *code* (e.g. "A05"); these dicts give the
+# human name for reports/compliance mapping. The reviewer asked for 2021 AND
+# 2025 because the editions renumber (2025 is this project's primary: the
+# engine's rule steps already use it). Codes are assigned by each class's CWE
+# against the official per-category CWE lists at owasp.org/Top10 (error_info_leak's
+# CWE-209 is listed under 2021 A04). A few classes whose CWE is in no Top 10 list
+# for an edition are mapped to the nearest category: SSTI (CWE-1336, injection) in
+# both editions; debug_enabled (CWE-489 -> A05 Security Misconfiguration) and
+# swallowed_exception (CWE-390 -> A04 Insecure Design) in 2021, where the
+# "mishandling of exceptional conditions" theme (2025 A10) had no own category.
+OWASP_2021 = {
+    "A01": "Broken Access Control",
+    "A02": "Cryptographic Failures",
+    "A03": "Injection",
+    "A04": "Insecure Design",
+    "A05": "Security Misconfiguration",
+    "A06": "Vulnerable and Outdated Components",
+    "A07": "Identification and Authentication Failures",
+    "A08": "Software and Data Integrity Failures",
+    "A09": "Security Logging and Monitoring Failures",
+    "A10": "Server-Side Request Forgery (SSRF)",
+}
+OWASP_2025 = {
+    "A01": "Broken Access Control",
+    "A02": "Security Misconfiguration",
+    "A03": "Software Supply Chain Failures",
+    "A04": "Cryptographic Failures",
+    "A05": "Injection",
+    "A06": "Insecure Design",
+    "A07": "Authentication Failures",
+    "A08": "Software or Data Integrity Failures",
+    "A09": "Security Logging and Alerting Failures",
+    "A10": "Mishandling of Exceptional Conditions",
+}
+
+
+def owasp_label(vuln: str, edition: str = "2025") -> str:
+    """Return e.g. "A05:2025 - Injection" for a vuln class, or "" if unmapped.
+
+    `edition` is "2025" (default) or "2021".
+    """
+    info = VULN_INFO.get(vuln)
+    if not info:
+        return ""
+    code = info.get("owasp_" + edition)
+    names = OWASP_2025 if edition == "2025" else OWASP_2021
+    if not code or code not in names:
+        return ""
+    return f"{code}:{edition} - {names[code]}"
+
 
 # Injection vulnerability classes whose taint a *content-neutralising* sanitizer
 # (a numeric cast, percent-/base64-encoding, etc.) renders safe. Deliberately

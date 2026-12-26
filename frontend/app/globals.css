@@ -238,6 +238,9 @@ input::placeholder { color: var(--faint); }
 .btn-ghost { background: var(--surface); border-color: var(--line-strong); color: var(--ink-soft); }
 .btn-ghost:hover:not(:disabled) { border-color: var(--faint); color: var(--ink); }
 .btn-ghost:disabled { opacity: .45; cursor: not-allowed; }
+/* anchor-as-button (export links) cannot use :disabled */
+.btn-ghost.disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }
+a.btn { text-decoration: none; }
 .btn-sm { padding: 8px 14px; font-size: 13px; }
 .btn-lg { padding: 13px 26px; font-size: 15.5px; }
 .btn-lg svg { width: 18px; height: 18px; }

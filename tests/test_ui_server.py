@@ -418,7 +418,7 @@ class TestRouting(unittest.TestCase):
         # Every persistence-backed GET answers 503 (not 404/500) with the DB off.
         with _Server() as s:
             for path in ("/api/scans", "/api/scans/1", "/api/scans/1/ai",
-                         "/api/activity", "/api/chat"):
+                         "/api/scans/1/export", "/api/activity", "/api/chat"):
                 status, _ = s.request("GET", path)
                 self.assertEqual(status, 503, path)
 
@@ -580,6 +580,89 @@ class TestRouteTableIntegrity(unittest.TestCase):
             name = entry[2]
             self.assertTrue(hasattr(server.UIHandler, name),
                             f"route handler {name!r} is missing")
+
+
+class TestExportRoute(unittest.TestCase):
+    """GET /api/scans/<id>/export?format=... downloads a stored scan as
+    JSON/SARIF/CSV/HTML (reviewer 7.9). Persistence is faked so the route runs
+    without a real database."""
+
+    FAKE = {
+        "id": 5, "root": "/app", "frameworks": ["flask"], "files_scanned": 3,
+        "counts": {}, "status": "done",
+        "findings": [
+            {"vuln": "xss", "file": "a.php", "line": 2,
+             "code": "echo $_GET['q'];", "sink": "echo", "source": "$_GET",
+             "severity": "high", "message": "reflected"},
+            {"vuln": "sqli", "file": "b.py", "line": 9, "code": "q='SELECT '+x",
+             "sink": "execute", "source": "request.args", "severity": "high"},
+        ],
+    }
+
+    def setUp(self):
+        self._orig_enabled = server.store.is_enabled
+        self._orig_get = server.store.repository.get_scan
+        server.store.is_enabled = lambda: True
+        server.store.repository.get_scan = (
+            lambda scan_id, **kw: dict(self.FAKE) if scan_id == 5 else None)
+
+    def tearDown(self):
+        server.store.is_enabled = self._orig_enabled
+        server.store.repository.get_scan = self._orig_get
+
+    def _get(self, path):
+        """GET returning (status, headers dict, body text)."""
+        conn = http.client.HTTPConnection("127.0.0.1", self._port, timeout=30)
+        try:
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            return (resp.status, {k.lower(): v for k, v in resp.getheaders()},
+                    resp.read().decode("utf-8", "replace"))
+        finally:
+            conn.close()
+
+    def test_formats(self):
+        with _Server() as s:
+            self._port = s.port
+
+            status, hdrs, body = self._get("/api/scans/5/export?format=csv")
+            self.assertEqual(status, 200)
+            self.assertIn("text/csv", hdrs["content-type"])
+            self.assertIn('attachment; filename="sbvf-scan-5.csv"',
+                          hdrs["content-disposition"])
+            self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+            # BOM + header row with the OWASP columns
+            self.assertIn("owasp_2025", body.splitlines()[0])
+
+            status, hdrs, body = self._get("/api/scans/5/export?format=html")
+            self.assertEqual(status, 200)
+            self.assertIn("text/html", hdrs["content-type"])
+            self.assertIn("<!DOCTYPE html>", body)
+            self.assertIn("Content-Security-Policy", body)
+            self.assertNotIn("<script>", body)          # code echoed as text only
+
+            status, hdrs, body = self._get("/api/scans/5/export?format=sarif")
+            self.assertEqual(status, 200)
+            self.assertIn("sarif", hdrs["content-type"])
+            self.assertEqual(json.loads(body)["version"], "2.1.0")
+
+            # default format is json
+            status, hdrs, body = self._get("/api/scans/5/export")
+            self.assertEqual(status, 200)
+            self.assertIn("application/json", hdrs["content-type"])
+            self.assertEqual(json.loads(body)["id"], 5)
+
+    def test_bad_format_is_400(self):
+        with _Server() as s:
+            self._port = s.port
+            status, _, _ = self._get("/api/scans/5/export?format=xml")
+            self.assertEqual(status, 400)
+
+    def test_unknown_scan_is_404(self):
+        with _Server() as s:
+            self._port = s.port
+            status, _, _ = self._get("/api/scans/9/export?format=csv")
+            self.assertEqual(status, 404)
 
 
 if __name__ == "__main__":

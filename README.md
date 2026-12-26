@@ -345,6 +345,36 @@ jobs:
 The CLI still exits non-zero when any high-severity finding is present, so it can
 also gate a build directly.
 
+#### CSV / HTML export and OWASP Top 10 mapping
+
+Besides JSON (`--json`) and SARIF, the scanner exports a spreadsheet-friendly
+CSV and a self-contained HTML report:
+
+```bash
+python -m sbvf.scan_code . --csv findings.csv --html report.html
+```
+
+- **CSV** — one row per finding with stable columns, including each finding's
+  **OWASP Top 10 2025 and 2021** category and its **CWE**, for management and
+  compliance reporting. Cells that a spreadsheet might execute as a formula are
+  neutralised.
+- **HTML** — a single offline file (no external assets, no network) with an
+  OWASP-category breakdown and the findings ordered **proven → likely →
+  possible**, then by severity. The scanned code is shown escaped under a strict
+  Content-Security-Policy, and the dynamic-proof response body is intentionally
+  omitted, so the report is safe to pass around.
+
+Every vulnerability class is mapped to its OWASP Top 10 category for **both**
+editions (2025 is primary; the mapping is by CWE against the official lists).
+The categories also appear as SARIF `external/owasp/2025/...` tags.
+
+The dashboard serves all four formats for a stored scan, alongside the existing
+PDF:
+
+```
+GET /api/scans/<id>/export?format=csv   # or html | json | sarif (default json)
+```
+
 #### Diff mode (report only what a pull request changed)
 
 `--diff BASE` scans the whole tree but reports only the findings on lines the

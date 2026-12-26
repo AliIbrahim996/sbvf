@@ -9,6 +9,24 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **CSV and HTML export, plus OWASP Top 10 compliance mapping** (reviewer item
+  7.9): `scan_code --csv FILE` writes one row per finding (with OWASP 2025/2021
+  and CWE columns), and `--html FILE` writes a self-contained, offline HTML
+  report (OWASP breakdown, findings ordered proven → likely → possible then by
+  severity). The dashboard's scan page gains CSV and HTML download buttons next
+  to the existing PDF export, served by
+  `GET /api/scans/<id>/export?format=csv|html|json|sarif`. Every vulnerability
+  class now carries an `owasp_2021` and `owasp_2025`
+  category (assigned by CWE against the official Top 10 lists; 2025 is primary),
+  surfaced in the exports and as SARIF `external/owasp/...` tags. The reports are
+  built to be safe artifacts of a security tool: all scanned-code text is
+  HTML-escaped under a strict CSP, no link is built from finding data, the
+  dynamic-proof response excerpt is omitted, and CSV cells that could be read as
+  spreadsheet formulas are neutralised. Presentation only — no severity, counts,
+  exit-gate or default `--json`/DB output changes. New `sbvf/sast/report.py`.
+
 ## [1.4.0] - 2026-12-26
 
 ### Added

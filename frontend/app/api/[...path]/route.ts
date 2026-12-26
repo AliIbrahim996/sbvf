@@ -25,6 +25,10 @@ function withSetCookie(upstream: Response, headers: Record<string, string>): Hea
   const out = new Headers(headers);
   const setCookie = upstream.headers.get("set-cookie");
   if (setCookie) out.set("set-cookie", setCookie);
+  // Carry a download filename through for export endpoints (CSV/HTML/SARIF/JSON);
+  // SSE and JSON responses carry none, so this is a no-op for them.
+  const disposition = upstream.headers.get("content-disposition");
+  if (disposition) out.set("content-disposition", disposition);
   return out;
 }
 
