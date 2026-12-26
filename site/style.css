@@ -120,7 +120,18 @@ img, svg { max-width: 100%; }
 .iconButton { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); cursor: pointer; }
 .iconButton:hover { color: var(--text); border-color: var(--accent); }
 .iconButton svg { width: 17px; height: 17px; fill: currentColor; }
-@media (max-width: 760px) { .tabs { display: none; } }
+/* On phones the header wraps the section tabs onto their own scrollable row
+   instead of hiding them — otherwise the separate pages (Try it, Advisories)
+   would be unreachable on mobile. */
+@media (max-width: 760px) {
+  .top { flex-wrap: wrap; row-gap: 10px; column-gap: 12px; }
+  .tabs {
+    order: 10; width: 100%; margin-inline-start: 0; gap: 4px;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { padding: 7px 10px; }
+}
 
 /* ---- Buttons --------------------------------------------------------------- */
 
