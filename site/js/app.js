@@ -22,7 +22,8 @@
     ['Template injection (SSTI)', 'CWE-1336'], ['Path traversal', 'CWE-22'],
     ['File inclusion', 'CWE-98'], ['Open redirect', 'CWE-601'],
     ['Server-side request forgery', 'CWE-918'], ['Insecure direct object ref', 'CWE-639'],
-    ['Insecure deserialization', 'CWE-502'], ['XML external entity', 'CWE-611']
+    ['Insecure deserialization', 'CWE-502'], ['XML external entity', 'CWE-611'],
+    ['LLM prompt injection', 'CWE-1427'], ['Secret sent to an LLM', 'CWE-201']
   ];
   (function fillClasses() {
     var g = $('classGrid');

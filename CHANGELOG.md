@@ -9,6 +9,22 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **OWASP LLM Top 10 detection (prompt injection + sensitive info in prompts)**:
+  the Python taint engine now understands apps that call an LLM (OpenAI /
+  Anthropic SDKs). It flags `llm_prompt_injection` (CWE-1427, OWASP **LLM01:2025**)
+  when untrusted request input reaches an *instruction* slot of an LLM call — a
+  `system=` / `instructions=` argument, a `role:system`/`developer` message, or a
+  role-less `prompt=` — so normal user-role input is not flagged; and
+  `llm_sensitive_info_in_prompt` (CWE-201, OWASP **LLM02:2025**) when a hard-coded
+  secret literal flows into a prompt sent to the provider. LLM analysis runs only
+  in files that import a supported SDK (so `.create()` never collides with ORM
+  calls), and the client-constructor `api_key=` is not treated as a prompt leak.
+  Surfaced as SARIF `external/owasp-llm/...` tags; mapped to the nearest web Top 10
+  categories for the existing exports (Injection; Cryptographic Failures). This is
+  default static analysis (no flag); scans of code with no LLM calls are unchanged.
+
 ## [1.5.0] - 2026-12-26
 
 ### Added
