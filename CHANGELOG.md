@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-27
+
 ### Added
 
 - **Nearest-wins mediation for Maven transitive dependencies** (`--maven-transitive`):
@@ -427,7 +429,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.11.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.12.0...HEAD
+[1.12.0]: https://github.com/AliIbrahim996/sbvf/compare/1.11.0...1.12.0
 [1.11.0]: https://github.com/AliIbrahim996/sbvf/compare/1.10.0...1.11.0
 [1.10.0]: https://github.com/AliIbrahim996/sbvf/compare/1.9.0...1.10.0
 [1.9.0]: https://github.com/AliIbrahim996/sbvf/compare/1.8.0...1.9.0
