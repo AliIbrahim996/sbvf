@@ -48,6 +48,7 @@ class TestCatalog(unittest.TestCase):
         # LLM-app classes are a different meaning (apps that call LLMs).
         self.assertNotIn("llm_prompt_injection", AI_RISK_CLASSES)
         self.assertNotIn("llm_sensitive_info_in_prompt", AI_RISK_CLASSES)
+        self.assertNotIn("llm_improper_output_handling", AI_RISK_CLASSES)
 
 
 class TestProfile(unittest.TestCase):

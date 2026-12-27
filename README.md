@@ -660,7 +660,8 @@ Two limits, stated honestly:
 
 #### LLM application security (OWASP LLM Top 10)
 
-For apps that call an LLM, the Python taint engine detects two OWASP-LLM risks.
+For apps that call an LLM, the Python taint engine detects three OWASP-LLM risks
+(the first two in Python and JS/TS; the third, output handling, in Python only).
 This is part of the default static scan (no flag). It runs in **Python** files that
 `import openai` / `anthropic`, and in **JavaScript / TypeScript** files that import a
 known LLM SDK — `openai`, `@anthropic-ai/sdk`, or the Vercel AI SDK (`ai`) — so an
@@ -680,18 +681,30 @@ LLM call.
   into prompt content sent to the provider. The client-constructor `api_key=` is
   *not* flagged (that is where the key belongs; a literal key there is still caught
   by the existing `hardcoded_secret` rule).
+- **`llm_improper_output_handling`** (CWE-1426, OWASP **LLM05:2025**, Python only):
+  the text an LLM **returns** flows, unvalidated, into a dangerous sink — SQL, a
+  shell / `os.system`, `eval` / `exec`, a template (SSTI), rendered HTML, an
+  outbound URL (SSRF) or a file path. A second taint pass treats the model's output
+  (`resp.choices[0].message.content`, `resp.content[0].text`, a helper that returns
+  it, `await` forms) as an untrusted source and reuses the same sinks and
+  sanitizers, so a constant-prompt flow is caught even with no request input. It is
+  rated **possible** (model output is not a reproducibly attacker-controlled request
+  parameter, so it is never dynamically confirmed). Response **metadata**
+  (`usage`, `id`, `model`, `finish_reason`, token counts, …) is not model text and
+  does not taint; a parameterized query, `int(...)`, an escaping template or a
+  re-prompt is clean; a flow already reported in pass 1 (request → prompt → output →
+  sink) stays its native class (e.g. `sqli`) and is **not** duplicated.
 
-Both are rated high and surfaced as SARIF `external/owasp-llm/llm01|llm02` tags;
-for the existing exports they map to the nearest web Top 10 categories (Injection;
-Cryptographic Failures). In JavaScript/TypeScript the request **sources** are the
-Express / NestJS inputs the engine already tracks (`req.query` / `req.body` / `@Body`
-…); the JS secret check matches an inline secret literal in a prompt slot (unlike
-Python, it does not yet follow a secret assigned to a variable first). Insecure
-handling of model **output** that reaches a code, SQL, command or HTML sink is
-already caught by the ordinary taint rules when the prompt itself is
-request-tainted; a dedicated LLM05:2025 *Improper Output Handling* source (treating
-model output as untrusted even for a constant prompt), plus LangChain and litellm,
-are a planned follow-up.
+All three are rated high (the output-handling finding at *possible* confidence) and
+surfaced as SARIF `external/owasp-llm/llm01|llm02|llm05` tags; for the existing
+exports they map to the nearest web Top 10 categories (Injection; Cryptographic
+Failures). In JavaScript/TypeScript the request **sources** are the Express / NestJS
+inputs the engine already tracks (`req.query` / `req.body` / `@Body` …); the JS
+secret check matches an inline secret literal in a prompt slot (unlike Python, it
+does not yet follow a secret assigned to a variable first). The output-handling pass
+is **Python-only** and single-file (a model call and a sink in different modules —
+as in many text-to-SQL apps — are not linked); JS/TS output handling, cross-file
+flows, LangChain and litellm are a planned follow-up.
 
 #### Pull/merge request review bot (GitHub and GitLab)
 

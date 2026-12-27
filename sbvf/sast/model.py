@@ -521,6 +521,31 @@ VULN_INFO = {
             "Review what context is sent to the model so sensitive data is excluded.",
         ],
     },
+    "llm_improper_output_handling": {
+        "cwe": "CWE-1426", "severity": "high",
+        "title": "Improper Handling of LLM Output (model output reaches a sink)",
+        "owasp_2021": "A03", "owasp_2025": "A05", "owasp_llm": "LLM05:2025",
+        "desc": "The text an LLM returns is treated as trusted and flows, unvalidated, "
+                "into a dangerous sink — SQL, a shell/`os.system`, `eval`/`exec`, a "
+                "template, rendered HTML, an outbound URL or a file path. Model output "
+                "is attacker-influenceable (via the prompt or the training data), so "
+                "this is a downstream injection with the LLM as the source (OWASP "
+                "LLM05).",
+        "owner": "Engineering", "exposure": ["Data", "Systems", "Accounts"],
+        "impact": "Because the model's output is not under the application's control, "
+                  "passing it straight to a code/command/SQL/HTML sink turns a prompt "
+                  "injection (or a merely wrong completion) into the matching "
+                  "injection vulnerability — RCE, SQL injection, SSRF, path traversal "
+                  "or XSS — exactly as untrusted user input would.",
+        "fix": [
+            "Treat model output as untrusted: validate or constrain it (schemas, "
+            "allowlists, numeric/enum parsing) before it reaches any sink.",
+            "Use the sink's safe API — parameterized queries, argument lists instead "
+            "of a shell, auto-escaping templates — so model text is never code.",
+            "Never pass model output to `eval`/`exec` or a raw shell; if the model "
+            "selects an action, map its answer to a fixed, server-side allowlist.",
+        ],
+    },
 }
 
 # OWASP Top 10 for LLM Applications (2025) category titles, for the classes that
@@ -531,6 +556,7 @@ VULN_INFO = {
 OWASP_LLM_2025 = {
     "LLM01:2025": "Prompt Injection",
     "LLM02:2025": "Sensitive Information Disclosure",
+    "LLM05:2025": "Improper Output Handling",
 }
 
 # OWASP Top 10 category names, per edition. Each VULN_INFO class carries an
@@ -550,11 +576,12 @@ OWASP_LLM_2025 = {
 # "Software and Data Integrity Failures" — whose guidance is to "Ensure libraries
 # and dependencies ... are consuming trusted repositories" (installing a
 # nonexistent or look-alike name is exactly an untrusted-source/integrity failure).
-# llm_prompt_injection (CWE-1427) and llm_sensitive_info_in_prompt (CWE-201) are
-# OWASP-LLM risks (LLM01 / LLM02; see owasp_llm + OWASP_LLM_2025); neither CWE is on
-# any web Top 10 list, so they map to the nearest web category by theme: prompt
-# injection -> Injection (2025 A05 / 2021 A03); a secret disclosed to the model ->
-# the sensitive-data-exposure category, Cryptographic Failures (2025 A04 / 2021 A02).
+# llm_prompt_injection (CWE-1427), llm_sensitive_info_in_prompt (CWE-201) and
+# llm_improper_output_handling (CWE-1426) are OWASP-LLM risks (LLM01 / LLM02 / LLM05;
+# see owasp_llm + OWASP_LLM_2025); none of those CWEs is on any web Top 10 list, so
+# they map to the nearest web category by theme: prompt injection and improper output
+# handling (an LLM-sourced downstream injection) -> Injection (2025 A05 / 2021 A03); a
+# secret disclosed to the model -> Cryptographic Failures (2025 A04 / 2021 A02).
 OWASP_2021 = {
     "A01": "Broken Access Control",
     "A02": "Cryptographic Failures",
@@ -687,7 +714,13 @@ class Finding:
     @property
     def confidence(self) -> str:
         """Static confidence: a pattern rule is ``possible``, a taint flow ``likely``.
-        (``proven`` is assigned by live confirmation, see sbvf.sast.confirm.)"""
+        (``proven`` is assigned by live confirmation, see sbvf.sast.confirm.)
+
+        ``llm_improper_output_handling`` is ``possible``: its source is the model's
+        own output, which is not a reproducibly attacker-controlled request input, so
+        it is never dynamically confirmed and should not rank as ``likely``."""
+        if self.vuln == "llm_improper_output_handling":
+            return "possible"
         return "possible" if self.rule else "likely"
 
     @property
