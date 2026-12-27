@@ -116,6 +116,16 @@ def main(argv=None):
                     "skipped (as is a whole ecosystem configured for a private "
                     "registry via .npmrc / pip.conf / PIP_INDEX_URL / "
                     "npm_config_registry). Off by default (it leaves the host).")
+    ap.add_argument("--maven-resolve", action="store_true",
+                    help="OPT-IN NETWORK (use with --osv): fill in versions for "
+                    "DIRECT Maven dependencies declared without one (managed by a "
+                    "parent POM or imported BOM, e.g. Spring Boot starters), so --osv "
+                    "can check them. Parents/BOMs already in the repo are used without "
+                    "a fetch; otherwise the POM is fetched from Maven Central "
+                    "(repo1.maven.org) and only {group, artifact, version} is sent. "
+                    "No external fetch is made when a private <repositories> or "
+                    "~/.m2/settings.xml mirror is configured. Transitive dependencies "
+                    "are out of scope. Off by default (it leaves the host).")
     ap.add_argument("--ai-detect", action="store_true",
                     help="OPT-IN NETWORK + SENDS SOURCE: run an LLM second-opinion "
                     "detector that flags vulnerabilities the taint engine missed "
@@ -128,6 +138,9 @@ def main(argv=None):
 
     if not args.path and not args.repo:
         ap.error("provide a PATH to scan or --repo URL")
+    if args.maven_resolve and not args.osv:
+        print("[!] --maven-resolve only fills in versions for the --osv known-CVE "
+              "lookup; it has no effect without --osv.", file=sys.stderr)
     if args.diff and (args.repo or (args.path and is_repo_url(args.path))):
         ap.error("--diff compares the working tree against a base ref; it needs a "
                  "local checkout, not a remote repository URL")
@@ -160,8 +173,12 @@ def main(argv=None):
             from .sast.osv import scan_lockfiles
             from .sast.engine import counts_of_dicts
             print("[*] OSV: looking up pinned dependencies against OSV.dev (network) ...")
+            if args.maven_resolve:
+                print("[*] Maven: resolving managed versions for version-less direct "
+                      "dependencies (repo parents first, else Maven Central) ...")
             osv_findings, osv_report = scan_lockfiles(
-                os.path.abspath(target), on_step=_printer(args.verbose))
+                os.path.abspath(target), maven_resolve=args.maven_resolve,
+                on_step=_printer(args.verbose))
             result["osv"] = osv_report
             if osv_report.get("error"):
                 print(f"[!] OSV lookup failed ({osv_report['error']}); "
