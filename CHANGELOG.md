@@ -9,6 +9,32 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-28
+
+### Added
+
+- **MCP server and Claude Code plugin.** A new `sbvf/mcp_server.py` exposes the static
+  engine over the Model Context Protocol, so an MCP client (Claude Code, Claude Desktop,
+  Cursor, the MCP Inspector) can scan code on request. It is hand-rolled JSON-RPC with
+  **no third-party dependencies** (the core stays standard-library only), with two
+  transports — **stdio** and **stateless-JSON HTTP** — speaking the 2025 MCP protocol
+  line (`initialize` → `tools/list` → `tools/call`), echoing the client's
+  `protocolVersion` when supported. Three tools: `scan_path`, `scan_snippet` and
+  `check_dependencies`; each runs a `scan_code --json` subprocess (full CLI parity, no
+  engine changes; success judged by the report, not the exit code). HTTP binds loopback
+  and validates `Origin`/`Host` against DNS-rebinding, and a host→mount path translation
+  confines scans to the workspace. The repository is also a **Claude Code plugin**
+  (`.claude-plugin/plugin.json` + `marketplace.json`) that registers the server and a
+  `provenra:scan` skill, installable from the repo as a plugin marketplace. A
+  `docker compose up mcp` service serves the endpoint on `127.0.0.1:8765` with the
+  user's project mounted read-only. New `sbvf-mcp` entry point; `tests/test_mcp.py`
+  (JSON-RPC core, version negotiation, path confinement, Origin guard, manifest
+  version-sync) wired into CI. Findings stay static (`likely`/`possible`) and are never
+  reported as confirmed.
+- **Docs page on the site** (`/docs/`) covering MCP setup (plugin, Docker, stdio) and CI
+  integration recipes (a CLI `--fail-on` gate, the GitHub PR-review Action, SARIF code
+  scanning, GitLab SAST, and baselines), with a Docs link in the site nav.
+
 ## [1.21.0] - 2026-12-28
 
 ### Added
@@ -603,7 +629,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.21.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.22.0...HEAD
+[1.22.0]: https://github.com/AliIbrahim996/sbvf/compare/1.21.0...1.22.0
 [1.21.0]: https://github.com/AliIbrahim996/sbvf/compare/1.20.0...1.21.0
 [1.20.0]: https://github.com/AliIbrahim996/sbvf/compare/1.19.0...1.20.0
 [1.19.0]: https://github.com/AliIbrahim996/sbvf/compare/1.18.0...1.19.0
