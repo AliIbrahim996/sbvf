@@ -712,3 +712,18 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .proof-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 4px; }
 .proof-evidence { white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
 .proof-note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+
+/* AI-risk profile panel (components/AiRisk.tsx) */
+.airisk-tier { margin-top: 14px; }
+.airisk-tier:first-of-type { margin-top: 2px; }
+.airisk-tier-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.airisk-tier-head h3 { font-size: 13.5px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+.airisk-note { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+.airisk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.airisk-row { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 14px; }
+.airisk-row-head { display: flex; align-items: center; gap: 8px; }
+.airisk-row-head .spacer { margin-left: auto; }
+.airisk-title { font-weight: 650; font-size: 14px; letter-spacing: -.01em; }
+.airisk-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.airisk-meta .dim { color: var(--faint); }
+.airisk-why { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { Advisories } from "@/components/Advisories";
+import { AiRisk } from "@/components/AiRisk";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
@@ -258,6 +259,7 @@ export default function ScanDetail({ params }: { params: Promise<{ id: string }>
           </div>
 
           <Advisories findings={findings} report={scan?.osv} />
+          <AiRisk findings={findings} />
 
           {activity.length > 0 && (
             <div className="card">

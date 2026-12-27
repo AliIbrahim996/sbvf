@@ -41,6 +41,18 @@ actually imported — and persist with the scan, so an opened history entry show
 too. (The lightweight checkout-run page at `ui/index.html` does not render this
 panel; use the `frontend/` dashboard or `scan_code --osv`.)
 
+An **AI-risk profile** panel groups the scan's findings whose class is *AI-specific*
+(hallucinated / typo-squatted dependencies) or one that peer-reviewed studies report
+as *frequent in AI-generated code* — the dashboard counterpart of `scan_code
+--ai-profile` (see below). It is a reporting lens over existing findings, adds no
+detection, states that authorship cannot be attributed and shows no percentages. Its
+study-cited tier populates from any scan; its AI-specific tier populates when you
+tick **Dependency-hallucination check (slopsquat)** before scanning (opt-in; only the
+package names leave your machine — the dashboard counterpart of `scan_code
+--slopsquat`). The panel and the catalog it shares with the Python lens
+(`frontend/lib/ai-risk-catalog.json`, kept in sync by a test) render in the
+`frontend/` dashboard on both the scan and history pages, not in `ui/index.html`.
+
 | Landing | Live scanner | Finding detail |
 | --- | --- | --- |
 | ![Landing page](assets/screenshots/landing.jpg) | ![Live scanner](assets/screenshots/dashboard.jpg) | ![Finding detail](assets/screenshots/finding.jpg) |

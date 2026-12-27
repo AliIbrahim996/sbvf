@@ -9,6 +9,20 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **AI-risk profile panel in the dashboard**: the `frontend/` dashboard now renders
+  the AI-risk profile (the counterpart of `scan_code --ai-profile`) on the scan and
+  history pages — findings whose class is AI-specific (hallucinated / typo-squatted
+  dependencies) or study-cited as frequent in AI-generated code, grouped in two
+  tiers, with the same "cannot attribute authorship / no percentages / empty is not
+  proof" honesty as the CLI lens. A shared catalog (`frontend/lib/ai-risk-catalog.json`)
+  mirrors the Python `AI_RISK_CLASSES`; a test keeps them from drifting.
+- **Dependency-hallucination check in the dashboard** (`slopsquat` opt-in, mirroring
+  `scan_code --slopsquat`): a new toggle folds hallucinated/typo-squatted dependency
+  findings into the scan so the panel's AI-specific tier can populate. The AI-risk
+  panel is not rendered by the legacy `ui/index.html`.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added

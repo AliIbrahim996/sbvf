@@ -408,6 +408,7 @@ class UIHandler(BaseHTTPRequestHandler):
             "path": str(body.get("path", "") or "").strip(),
             "confirm": str(body.get("confirm", "") or "").strip(),
             "osv": bool(body.get("osv")),        # opt-in known-CVE dependency lookup
+            "slopsquat": bool(body.get("slopsquat")),  # opt-in dependency-hallucination check
             "branch_select": bool(body.get("branch_select")),
             "branch": str(body.get("branch", "") or "").strip(),
             "created": time.monotonic(),
@@ -790,6 +791,7 @@ class UIHandler(BaseHTTPRequestHandler):
         custom = (params.get("path", "") or "").strip()
         confirm = (params.get("confirm", "") or "").strip()  # optional live-confirm URL
         want_osv = bool(params.get("osv"))       # optional known-CVE dependency lookup
+        want_slopsquat = bool(params.get("slopsquat"))  # optional dependency-hallucination check
         # Branch selection for a cloned repo: `branch_select` makes the stream
         # pause and prompt; `branch=<name>` checks that branch out directly.
         want_select = bool(params.get("branch_select"))
@@ -887,6 +889,32 @@ class UIHandler(BaseHTTPRequestHandler):
                               f"no advisory data in this scan.", "data": {}})
                 else:
                     result["findings"].extend(osv_findings)
+                    result["counts"] = counts_of_dicts(result["findings"])
+
+            # Optional dependency-hallucination check (opt-in network, off by
+            # default). Mirrors scan_code's --slopsquat: declared dependency names
+            # are checked against PyPI/npm; nonexistent names (hallucinated_dependency)
+            # and typo-squat lookalikes (suspicious_dependency) are folded into the
+            # finding set and counts re-derived. These populate the AI-risk panel's
+            # AI-specific tier. A failure never loses the static result.
+            if want_slopsquat:
+                from sbvf.sast.slopsquat import scan_declared
+                from sbvf.sast.engine import counts_of_dicts
+                self._sse("scan_step", {"kind": "slopsquat", "text":
+                          "Checking declared dependency names against PyPI / npm "
+                          "(network) ...", "data": {}})
+                try:
+                    slop_findings, slop_report = scan_declared(target, on_step=on_step)
+                except Exception as exc:
+                    slop_findings, slop_report = [], {"error": str(exc)}
+                result["slopsquat"] = slop_report
+                if slop_report.get("error"):
+                    self._sse("scan_step", {"kind": "slopsquat", "text":
+                              f"Dependency-hallucination check failed "
+                              f"({slop_report['error']}); no data in this scan.",
+                              "data": {}})
+                else:
+                    result["findings"].extend(slop_findings)
                     result["counts"] = counts_of_dicts(result["findings"])
 
             # Optional live confirmation: drive the search against a running
