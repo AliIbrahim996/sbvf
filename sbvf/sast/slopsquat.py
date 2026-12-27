@@ -3,8 +3,8 @@
 AI coding assistants routinely invent plausible-looking package names, and
 attackers register those names to catch the hallucination (and ordinary typos) —
 "slopsquatting". This module reads a project's **declared** dependency manifests
-(``package.json``, ``requirements*.txt``, ``composer.json``) and checks each public
-package name against its registry (npm, PyPI, Packagist):
+(``package.json``, ``requirements*.txt``, ``composer.json``, ``pyproject.toml``) and
+checks each public package name against its registry (npm, PyPI, Packagist):
 
 * ``hallucinated_dependency`` (CWE-1357, high): the exact name returns **404** on
   the public registry — it does not exist, so the manifest points at an open
@@ -22,12 +22,18 @@ Design constraints (deliberate):
   names off the machine.
 * **Only public coordinates leave the host**: the bare, normalized package name is
   sent to ``pypi.org`` / ``registry.npmjs.org`` / ``repo.packagist.org`` and nothing
-  else. Scoped npm names (``@scope/pkg``), VCS/URL/file/workspace specs, any
-  ``requirements`` file that configures a non-public index (``--index-url`` /
-  ``--extra-index-url``), and any ``composer.json`` that configures a custom
-  ``repositories`` source are **skipped, never queried**.
-* A name already present in a committed **lockfile** resolved at install time, so
-  it exists — those are skipped (not re-queried).
+  else. Scoped npm names (``@scope/pkg``), VCS/URL/file/workspace specs, a project's
+  own name / ``[tool.uv.sources]`` / path-or-git Poetry deps, any ``requirements``
+  file or ``pyproject.toml`` that configures a non-public index (pip
+  ``--index-url``; uv / Poetry / PDM custom indexes; ``PIP_*`` / ``UV_*`` env), and
+  any ``composer.json`` with a custom ``repositories`` source are **skipped, never
+  queried**. A custom index makes the *whole* ecosystem private, tree-wide.
+* ``pyproject.toml`` is read for PEP 621 ``dependencies`` + ``optional-dependencies``,
+  ``[build-system].requires`` and PEP 735 ``[dependency-groups]``;
+  ``[tool.poetry.dependencies]`` tables (non-PEP-621) are not parsed.
+* A name already present in a committed **lockfile** (``package-lock.json``,
+  ``poetry.lock``, ``composer.lock``, ``uv.lock``) resolved at install time, so it
+  exists — those are skipped (not re-queried).
 
 The registry fetch and the clock are **injected** (``fetch`` / ``now``) so tests
 run fully offline and the recency window is deterministic. Stdlib only.
@@ -37,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tomllib
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -44,19 +51,21 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from .detect import prune_dirs
 from .model import Step
 from .osv import (iter_lockfiles, parse_composer_lock, parse_package_lock,
                   parse_poetry_lock)
-from .supply_chain import _find_line, iter_manifests
+from .supply_chain import _REQ_RE, _find_line, iter_manifests
 
 PYPI_BASE = "https://pypi.org"
 NPM_BASE = "https://registry.npmjs.org"
 PACKAGIST_BASE = "https://repo.packagist.org"
-_PUBLIC_PYPI = ("pypi.org", "pythonhosted.org")
 _PUBLIC_NPM = "registry.npmjs.org"
-# Exact public Packagist hosts — a substring test would pass wpackagist.org etc.
+# Exact public hosts — a substring test would pass wpackagist.org / mypypi.org etc.
 _PUBLIC_PACKAGIST_HOSTS = frozenset(
     {"packagist.org", "repo.packagist.org", "www.packagist.org"})
+_PUBLIC_PYPI_HOSTS = frozenset(
+    {"pypi.org", "www.pypi.org", "pythonhosted.org", "files.pythonhosted.org"})
 
 _UA = "sbvf-slopsquat/1.0"          # generic client name; never the operator's identity
 _RECENT_DAYS = 90                   # "recently first published" window for a typosquat
@@ -159,17 +168,27 @@ def extract_package_json(rel: str, raw: str) -> List[Declared]:
 _COMPOSER_DEP_KEYS = ("require", "require-dev")
 
 
+def _url_host(url: str) -> str:
+    """The lowercased hostname of *url* (scheme optional), or '' if unparseable."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    try:
+        return (urlsplit(url if "://" in url else "https://" + url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def _is_public_packagist_host(url: str) -> bool:
     """True only for the real public Packagist hosts (exact hostname, not a
     substring — ``wpackagist.org`` and the like are NOT public Packagist)."""
-    url = (url or "").strip()
-    if not url:
-        return False
-    try:
-        host = urlsplit(url if "://" in url else "https://" + url).hostname or ""
-    except ValueError:
-        return False
-    return host.lower() in _PUBLIC_PACKAGIST_HOSTS
+    return _url_host(url) in _PUBLIC_PACKAGIST_HOSTS
+
+
+def _is_public_pypi_host(url: str) -> bool:
+    """True only for the real public PyPI hosts (exact hostname — ``mypypi.org``
+    and the like are NOT public PyPI)."""
+    return _url_host(url) in _PUBLIC_PYPI_HOSTS
 
 
 def _composer_private(data: dict) -> bool:
@@ -234,6 +253,23 @@ def extract_composer_json(rel: str, raw: str) -> List[Declared]:
     return out
 
 
+def _pep508_name(spec: str) -> Optional[str]:
+    """The leading distribution name of a PEP 508 / requirement string, or None if
+    it is not a public-registry name (a bare option, a VCS/URL/file spec, or a
+    ``name @ url`` direct reference). Shared by the requirements and pyproject
+    readers. *spec* must already have any inline comment removed."""
+    s = spec.strip()
+    if not s or s.startswith("#") or _REQ_OPTION.match(s):
+        return None
+    if any(tok in s.lower() for tok in _NONREGISTRY):        # VCS / URL / file
+        return None
+    req = s.split(";", 1)[0].strip()                         # drop env marker
+    if "@" in req:                                           # name @ url direct ref
+        return None
+    m = _REQ_NAME.match(req)
+    return m.group(1) if m else None
+
+
 def _requirements_private(raw: str) -> bool:
     """True if the file points pip at a non-public index (so names are not public)."""
     for line in raw.splitlines():
@@ -241,7 +277,7 @@ def _requirements_private(raw: str) -> bool:
         if s.startswith(("--index-url", "-i ", "--extra-index-url")):
             # any custom index means we cannot tell which names are public -> skip all
             url = s.split("=", 1)[-1] if "=" in s else s.split(None, 1)[-1] if " " in s else ""
-            if "pypi.org" not in url and "pythonhosted.org" not in url:
+            if not _is_public_pypi_host(url):
                 return True
     return False
 
@@ -253,22 +289,191 @@ def extract_requirements(rel: str, raw: str) -> List[Declared]:
     seen: set = set()
     for ln, line in enumerate(raw.splitlines(), 1):
         s = re.split(r"\s+#", line.strip(), 1)[0].strip()   # drop inline comment
-        if not s or s.startswith("#") or _REQ_OPTION.match(s):
+        name = _pep508_name(s)
+        if not name:
             continue
-        if any(tok in s.lower() for tok in _NONREGISTRY):    # VCS / URL requirement
-            continue
-        req = s.split(";", 1)[0].strip()                     # drop env marker
-        if "@" in req:                                       # name @ url direct ref
-            continue
-        m = _REQ_NAME.match(req)
-        if not m:
-            continue
-        norm = normalize_pypi(m.group(1))
+        norm = normalize_pypi(name)
         if not norm or norm in seen:
             continue
         seen.add(norm)
-        out.append(Declared("PyPI", m.group(1), norm, rel, ln))
+        out.append(Declared("PyPI", name, norm, rel, ln))
     return out
+
+
+# --------------------------------------------------------------------------- #
+# pyproject.toml (PEP 621 / PEP 735 / build-system) — declared PyPI names only
+# --------------------------------------------------------------------------- #
+def _iter_named(root: str, filename: str) -> List[str]:
+    """Absolute paths of every file called *filename* under *root* (skips vendor
+    dirs). Used for pyproject.toml, uv.toml and uv.lock — none of which may go
+    through :func:`supply_chain.iter_manifests` (its default A06 pass would misparse
+    them as requirements files)."""
+    if os.path.isfile(root):
+        return [root] if os.path.basename(root) == filename else []
+    root = os.path.abspath(root)
+    found: List[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        prune_dirs(root, dirpath, dirnames)
+        if filename in filenames:
+            found.append(os.path.join(dirpath, filename))
+    return sorted(found)
+
+
+def _iter_pyproject(root: str) -> List[str]:
+    return _iter_named(root, "pyproject.toml")
+
+
+def _spec_line(raw: str, spec: str, name: str) -> int:
+    """Line of the quoted requirement *spec* (``"requests>=2"``), falling back to the
+    bare *name*. Matching the full quoted spec avoids a one-line array collapsing
+    every name onto the same line, and avoids ``name = "flask-helper"`` false hits."""
+    for quoted in (f'"{spec}"', f"'{spec}'"):
+        for ln, line in enumerate(raw.splitlines(), 1):
+            if quoted in line:
+                return ln
+    return _find_line(raw, name)
+
+
+def _toml_str_list(value) -> List[str]:
+    """The string items of *value* when it is a list, else []."""
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def extract_pyproject(rel: str, raw: str) -> List[Declared]:
+    """Declared PyPI names from a PEP 621 ``pyproject.toml``: ``[project]``
+    ``dependencies`` + ``optional-dependencies``, ``[build-system].requires``, and
+    PEP 735 ``[dependency-groups]`` (skipping ``{include-group = ...}`` entries).
+
+    ``[tool.poetry.dependencies]`` (non-PEP-621 Poetry tables) is NOT parsed here.
+    Pure; never raises (``scan_declared`` promises that)."""
+    try:
+        data = tomllib.loads(raw)
+    except (tomllib.TOMLDecodeError, ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    specs: List[str] = []
+    project = data.get("project")
+    if isinstance(project, dict):
+        specs += _toml_str_list(project.get("dependencies"))
+        opt = project.get("optional-dependencies")
+        if isinstance(opt, dict):
+            for group in opt.values():
+                specs += _toml_str_list(group)
+    build = data.get("build-system")
+    if isinstance(build, dict):
+        specs += _toml_str_list(build.get("requires"))
+    groups = data.get("dependency-groups")
+    if isinstance(groups, dict):
+        for group in groups.values():
+            specs += _toml_str_list(group)   # {include-group=..} dicts are not str
+
+    out: List[Declared] = []
+    seen: set = set()
+    for spec in specs:
+        name = _pep508_name(spec)
+        if not name:
+            continue
+        norm = normalize_pypi(name)
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        out.append(Declared("PyPI", name, norm, rel, _spec_line(raw, spec, name)))
+    return out
+
+
+def _project_local_names(data: dict) -> set:
+    """Normalized PyPI names in *data* that are NOT public-registry names and must
+    never be queried: the project's own name (self-referential extras / monorepo
+    siblings), ``[tool.uv.sources]`` keys (workspace/path/git/url/index deps that
+    appear as bare names in ``dependencies``), and ``[tool.poetry.dependencies]``
+    entries pinned to a ``path`` / ``git`` / ``url`` / ``source``."""
+    local: set = set()
+    project = data.get("project")
+    if isinstance(project, dict) and isinstance(project.get("name"), str):
+        local.add(normalize_pypi(project["name"]))
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return local
+    uv = tool.get("uv")
+    if isinstance(uv, dict) and isinstance(uv.get("sources"), dict):
+        for key in uv["sources"]:
+            if isinstance(key, str):
+                local.add(normalize_pypi(key))
+    poetry = tool.get("poetry")
+    if isinstance(poetry, dict) and isinstance(poetry.get("dependencies"), dict):
+        for name, spec in poetry["dependencies"].items():
+            if isinstance(name, str) and isinstance(spec, dict) and any(
+                    k in spec for k in ("path", "git", "url", "source")):
+                local.add(normalize_pypi(name))
+    return local
+
+
+def _local_names(root: str) -> set:
+    """Tree-wide set of normalized PyPI names that resolve locally/privately
+    (:func:`_project_local_names`) across every pyproject.toml under *root*."""
+    local: set = set()
+    for path in _iter_pyproject(root):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                data = tomllib.loads(fh.read())
+        except (OSError, tomllib.TOMLDecodeError, ValueError):
+            continue
+        if isinstance(data, dict):
+            local |= _project_local_names(data)
+    return local
+
+
+def _uv_private(uv: dict) -> bool:
+    """True if a uv config table — ``[tool.uv]`` in pyproject.toml or the top level
+    of a ``uv.toml`` — points PyPI at a non-public index. ``index-url`` /
+    ``extra-index-url`` / ``find-links`` may each be a string or a list; an
+    ``[[tool.uv.index]]`` entry marked ``explicit = true`` does not count (only names
+    pinned to it use it, and those are in :func:`_project_local_names`)."""
+    if not isinstance(uv, dict):
+        return False
+    for key in ("index-url", "extra-index-url", "find-links"):
+        val = uv.get(key)
+        for u in ([val] if isinstance(val, str) else _toml_str_list(val)):
+            if u and not _is_public_pypi_host(u):
+                return True
+    idx = uv.get("index")
+    if isinstance(idx, list):
+        for e in idx:
+            if isinstance(e, dict) and not e.get("explicit"):
+                u = e.get("url")
+                if isinstance(u, str) and u and not _is_public_pypi_host(u):
+                    return True
+    return False
+
+
+def _pyproject_private(data: dict) -> bool:
+    """True if a pyproject.toml configures a non-public PyPI index/source, so the
+    declared names may be internal. An index/source marked uv ``explicit = true`` or
+    Poetry ``priority = "explicit"`` does NOT count (only names pinned to it use it,
+    and those are already in :func:`_project_local_names`). A Poetry source with no
+    ``url`` is the implicit public PyPI."""
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return False
+    if _uv_private(tool.get("uv")):
+        return True
+    poetry = tool.get("poetry")
+    if isinstance(poetry, dict) and isinstance(poetry.get("source"), list):
+        for s in poetry["source"]:
+            if not isinstance(s, dict) or str(s.get("priority", "")).lower() == "explicit":
+                continue
+            u = s.get("url")
+            if isinstance(u, str) and u and not _is_public_pypi_host(u):
+                return True
+    pdm = tool.get("pdm")
+    if isinstance(pdm, dict) and isinstance(pdm.get("source"), list):
+        for s in pdm["source"]:
+            if isinstance(s, dict):
+                u = s.get("url")
+                if isinstance(u, str) and u and not _is_public_pypi_host(u):
+                    return True
+    return False
 
 
 def collect_declared(root: str) -> List[Declared]:
@@ -290,16 +495,24 @@ def collect_declared(root: str) -> List[Declared]:
             out.extend(extract_composer_json(rel, raw))
         else:                                   # requirements*.txt
             out.extend(extract_requirements(rel, raw))
+    for path in _iter_pyproject(root):          # PEP 621 pyproject.toml (PyPI)
+        rel = os.path.relpath(path, base).replace("\\", "/")
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                out.extend(extract_pyproject(rel, fh.read()))
+        except OSError:
+            continue
     return out
 
 
 def resolved_names(root: str) -> set:
     """(ecosystem, normalized name) pairs already pinned in a real lockfile.
 
-    Only true lockfiles (package-lock.json, poetry.lock) are read — never
-    requirements.txt, whose ``==`` pins are exactly the hand-written names we want
-    to verify. A name present here resolved at install time, so it exists. Reuses
-    :func:`sbvf.sast.osv.iter_lockfiles` (which already prunes vendor dirs).
+    Only true lockfiles (package-lock.json, poetry.lock, composer.lock, uv.lock) are
+    read — never requirements.txt, whose ``==`` pins are exactly the hand-written
+    names we want to verify. A name present here resolved at install time, so it
+    exists. Reuses :func:`sbvf.sast.osv.iter_lockfiles` (which prunes vendor dirs)
+    plus a separate uv.lock walk (uv.lock is not in osv's lockfile set).
     """
     found: set = set()
     for path in iter_lockfiles(root):
@@ -320,6 +533,27 @@ def resolved_names(root: str) -> set:
         else:
             for d in parse_poetry_lock(fname, raw):
                 found.add(("PyPI", normalize_pypi(d.name)))
+    found |= _uv_lock_names(root)
+    return found
+
+
+def _uv_lock_names(root: str) -> set:
+    """(``PyPI``, normalized name) for every ``[[package]]`` in any ``uv.lock`` under
+    *root*. Best-effort: a uv.lock whose shape differs just yields fewer names (more
+    queries), never a wrong finding. Kept out of ``osv._LOCKFILES`` so ``--osv`` is
+    unchanged."""
+    found: set = set()
+    for path in _iter_named(root, "uv.lock"):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                data = tomllib.loads(fh.read())
+        except (OSError, tomllib.TOMLDecodeError, ValueError):
+            continue
+        pkgs = data.get("package") if isinstance(data, dict) else None
+        if isinstance(pkgs, list):
+            for p in pkgs:
+                if isinstance(p, dict) and isinstance(p.get("name"), str):
+                    found.add(("PyPI", normalize_pypi(p["name"])))
     return found
 
 
@@ -360,9 +594,13 @@ def private_ecosystems(root: str) -> set:
             pass
 
     # --- PyPI ---
-    for var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"):
+    # env: pip + uv index variables (current and legacy uv names). UV_INDEX /
+    # UV_EXTRA_INDEX_URL are space-separated lists; UV_FIND_LINKS is comma-separated.
+    for var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "UV_DEFAULT_INDEX",
+                "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
         val = os.environ.get(var, "")
-        if val and not _points_public(val, _PUBLIC_PYPI):
+        parts = val.replace(",", " ").split()
+        if any(u and not _is_public_pypi_host(u) for u in parts):
             private.add("PyPI")
     for cfg in ("pip.conf", "pip.ini"):
         path = os.path.join(base, cfg)
@@ -373,11 +611,45 @@ def private_ecosystems(root: str) -> set:
                 for line in fh:
                     s = line.strip().lower()
                     if (s.startswith("index-url") or s.startswith("extra-index-url")) \
-                            and "=" in s and not _points_public(
-                                s.split("=", 1)[1], _PUBLIC_PYPI):
+                            and "=" in s and not _is_public_pypi_host(s.split("=", 1)[1]):
                         private.add("PyPI")
         except OSError:
             pass
+    # any requirements file with a private index, any pyproject.toml configuring a
+    # non-public uv/poetry/pdm index, or any uv.toml with a non-public index makes the
+    # WHOLE ecosystem private (Composer-style, and matching the ecosystem-wide claim)
+    # — not just that one file.
+    if "PyPI" not in private:
+        for path in iter_manifests(root):
+            if not _REQ_RE.search(os.path.basename(path)):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    if _requirements_private(fh.read()):
+                        private.add("PyPI")
+                        break
+            except OSError:
+                continue
+    if "PyPI" not in private:
+        for path in _iter_pyproject(root):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    data = tomllib.loads(fh.read())
+            except (OSError, tomllib.TOMLDecodeError, ValueError):
+                continue
+            if isinstance(data, dict) and _pyproject_private(data):
+                private.add("PyPI")
+                break
+    if "PyPI" not in private:
+        for path in _iter_named(root, "uv.toml"):      # uv.toml keys are top-level
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    data = tomllib.loads(fh.read())
+            except (OSError, tomllib.TOMLDecodeError, ValueError):
+                continue
+            if isinstance(data, dict) and _uv_private(data):
+                private.add("PyPI")
+                break
 
     # --- Packagist ---
     # Composer honours `repositories` from any composer.json in the tree; if ANY
@@ -595,7 +867,15 @@ def scan_declared(root: str, *,
     real registries and use the real UTC clock. Never raises: a registry failure is
     recorded as *unknown* in the report, never reported as a missing package.
     """
-    fetch = fetch or (lambda eco, norm: registry_status(eco, norm))
+    _raw_fetch = fetch or (lambda eco, norm: registry_status(eco, norm))
+    _cache: Dict[Tuple[str, str], RegistryStatus] = {}
+
+    def fetch(eco, norm):                            # memoize: a name repeated across
+        key = (eco, norm)                            # manifests is queried only once
+        if key not in _cache:
+            _cache[key] = _raw_fetch(eco, norm)
+        return _cache[key]
+
     now = now or datetime.now(timezone.utc)
 
     def step(text: str, **data):
@@ -605,6 +885,7 @@ def scan_declared(root: str, *,
     declared = collect_declared(root)
     resolved = resolved_names(root)
     private = private_ecosystems(root)
+    local = _local_names(root)                        # PyPI names that resolve locally
     manifests = sorted({d.file for d in declared})
     report: dict = {"manifests": manifests, "declared": len(declared),
                     "resolved": 0, "skipped": 0, "queried": 0, "missing": 0,
@@ -622,6 +903,9 @@ def scan_declared(root: str, *,
         if dep.ecosystem in private:             # private registry -> never queried
             report["skipped"] += 1
             continue
+        if dep.ecosystem == "PyPI" and dep.norm in local:
+            report["skipped"] += 1               # resolves locally (self / workspace /
+            continue                             # path / git / url) -> not a registry name
         if (dep.ecosystem, dep.norm) in resolved:
             report["resolved"] += 1              # pinned in a lockfile -> exists
             continue

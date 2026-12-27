@@ -276,6 +276,199 @@ class TestComposerScan(unittest.TestCase):
         self.assertEqual(findings, [])
 
 
+class TestPyprojectExtract(unittest.TestCase):
+    def test_pep621_tables(self):
+        raw = (
+            '[build-system]\nrequires = ["setuptools>=61", "wheel"]\n'
+            '[project]\nname = "myapp"\n'
+            'dependencies = ["requests>=2", "flask", "nu @ https://x/y.whl", "./local"]\n'
+            '[project.optional-dependencies]\ndev = ["pytest"]\n'
+            '[dependency-groups]\ntest = ["coverage", {include-group = "dev"}]\n')
+        norms = sorted(d.norm for d in s.extract_pyproject("pyproject.toml", raw))
+        self.assertEqual(norms, ["coverage", "flask", "pytest",
+                                 "requests", "setuptools", "wheel"])
+
+    def test_direct_ref_and_file_specs_skipped(self):
+        raw = ('[project]\nname="z"\n'
+               'dependencies = ["pkg @ git+https://x", "./rel", "https://x/y.whl"]\n')
+        self.assertEqual(s.extract_pyproject("pyproject.toml", raw), [])
+
+    def test_malformed_toml_is_empty(self):
+        self.assertEqual(s.extract_pyproject("pyproject.toml", "this = = not toml"), [])
+
+    def test_wrong_types_do_not_raise(self):
+        raw = '[project]\ndependencies = "oops"\noptional-dependencies = 5\n'
+        self.assertEqual(s.extract_pyproject("pyproject.toml", raw), [])
+
+    def test_line_numbers(self):
+        raw = ('[project]\nname="z"\n'
+               'dependencies = ["flask", "ghostpkg"]\n'          # both on line 3
+               '[project.optional-dependencies]\n'
+               'dev = [\n  "pytest",\n  "coverage",\n]\n')        # lines 6, 7
+        byname = {d.norm: d.line for d in s.extract_pyproject("pyproject.toml", raw)}
+        self.assertEqual(byname["flask"], 3)
+        self.assertEqual(byname["ghostpkg"], 3)                  # not collapsed/shifted
+        self.assertEqual(byname["pytest"], 6)
+        self.assertEqual(byname["coverage"], 7)
+
+
+class TestPyprojectLocalNames(unittest.TestCase):
+    def test_self_sibling_uv_sources_poetry_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pyproject.toml",
+                   '[project]\nname = "myapp"\ndependencies = ["requests", "mypkg"]\n'
+                   '[tool.uv.sources]\nmypkg = { workspace = true }\n'
+                   '[tool.poetry.dependencies]\nsibling = { path = "../sibling" }\n')
+            self.assertEqual(s._local_names(d), {"myapp", "mypkg", "sibling"})
+
+
+class TestPyprojectPrivate(unittest.TestCase):
+    def _priv(self, toml_text):
+        import tomllib
+        return s._pyproject_private(tomllib.loads(toml_text))
+
+    def test_uv_index_url_private(self):
+        self.assertTrue(self._priv('[tool.uv]\nindex-url = "https://nexus.corp/simple"\n'))
+
+    def test_uv_index_array_private(self):
+        self.assertTrue(self._priv(
+            '[[tool.uv.index]]\nname="corp"\nurl="https://nexus.corp/simple"\n'))
+
+    def test_uv_explicit_index_not_private(self):
+        self.assertFalse(self._priv(
+            '[[tool.uv.index]]\nname="c"\nurl="https://nexus.corp/s"\nexplicit=true\n'))
+
+    def test_poetry_primary_private_explicit_public(self):
+        self.assertTrue(self._priv(
+            '[[tool.poetry.source]]\nname="c"\nurl="https://c.corp"\npriority="primary"\n'))
+        self.assertFalse(self._priv(
+            '[[tool.poetry.source]]\nname="c"\nurl="https://c.corp"\npriority="explicit"\n'))
+
+    def test_poetry_pypi_no_url_public(self):
+        self.assertFalse(self._priv(
+            '[[tool.poetry.source]]\nname="PyPI"\npriority="primary"\n'))
+
+    def test_pdm_source_private(self):
+        self.assertTrue(self._priv(
+            '[[tool.pdm.source]]\nname="p"\nurl="https://p.corp/simple"\n'))
+
+    def test_public_pypi_index_not_private(self):
+        self.assertFalse(self._priv('[tool.uv]\nindex-url = "https://pypi.org/simple"\n'))
+
+    def test_lookalike_host_is_private(self):
+        # mypypi.org is NOT public PyPI — exact-host match must catch it
+        self.assertTrue(self._priv('[tool.uv]\nindex-url = "https://mypypi.org/simple"\n'))
+
+    def test_uv_extra_index_url_list_private(self):
+        # uv's TOML form is a list; a str-only check would read this as public
+        self.assertTrue(self._priv(
+            '[tool.uv]\nextra-index-url = ["https://nexus.corp/simple"]\n'))
+
+    def test_uv_toml_private_zero_queries(self):
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "uv.toml", 'index-url = "https://nexus.corp/simple"\n')
+            _write(d, "pyproject.toml", '[project]\nname="z"\ndependencies=["internal"]\n')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [])
+        self.assertIn("PyPI", report["private_ecosystems"])
+
+    def test_ecosystem_private_zero_queries(self):
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pyproject.toml",
+                   '[tool.uv]\nindex-url = "https://nexus.corp/simple"\n'
+                   '[project]\nname="z"\ndependencies=["internal-thing"]\n')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [])
+        self.assertIn("PyPI", report["private_ecosystems"])
+        self.assertEqual(findings, [])
+
+    def test_private_requirements_blocks_pyproject_names(self):
+        # ecosystem-wide hole fix: a private requirements index must also skip the
+        # pyproject PyPI names, not only that one file's names
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "requirements.txt", "--index-url https://nexus.corp/simple\nfoo\n")
+            _write(d, "pyproject.toml", '[project]\nname="z"\ndependencies=["bar"]\n')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [])
+        self.assertIn("PyPI", report["private_ecosystems"])
+
+
+class TestPyprojectScan(unittest.TestCase):
+    def test_missing_pyproject_name_hallucinated(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pyproject.toml",
+                   '[project]\nname="app"\ndependencies=["ghostpkg-xyz"]\n')
+            findings, report = s.scan_declared(d, now=NOW, fetch=_fetch_map({
+                ("PyPI", "ghostpkg-xyz"): s.RegistryStatus("missing", None, "404")}))
+        self.assertEqual([f["vuln"] for f in findings], ["hallucinated_dependency"])
+
+    def test_self_and_workspace_names_not_queried(self):
+        calls = []
+        old = NOW - timedelta(days=800)
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("exists", old, "")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pyproject.toml",
+                   '[project]\nname="myapp"\ndependencies=["requests","mypkg"]\n'
+                   '[project.optional-dependencies]\nall=["myapp[all]"]\n'
+                   '[tool.uv.sources]\nmypkg = { workspace = true }\n')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [("PyPI", "requests")])       # self + workspace skipped
+        self.assertEqual(report["skipped"], 2)
+
+    def test_uv_lock_resolved_not_queried(self):
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pyproject.toml", '[project]\nname="z"\ndependencies=["requests"]\n')
+            _write(d, "uv.lock",
+                   'version = 1\n[[package]]\nname = "requests"\nversion = "2.0"\n')
+            findings, report = s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls, [])
+        self.assertEqual(report["resolved"], 1)
+
+    def test_monorepo_memoizes_fetch(self):
+        calls = []
+        old = NOW - timedelta(days=800)
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("exists", old, "")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "a/pyproject.toml",
+                   '[project]\nname="a"\ndependencies=["setuptools"]\n')
+            _write(d, "b/pyproject.toml",
+                   '[project]\nname="b"\ndependencies=["setuptools"]\n')
+            s.scan_declared(d, fetch=fetch, now=NOW)
+        self.assertEqual(calls.count(("PyPI", "setuptools")), 1)   # queried once
+
+
 class TestResolvedNames(unittest.TestCase):
     def test_lockfile_names_collected_requirements_ignored(self):
         with tempfile.TemporaryDirectory() as d:
@@ -385,6 +578,12 @@ class TestPrivateEcosystems(unittest.TestCase):
     def test_pip_conf_private(self):
         with tempfile.TemporaryDirectory() as d:
             _write(d, "pip.conf", "[global]\nindex-url = https://pypi.mycorp.local/simple\n")
+            self.assertIn("PyPI", s.private_ecosystems(d))
+
+    def test_pip_conf_lookalike_host_private(self):
+        # mypypi.org is NOT public PyPI — exact-host match must catch it in pip.conf
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "pip.conf", "[global]\nindex-url = https://mypypi.org/simple\n")
             self.assertIn("PyPI", s.private_ecosystems(d))
 
     def test_env_pip_index_url_private(self):

@@ -578,8 +578,8 @@ finding message and the report's `osv` section.
 AI coding assistants routinely invent plausible-looking package names, and
 attackers pre-register them to catch the hallucination (and ordinary typos) —
 "slopsquatting". `--slopsquat` reads a project's **declared** dependency names
-(`package.json`, `requirements*.txt`, `composer.json`) and checks each public name
-against its registry (npm, PyPI, Packagist):
+(`package.json`, `requirements*.txt`, `composer.json`, `pyproject.toml`) and checks
+each public name against its registry (npm, PyPI, Packagist):
 
 ```bash
 python -m sbvf.scan_code . --slopsquat
@@ -600,19 +600,30 @@ python -m sbvf.scan_code . --slopsquat --sarif out.sarif
 Only the bare, normalized package name leaves the host (sent to `pypi.org` /
 `registry.npmjs.org` / `repo.packagist.org`). **Scoped npm names** (`@scope/pkg`),
 Composer **platform requirements** (`php`, `ext-*`, …) and `*-implementation`
-virtual packages, and VCS/URL/file/workspace specs are **skipped, never queried**, and so is a whole ecosystem when the project
-is configured to install from a private registry — a `requirements` file with a
-private `--index-url` / `--extra-index-url`, a project `.npmrc` (`registry=`),
-`pip.conf` / `pip.ini` (`index-url`), a `composer.json` with a custom
-`repositories` source (or `packagist.org` disabled), or the `PIP_INDEX_URL`,
-`PIP_EXTRA_INDEX_URL` and `npm_config_registry` environment variables. A name
-already pinned in a committed lockfile (`package-lock.json`, `poetry.lock`,
-`composer.lock`) resolved at install time, so it is not re-queried. The popular-name reference lists under `sbvf/sast/data/` are a dated,
-curated snapshot of widely-used packages, not a live download ranking.
+virtual packages, VCS/URL/file/workspace specs, and — for `pyproject.toml` — a
+project's **own name**, its `[tool.uv.sources]` entries and any
+`[tool.poetry.dependencies]` pinned to a `path` / `git` / `url` / `source` are
+**skipped, never queried**, and so is a whole ecosystem when the project is
+configured to install from a private registry — a `requirements` file with a
+private `--index-url` / `--extra-index-url`, a `pyproject.toml` or `uv.toml` with a
+custom uv (`[[tool.uv.index]]`, `index-url`, `extra-index-url`, `find-links`),
+Poetry (`[[tool.poetry.source]]`) or PDM (`[[tool.pdm.source]]`) index, a project
+`.npmrc` (`registry=`), `pip.conf` /
+`pip.ini` (`index-url`), a `composer.json` with a custom `repositories` source (or
+`packagist.org` disabled), or the `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
+`UV_DEFAULT_INDEX` / `UV_INDEX` / `UV_INDEX_URL` / `UV_EXTRA_INDEX_URL` and
+`npm_config_registry` environment variables. (A uv or Poetry index marked
+`explicit` / `priority = "explicit"` does **not** make the ecosystem private — only
+names pinned to it use it, and those are already skipped.) A name already pinned in
+a committed lockfile (`package-lock.json`, `poetry.lock`, `composer.lock`,
+`uv.lock`) resolved at install time, so it is not re-queried. The popular-name
+reference lists under `sbvf/sast/data/` are a dated, curated snapshot of
+widely-used packages, not a live download ranking.
 
-Declared names are read from `package.json`, `requirements*.txt` and
-`composer.json`; `pyproject.toml` (PEP 621) manifests are not parsed yet (a planned
-follow-up).
+For `pyproject.toml` the PyPI names are read from PEP 621 `[project].dependencies`
+and `[project.optional-dependencies]`, `[build-system].requires`, and PEP 735
+`[dependency-groups]` (skipping `{include-group = …}` entries). Legacy
+`[tool.poetry.dependencies]` tables (Poetry's non-PEP-621 format) are not parsed.
 
 #### Secret scanning in git history (`--history`, opt-in)
 
