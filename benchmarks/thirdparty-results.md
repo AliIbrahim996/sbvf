@@ -110,69 +110,120 @@ all of Juice Shop's are scored as class recall.)
    and the sink (`include` / `dvwaHtmlEcho`) are in different files. SBVF's per-file
    taint misses both. A cross-file/call-graph pass would close this.
 
-## Comparison against Semgrep OSS
+## Comparison against free scanners (Semgrep OSS, Bandit, njsscan)
 
-To answer the fair follow-up — *how does this compare to an established free scanner?*
-— `benchmarks/semgrep_compare.py` runs **Semgrep OSS** over the **same clone** of each
-app, translates its findings into SBVF's class taxonomy by CWE, and scores them with
-the **same** `match()` function and the **same** expected-class lists. Neither tool is
-given an advantage the other lacks:
+To answer the fair follow-up — *how does this compare to established free scanners?* —
+`benchmarks/semgrep_compare.py` runs each comparator over the **same clone** of each app,
+translates its findings into SBVF's class taxonomy by CWE, and scores them with the
+**same** `match()` function and the **same** expected-class lists. The comparators:
 
-- **Same checkout, same scorer.** Each app is cloned once; both `scan_path` (SBVF) and
-  Semgrep run over that directory, and both are scored identically. SBVF is re-run in
-  this pass, not copied from the table above.
-- **One CWE → class map, for both tools.** Built by inverting `VULN_INFO`, plus two
+- **Semgrep OSS** — multi-language; runs on all four apps.
+- **Bandit** (PyCQA) — Python only; runs on DSVW.
+- **njsscan** (OpenSecurity) — JavaScript only; runs on DVNA. It does not scan `.ts`
+  (verified against the image), so Juice Shop — whose marked sink is TypeScript — is
+  *n/a* for njsscan, not a miss.
+
+No tool is given an advantage another lacks:
+
+- **Same checkout, same scorer.** Each app is cloned once (every app pinned to a full
+  SHA); `scan_path` (SBVF) and every applicable comparator run over that directory and
+  are scored identically. SBVF is re-run in this pass, not copied from the table above.
+- **One CWE → class map, for every tool.** Built by inverting `VULN_INFO`, plus two
   hierarchy synonyms fixed before the run (CWE-77 → command injection, the parent of
-  CWE-78; CWE-95 → code injection, eval injection under CWE-94). A Semgrep CWE with no
-  entry is **dropped and counted**, never reclassified to flatter either tool.
-- **Same file scope.** Semgrep is given `--exclude` for every directory SBVF's engine
-  skips, so it earns no free recall from asset/test directories SBVF never scans (e.g.
-  Juice Shop's `data/static/codefixes` training snippets).
-- **Pinned and offline.** Semgrep ran from a digest-pinned image with telemetry off
-  (`--metrics=off`, never `--config auto`) and a named ruleset.
+  CWE-78; CWE-95 → code injection, eval injection under CWE-94). A CWE with no entry is
+  **dropped and counted**, never reclassified to flatter a tool. The one declared
+  per-tool exception: Bandit tags its `exec` (B102) and `eval` (B307) rules CWE-78,
+  though both are code injection in the interpreter, not OS-command injection, so those
+  two test-ids are mapped to `code_injection` — fixed up front, not after seeing results.
+- **Same file scope.** Every tool's findings — SBVF's included — pass through one shared
+  post-filter that mirrors SBVF's own file selection (`SKIP_DIRS` for every language;
+  JS-asset dirs and minified/typing suffixes for JS/TS only). So no comparator earns free
+  recall from asset/test directories SBVF never scans (e.g. Juice Shop's
+  `data/static/codefixes` training snippets), and for SBVF the filter is a no-op.
+- **Language applicability.** A single-language tool is scored only on apps in its
+  language; elsewhere it is *n/a*, never a miss. Each tool is compared with SBVF on the
+  **same subset** of apps it could scan, so the two recalls share a denominator.
+- **One ground-truth alias, declared up front.** DVNA's documented `code_injection` is
+  its "math.js eval / node-serialize RCE". A tool that flags the `node-serialize` sink
+  tags it **CWE-502** (insecure deserialization) — a real SBVF class, but not DVNA's
+  documented one — so it would earn no credit for a bug it genuinely found. So **on DVNA
+  only**, an `insecure_deserialization` finding also satisfies `code_injection`, applied
+  to every tool including SBVF. CWE-502 is **not** remapped globally. This was fixed
+  before the run; it is the reason Semgrep's DVNA recall and aggregate here (4/5, 10/17)
+  are one class higher than an earlier Semgrep-only snapshot (3/5, 9/17), which left the
+  node-serialize sink uncredited.
+- **Pinned tools, recorded run date.** Each image is pinned by digest and run with
+  telemetry off. Bandit and njsscan carry their rules in the image; Semgrep fetches
+  `p/default` from the registry at run time, and registry packs drift, so the run date is
+  recorded. (A spot-check on DSVW compared `p/default`, `p/security-audit` and `p/python`;
+  `p/default` gave Semgrep its highest recall there, so it is not a handicapped choice.
+  `--config auto` is not used — it requires telemetry.)
 
-**Run date:** 2026-12-20 · **Semgrep:** 1.189.0 ·
-**image:** `semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40` ·
-**ruleset:** `p/default` (a spot-check on DSVW compared `p/default`, `p/security-audit`
-and `p/python`; `p/default` gave Semgrep its highest recall of the three there, so it is
-not a handicapped choice. `--config auto` is not used — it requires telemetry.)
+**Run date:** 2026-12-28 · **Semgrep** 1.189.0
+(`semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40`) ·
+**Bandit** 1.9.4 (`ghcr.io/pycqa/bandit/bandit@sha256:c2462cf6…`; its JSON omits its own
+version, so this is the image's) · **njsscan** v1.0.2
+(`opensecurity/njsscan@sha256:a8059d8d…`).
 
-Recall columns count each app's documented classes. The two finding-count columns are
-not directly comparable — SBVF's is *all* its findings; Semgrep's is written
-`mapped / raw`, where *mapped* is how many Semgrep results carried a CWE in SBVF's
-taxonomy and *raw* is Semgrep's total (the rest are classes SBVF has no slot for).
+Recall columns count each app's documented classes. Finding counts are **not** directly
+comparable across tools: SBVF's column is *all* its findings; each comparator's is
+`mapped / raw`, where *mapped* is how many of its results carried a CWE in SBVF's
+taxonomy and *raw* is its total (the rest are classes SBVF has no slot for). `n/a` = the
+tool's language does not apply to that app.
 
-| App | Classes | SBVF recall | Semgrep recall | SBVF findings | Semgrep (mapped/raw) |
-|---|---|---|---|---|---|
-| DVNA | 5 | **5/5 (1.00)** | 3/5 (0.60) | 11 | 12 / 22 |
-| DSVW | 6 | **6/6 (1.00)** | 3/6 (0.50) | 16 | 8 / 13 |
-| DVWA | 5 | 2/5 (0.40) | 2/5 (0.40) | 84 | 56 / 84 |
-| Juice Shop | 1 | **1/1 (1.00)** | 1/1 (1.00) | 43 | 20 / 49 |
-| **Aggregate** | **17** | **14/17 (0.82)** | **9/17 (0.53)** | 154 | 96 / 168 |
+| App | Classes | SBVF | Semgrep | Bandit | njsscan | SBVF finds | Semgrep m/r | Bandit m/r | njsscan m/r |
+|---|---|---|---|---|---|---|---|---|---|
+| DVNA | 5 | **5/5** | 4/5 | n/a | 3/5 | 11 | 12 / 22 | n/a | 10 / 18 |
+| DSVW | 6 | **6/6** | 3/6 | 4/6 | n/a | 16 | 12 / 13 | 14 / 23 | n/a |
+| DVWA | 5 | 2/5 | 2/5 | n/a | n/a | 84 | 69 / 84 | n/a | n/a |
+| Juice Shop | 1 | **1/1** | 1/1 | n/a | n/a | 43 | 27 / 49 | n/a | n/a |
 
-On the self-labeling files (DVWA + Juice Shop), scored the same way:
+Because the single-language tools cover different apps, the tools are **not** ranked
+against one another. Each is compared with SBVF only on the apps it could scan, so the
+denominators match:
+
+| Comparator | Apps it covers | Classes | Comparator recall | SBVF on the same apps |
+|---|---|---|---|---|
+| Semgrep OSS | DVNA, DSVW, DVWA, Juice Shop | 17 | 10/17 (0.59) | **14/17 (0.82)** |
+| Bandit | DSVW | 6 | 4/6 (0.67) | **6/6 (1.00)** |
+| njsscan | DVNA | 5 | 3/5 (0.60) | **5/5 (1.00)** |
+
+A caveat that keeps this honest: the two apps where a *new* tool applies (DSVW for
+Bandit, DVNA for njsscan) are exactly the two where SBVF already scores 1.00, so those
+rows flatter the gap. On **DVWA** — SBVF's weakest app (2/5) — SBVF **ties** Semgrep at
+2/5, and neither Bandit nor njsscan applies (PHP), so no new tool is shown there.
+
+Precision (true/false positives) is only meaningful on the self-labeling apps (DVWA +
+Juice Shop), and both are PHP/TypeScript, where Bandit and njsscan are *n/a* — so the
+precision table stays SBVF vs Semgrep, and **no precision claim is made on DVNA or DSVW**
+(those repos carry no per-file vulnerable/fixed labels):
 
 | Tool | True positives | False positives |
 |---|---|---|
 | SBVF | 10 / 14 marked-vulnerable files | 1 / 4 fixed files |
 | Semgrep OSS | 9 / 14 marked-vulnerable files | 1 / 4 fixed files |
 
-What the per-app breakdown shows — checked against Semgrep's raw output at each missed
-sink, not inferred:
+What the per-app breakdown shows — checked against each tool's raw output at the missed
+sinks, not inferred:
 
-- **DVNA** — Semgrep (`p/default`) recalls SQLi, open redirect and XSS. Its two
-  "missed" classes are more precisely:
-  - **command injection** — genuinely not flagged: no Semgrep rule fired on the shell
-    sink in `core/appHandler.js`.
-  - **code injection** — Semgrep *did* flag DVNA's `node-serialize` RCE sink
-    (`appHandler.js:218`), but its rule tags it **CWE-502** (insecure deserialization),
-    which maps to a class outside DVNA's documented `code_injection` (CWE-94) list, so
-    under the shared CWE map it is not credited. The sink was detected; the CWE differs.
-    (DVNA's single Semgrep error is on the `Dockerfile`, not a JS sink.)
-- **DSVW** — Semgrep recalls SQLi, command and code injection but genuinely fires no
-  rule for **path traversal, XSS or open redirect** anywhere in the single `dsvw.py`
-  (0 Semgrep errors); SBVF gets all six.
-- **DVWA** — **both tools score 2/5**, but the three misses are not all the same story:
+- **DVNA** (SBVF 5/5) — both Semgrep and njsscan flag the `node-serialize` RCE sink
+  (`core/appHandler.js:218`); both tag it **CWE-502**, which the declared DVNA alias
+  credits as the documented `code_injection`. With that, **Semgrep recalls 4/5** (SQLi,
+  open redirect, XSS, code injection) and **njsscan 3/5** (open redirect, XSS, code
+  injection). Both still miss **command injection** — genuinely not flagged: no rule
+  fired on the shell sink in `core/appHandler.js`. njsscan additionally misses **SQLi**
+  (no firing rule) where Semgrep catches it. (DVNA's single Semgrep error is on the
+  `Dockerfile`, not a JS sink; njsscan reports 0 errors.)
+- **DSVW** (SBVF 6/6) — **Semgrep 3/6** recalls SQLi, command and code injection but
+  fires no rule for **path traversal, XSS or open redirect** in the single `dsvw.py`
+  (0 errors). **Bandit 4/6** recalls SQLi, command injection, code injection (via the
+  declared `eval`/`exec`→code-injection override) and **path traversal** — the last from
+  rule **B310** (`urllib.urlopen` with a user-controlled URL, `dsvw.py:7`), a native
+  CWE-22 tag; the credit is kept but it is a URL-scheme check, not a filesystem-traversal
+  detection. Bandit, a pattern linter, has no rule for DSVW's reflected **XSS** or **open
+  redirect**. SBVF gets all six.
+- **DVWA** (PHP; Bandit and njsscan *n/a*) — **SBVF and Semgrep both score 2/5**, but
+  the three misses are not all the same story:
   - **open redirect** — neither tool flags it. Semgrep fired no rule in the
     `open_redirect/source` files, and SBVF has no PHP open-redirect sink (follow-up #1).
     The sink is in the leveled file itself, so this is "no detector," not a cross-file
@@ -188,32 +239,39 @@ sink, not inferred:
   `p/default` scores the same 2/5 — but for open redirect and reflected XSS both tools
   simply lack a firing rule, while for file inclusion each tool detects *something* at
   the sink and the difference is how the finding is classified.
-- **Juice Shop** — both find the SQLi at the marked lines. Semgrep reported **46 errors**
-  on Juice Shop's TypeScript (`PartialParsing` and similar); parse failures lower a
-  scanner's recall on the affected files, and the harness records every error's type and
-  path (in the `--json` report) so the count is not read as a clean pass.
+- **Juice Shop** (njsscan *n/a* — no `.ts` support) — SBVF and Semgrep both find the
+  SQLi at the marked lines. Semgrep reported **46 errors** on Juice Shop's TypeScript
+  (`PartialParsing` and similar); parse failures lower a scanner's recall on the affected
+  files, and the harness records every error's type and path (in the `--json` report) so
+  the count is not read as a clean pass.
 
 ### Honest reading of this comparison
 
 - **This is recall over the classes SBVF's taxonomy targets, not an overall verdict on
-  Semgrep.** Semgrep reported many findings *outside* that taxonomy — CSRF (CWE-352),
+  these tools.** Semgrep reported many findings *outside* that taxonomy — CSRF (CWE-352),
   cleartext transmission (CWE-319), weak credential storage (CWE-522), permissions
-  (CWE-732) and more (72 of its 168 raw results across the four apps) — which this
-  comparison does **not** credit because SBVF has no matching class. A buyer who needs
-  those classes should weigh them separately; "0.53" means "of the 17 documented classes
-  in SBVF's taxonomy, Semgrep's `p/default` reported 9", not "Semgrep is half as good".
-- **Scoring by CWE can undercount a tool that detects the sink but labels it a
-  neighbour.** At least two of Semgrep's eight misses (DVNA's `node-serialize` RCE,
-  tagged CWE-502 instead of CWE-94; DVWA file inclusion, tagged CWE-918 instead of
-  CWE-98) are cases where Semgrep *did* flag the vulnerable sink but under a CWE adjacent
-  to the documented class. A same-map comparison cannot credit those without
-  reclassifying, which would defeat the point — but the per-app notes above say where it
-  happened, so the headline is not mistaken for "Semgrep didn't see it".
-- **Results are ruleset-dependent.** A different Semgrep pack (or the metrics-gated
-  `auto` config, or Semgrep's paid cross-file engine) would give different numbers. The
-  pack, version, image digest and run date are recorded so the run is reproducible.
-- **Reproduce:** `py -3.12 benchmarks/semgrep_compare.py --image <digest> --json out.json`
-  (needs Docker + network).
+  (CWE-732) and more (about 48 of its 168 raw results across the four apps) — which this
+  comparison does **not** credit because SBVF has no matching class. Bandit likewise
+  reports input-validation (CWE-20), weak-random (CWE-330) and error-handling (CWE-703)
+  classes SBVF does not model. A buyer who needs those should weigh them separately;
+  Semgrep's "0.59" means "of the 17 documented classes in SBVF's taxonomy, `p/default`
+  reported 10", not "Semgrep is 0.59 as good".
+- **Scoring is by class presence, not location, and by CWE — which can undercount a tool
+  that detects the sink but labels it a neighbour.** The DVNA alias above handles one such
+  case (node-serialize, CWE-502). One remains: DVWA file inclusion, where Semgrep *did*
+  fire at `vulnerabilities/fi/source/high.php:7` (`tainted-filename`) but tagged it
+  **CWE-918** (SSRF), adjacent to the documented `file_inclusion` (CWE-98); the shared map
+  does not credit it, and no alias is added for it. Bandit's DSVW path-traversal credit is
+  the opposite caution — it is a real CWE-22 tag, but from the `urlopen` URL-scheme rule,
+  not filesystem traversal. The per-app notes say where each happened, so the headline is
+  not mistaken for "the tool didn't see it".
+- **Results are ruleset- and version-dependent.** A different Semgrep pack (or the
+  metrics-gated `auto` config, or its paid cross-file engine), or a newer Bandit/njsscan
+  rule set, would give different numbers. Every image digest, tool version and the run
+  date are recorded so the run is reproducible.
+- **Reproduce:** `py -3.12 benchmarks/semgrep_compare.py --json out.json` (needs Docker +
+  network; images are digest-pinned as defaults). `--only <app>` and `--tools <keys>`
+  narrow the run.
 
 ## Deferred
 

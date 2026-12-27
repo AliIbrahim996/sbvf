@@ -2812,7 +2812,7 @@ class TestSemgrepCompare(unittest.TestCase):
         self.assertEqual(findings[2], {"vuln": "command_injection", "file": "b.php", "line": 1})
         self.assertEqual(info["raw_results"], 3)
         self.assertEqual(info["dropped_unmapped"], 0)   # result 3 had a mapped CWE
-        self.assertEqual(info["semgrep_version"], "9.9.9")
+        self.assertEqual(info["version"], "9.9.9")
 
     def test_normalize_drops_unmapped_and_counts_errors(self):
         from benchmarks.semgrep_compare import normalize_semgrep
