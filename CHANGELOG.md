@@ -9,6 +9,28 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Maven transitive dependency resolution** (`scan_code --maven-transitive`, opt-in,
+  used with `--osv`): walks the Maven dependency **tree** and reports reachable
+  transitive dependencies (`tomcat-embed-core`, `jackson-databind`, `snakeyaml`,
+  `logback`, `hibernate-core`, ... pulled in by a Spring Boot starter), where many CVEs
+  live, so the known-CVE lookup can check them. Applies Maven scope propagation,
+  `<optional>` suppression and `<exclusions>` (incl. the `*` wildcard; verified against
+  Maven's dependency-mechanism guide). Conservative about versions: a transitive dep is
+  emitted only when its version is pinned by the effective root `dependencyManagement`
+  (incl. imported BOMs) — exact regardless of tree shape — so an incomplete tree only
+  under-reports, never mis-versions; non-root-pinned transitives are counted unresolved,
+  not guessed (nearest-wins mediation is not relied on). Sets `report['maven']['truncated']`
+  on any failed fetch or depth/budget cap. Never fetches coordinates under the project's
+  own groupId (internal-coordinate leak guard), on top of the existing private-registry
+  guard. Each transitive finding records `osv.via` (the direct dependency that pulls it
+  in) and points at that dependency's line. Adds a defaulted `Dep.via` field; default and
+  `--osv`/`--maven-resolve` output stay byte-identical. On `spring-petclinic` this raises
+  coverage from 23 direct dependencies to 123 (100 root-BOM-pinned transitives), with
+  versions spot-checked against the published `spring-boot-dependencies` BOM. New offline
+  tests in `tests/test_maven.py`.
+
 ## [1.10.0] - 2026-12-27
 
 ### Added

@@ -495,9 +495,10 @@ Boot starters, where the pom omits the version) are resolved with the opt-in
 `--maven-resolve` flag described below.
 
 ```bash
-python -m sbvf.scan_code . --osv                 # offline scan + online CVE lookup
+python -m sbvf.scan_code . --osv                    # offline scan + online CVE lookup
 python -m sbvf.scan_code . --osv --sarif out.sarif
-python -m sbvf.scan_code . --osv --maven-resolve # also resolve Spring-Boot-managed versions
+python -m sbvf.scan_code . --osv --maven-resolve     # + Spring-Boot-managed direct versions
+python -m sbvf.scan_code . --osv --maven-transitive  # + the transitive dependency tree
 ```
 
 **Maven managed-version resolution (`--maven-resolve`, opt-in, use with `--osv`).**
@@ -513,11 +514,39 @@ version}` coordinates leave the machine. **No external fetch is made** when the
 project configures a non-Central `<repositories>` or `~/.m2/settings.xml` defines a
 mirror (a private coordinate must never leak to Central). Anything uncertain — a
 leftover `${property}`, a version range, a failed fetch — is skipped and counted,
-never guessed. **Transitive** dependencies (those a starter pulls in, where many
-Spring Boot CVEs live) still need a resolved dependency tree and remain out of
-scope. On `spring-petclinic` this takes the known-CVE coverage from 4 pinned
-dependencies to 23. CLI + `scan_lockfiles` only for now; a dashboard toggle is a
-follow-up.
+never guessed. On `spring-petclinic` this takes the known-CVE coverage from 4 pinned
+dependencies to 23.
+
+**Maven transitive resolution (`--maven-transitive`, opt-in, use with `--osv`).**
+Many Spring Boot CVEs live in **transitive** dependencies — `tomcat-embed-core`,
+`jackson-databind`, `snakeyaml`, `logback`, `hibernate-core` — pulled in by a starter,
+not named in your `pom.xml`. `--maven-transitive` walks the Maven dependency **tree**
+(fetching each node's POM) and reports the reachable transitive dependencies, applying
+Maven's rules: scope propagation, `<optional>` suppression, and `<exclusions>`
+(including the `*` wildcard). Each transitive finding names, via `osv.via`, the direct
+dependency that pulls it in, and points at that dependency's line in `pom.xml`.
+
+By design it is **conservative about versions**: a transitive dependency is emitted
+only when its version is pinned by the effective **root** `dependencyManagement`
+(including imported BOMs) — that version is exact regardless of the tree's shape, so an
+incomplete tree can only under-report, never mis-version and raise a false CVE. A
+transitive whose version is *not* root-pinned (e.g. a plain library with no BOM) is
+counted unresolved rather than guessed; version *mediation* (nearest-wins among
+competing non-managed versions) is intentionally not relied on. Whenever the tree could
+not be walked in full — a POM fetch failed, a reachable node's version could not be
+determined (so its subtree is unknown), or a depth/budget cap was hit —
+`report['maven']['truncated']` is set, so partial results are never mistaken for
+complete ones (this is common and expected on real projects, and only ever means the
+transitive set may be under-reported). To avoid leaking internal coordinates, nothing
+under the project's own groupId is ever fetched from Central (on top of the
+`--maven-resolve` private-registry guard). On `spring-petclinic` this takes coverage
+from 23 direct dependencies to **123** (100 root-BOM-pinned transitives, each attributed
+to its starter), with versions spot-checked against the published
+`spring-boot-dependencies` BOM. (`mvn` was not available in the build environment, so a
+full `mvn dependency:list` parity check was not run.)
+
+Both flags are CLI + `scan_lockfiles` only for now; a dashboard toggle, and
+nearest-wins mediation for non-BOM projects, are follow-ups.
 
 It is **off by default** because it is the only SAST step that leaves the host.
 The sole data sent to OSV.dev is the public coordinate of each pinned

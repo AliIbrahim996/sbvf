@@ -125,7 +125,19 @@ def main(argv=None):
                     "(repo1.maven.org) and only {group, artifact, version} is sent. "
                     "No external fetch is made when a private <repositories> or "
                     "~/.m2/settings.xml mirror is configured. Transitive dependencies "
-                    "are out of scope. Off by default (it leaves the host).")
+                    "are out of scope (see --maven-transitive). Off by default (it "
+                    "leaves the host).")
+    ap.add_argument("--maven-transitive", action="store_true",
+                    help="OPT-IN NETWORK (use with --osv): like --maven-resolve, but "
+                    "also walks the Maven dependency TREE and reports reachable "
+                    "transitive dependencies (e.g. tomcat-embed, jackson, snakeyaml "
+                    "pulled in by a Spring Boot starter) whose version is pinned by "
+                    "the root BOM, so --osv can check them. Applies Maven scope / "
+                    "optional / exclusion rules; versions not pinned by the root BOM "
+                    "are skipped, not guessed. Fetches each node's POM from Maven "
+                    "Central (only {group, artifact, version} is sent) unless a "
+                    "private registry is configured. Off by default (it leaves the "
+                    "host).")
     ap.add_argument("--ai-detect", action="store_true",
                     help="OPT-IN NETWORK + SENDS SOURCE: run an LLM second-opinion "
                     "detector that flags vulnerabilities the taint engine missed "
@@ -138,9 +150,10 @@ def main(argv=None):
 
     if not args.path and not args.repo:
         ap.error("provide a PATH to scan or --repo URL")
-    if args.maven_resolve and not args.osv:
-        print("[!] --maven-resolve only fills in versions for the --osv known-CVE "
-              "lookup; it has no effect without --osv.", file=sys.stderr)
+    if (args.maven_resolve or args.maven_transitive) and not args.osv:
+        print("[!] --maven-resolve / --maven-transitive only fill in versions for the "
+              "--osv known-CVE lookup; they have no effect without --osv.",
+              file=sys.stderr)
     if args.diff and (args.repo or (args.path and is_repo_url(args.path))):
         ap.error("--diff compares the working tree against a base ref; it needs a "
                  "local checkout, not a remote repository URL")
@@ -173,11 +186,15 @@ def main(argv=None):
             from .sast.osv import scan_lockfiles
             from .sast.engine import counts_of_dicts
             print("[*] OSV: looking up pinned dependencies against OSV.dev (network) ...")
-            if args.maven_resolve:
+            if args.maven_transitive:
+                print("[*] Maven: resolving managed versions and walking the "
+                      "dependency tree for root-BOM-pinned transitive deps ...")
+            elif args.maven_resolve:
                 print("[*] Maven: resolving managed versions for version-less direct "
                       "dependencies (repo parents first, else Maven Central) ...")
             osv_findings, osv_report = scan_lockfiles(
                 os.path.abspath(target), maven_resolve=args.maven_resolve,
+                maven_transitive=args.maven_transitive,
                 on_step=_printer(args.verbose))
             result["osv"] = osv_report
             if osv_report.get("error"):

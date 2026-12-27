@@ -55,6 +55,7 @@ class Dep:
     line: int = 1
     dev: bool = False              # declared under a dev/optional scope
     private: bool = False          # scoped / non-public-registry -> never queried
+    via: str = ""                  # for a transitive dep: the direct dep that pulls it in
 
 
 _LOCKFILES = ("package-lock.json", "poetry.lock", "composer.lock",
@@ -564,6 +565,14 @@ def _finding_dict(dep: Dep, primary: str, cve: str, tier: str, label: str,
     ident = cve or primary
     msg = (f"{dep.name} {dep.version} ({dep.ecosystem}) is affected by {ident} "
            f"[severity: {label}; fix: {fixed}; {where}]. Advisory: {primary}.")
+    if dep.via:                              # transitive dep: name the direct dep that pulls it in
+        msg += f" Pulled in transitively via {dep.via}."
+    osv_extra = {"id": primary, "cve": cve, "aliases": aliases,
+                 "severity": tier, "severity_label": label, "fixed": fixes,
+                 "reachable": reachable, "ecosystem": dep.ecosystem,
+                 "package": dep.name, "version": dep.version, "dev": dep.dev}
+    if dep.via:
+        osv_extra["via"] = dep.via
     return {
         "vuln": "vulnerable_dependency",
         "file": dep.file,
@@ -579,16 +588,13 @@ def _finding_dict(dep: Dep, primary: str, cve: str, tier: str, label: str,
         "rule": "",
         "how": msg,
         "confidence": "possible",            # explicit -> survives recount
-        "osv": {"id": primary, "cve": cve, "aliases": aliases,
-                "severity": tier, "severity_label": label, "fixed": fixes,
-                "reachable": reachable, "ecosystem": dep.ecosystem,
-                "package": dep.name, "version": dep.version, "dev": dep.dev},
+        "osv": osv_extra,
     }
 
 
 def scan_lockfiles(root: str, *, base_api: str = OSV_API, timeout: float = 20.0,
                    reachability: bool = True, maven_resolve: bool = False,
-                   maven_fetch=None,
+                   maven_transitive: bool = False, maven_fetch=None,
                    on_step: Optional[Callable[[Step], None]] = None,
                    ) -> Tuple[List[dict], dict]:
     """Look up pinned dependencies under *root* against OSV.dev.
@@ -604,29 +610,35 @@ def scan_lockfiles(root: str, *, base_api: str = OSV_API, timeout: float = 20.0,
             on_step(Step(kind="osv", text=text, data=data))
 
     deps = collect_deps(root)
-    if maven_resolve:
+    if maven_resolve or maven_transitive:
         # Opt-in: fill in versions for direct Maven dependencies that are managed by
-        # a parent POM / imported BOM (e.g. Spring Boot starters). Resolves parents
-        # in the repo without a fetch; reaches Maven Central only otherwise, and not
-        # at all when a private registry is configured. Never raises.
+        # a parent POM / imported BOM (e.g. Spring Boot starters), and, with
+        # maven_transitive, walk the dependency tree for reachable transitive deps
+        # whose version is pinned by the root BOM. Resolves parents in the repo
+        # without a fetch; reaches Maven Central only otherwise, and not at all when
+        # a private registry is configured. Never raises.
         try:
             from .maven import resolve_managed
             existing = {(d.ecosystem, d.name, d.file) for d in deps}
-            mvn_deps, mvn_report = resolve_managed(root, fetch=maven_fetch, timeout=timeout)
+            mvn_deps, mvn_report = resolve_managed(
+                root, fetch=maven_fetch, timeout=timeout, transitive=maven_transitive)
             deps.extend(d for d in mvn_deps
                         if (d.ecosystem, d.name, d.file) not in existing)
             report_maven = mvn_report
         except Exception as exc:                 # resolution must never break the scan
             report_maven = {"error": str(exc)}
-        step(f"Maven resolve: {report_maven.get('resolved', 0)} managed version(s) "
-             f"resolved, {report_maven.get('unresolved', 0)} skipped"
+        step(f"Maven resolve: {report_maven.get('resolved', 0)} direct"
+             + (f" + {report_maven.get('transitive', 0)} transitive"
+                if maven_transitive else "")
+             + f" version(s) resolved, {report_maven.get('unresolved', 0)} skipped"
              + (" (private registry: external fetch disabled)"
-                if report_maven.get('private') else "") + ".")
+                if report_maven.get('private') else "")
+             + (" [tree incomplete]" if report_maven.get('truncated') else "") + ".")
     lockfiles = sorted({d.file for d in deps})
     report: dict = {"queried": 0, "lockfiles": lockfiles,
                     "dependencies": len(deps), "advisories": 0,
                     "truncated": False}
-    if maven_resolve:
+    if maven_resolve or maven_transitive:
         report["maven"] = report_maven
     if not deps:
         step("No pinned dependencies found in any lockfile.")
