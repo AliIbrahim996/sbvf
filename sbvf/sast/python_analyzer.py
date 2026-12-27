@@ -42,6 +42,41 @@ _LLM_IMPORT = re.compile(r"(?m)^\s*(?:from|import)\s+(?:openai|anthropic)\b")
 _LITELLM_CHAT_FUNCS = frozenset({"completion", "acompletion"})
 _LITELLM_TEXT_FUNCS = frozenset({"text_completion", "atext_completion"})
 _LITELLM_FUNCS = _LITELLM_CHAT_FUNCS | _LITELLM_TEXT_FUNCS
+# --- LangChain (Python) --------------------------------------------------------
+# Any import whose module root is `langchain` or `langchain_<pkg>` (langchain_openai,
+# langchain_core, langchain_anthropic, ...). A word boundary after the optional
+# `_<pkg>` so `langchainx` does not match.
+_LANGCHAIN_IMPORT = re.compile(
+    r"(?m)^\s*(?:from|import)\s+langchain(?:_[A-Za-z0-9_]+)?(?![A-Za-z0-9_])")
+# Chat-model constructors (allowlist — NOT a broad Chat* prefix, which would wrongly
+# include ChatPromptTemplate). A model-bearing value is one of these, a known wrapper
+# method on a model, or a prompt|model[|parser] pipe.
+_LC_MODEL_CTORS = frozenset({
+    "ChatOpenAI", "AzureChatOpenAI", "ChatAnthropic", "ChatAnthropicMessages",
+    "ChatGoogleGenerativeAI", "ChatVertexAI", "ChatGoogleVertexAI", "ChatBedrock",
+    "ChatBedrockConverse", "BedrockChat", "ChatOllama", "ChatMistralAI", "ChatCohere",
+    "ChatGroq", "ChatFireworks", "ChatTogether", "ChatPerplexity", "ChatHuggingFace",
+    "ChatLiteLLM", "ChatNVIDIA", "ChatDeepSeek", "ChatXAI", "init_chat_model"})
+# Methods that return a still-model-bearing runnable when called on a model.
+_LC_MODEL_WRAPPERS = frozenset({
+    "bind_tools", "with_structured_output", "bind", "with_config", "with_retry",
+    "with_fallbacks", "configurable_fields", "configurable_alternatives", "with_types"})
+# Message constructors in an INSTRUCTION position (LLM01). Each self-reports at its own
+# call, so a list scan does not also report them. SystemMessagePromptTemplate is used as
+# ``SystemMessagePromptTemplate.from_template(X)`` (callee ``from_template``), handled
+# separately, so it is not a bare constructor name here.
+_LC_INSTRUCTION_MSG_CTORS = frozenset({"SystemMessage"})
+# All message constructors, whose content is checked for a hard-coded secret (LLM02) —
+# like OpenAI, a secret in any message, not only a system one, is flagged.
+_LC_MESSAGE_CTORS = frozenset({
+    "SystemMessage", "HumanMessage", "AIMessage", "ChatMessage", "FunctionMessage",
+    "ToolMessage"})
+# Calls whose first list argument is a message list to scan for ("system", X) tuples
+# and {"role": "system", ...} dicts.
+_LC_MESSAGE_LIST_METHODS = frozenset({"from_messages", "invoke", "ainvoke"})
+# .invoke / .ainvoke on a model (or a model-bearing chain) returns an AIMessage whose
+# .content is model output (LLM05 source). .stream is deliberately NOT included.
+_LC_INVOKE_METHODS = frozenset({"invoke", "ainvoke"})
 # Dotted-name suffixes of an LLM completion/response "create" call (OpenAI +
 # Anthropic): client.chat.completions.create, client.completions.create,
 # client.responses.create, client.messages.create (sync or awaited).
@@ -68,7 +103,8 @@ _LLM_OUTPUT_SOURCE = "untrusted LLM model output"
 _LLM_METADATA_FIELDS = frozenset({
     "usage", "id", "model", "created", "created_at", "role", "type", "object",
     "index", "stop_reason", "finish_reason", "system_fingerprint", "service_tier",
-    "completion_tokens", "prompt_tokens", "total_tokens", "logprobs"})
+    "completion_tokens", "prompt_tokens", "total_tokens", "logprobs",
+    "usage_metadata", "response_metadata"})     # LangChain AIMessage metadata
 # For SUBSCRIPT access on model-derived data (e.g. json.loads(out)["id"]) only a
 # narrow set is metadata, NOT model text: a parsed JSON "id"/"type"/"model"/"role"
 # IS model-produced, so those stay tainted. (On the SDK RESPONSE object `resp.id` is
@@ -106,16 +142,27 @@ class _LlmBindings:
     are matched by dotted-name suffix (gated on their import, ``has_oa``); litellm is
     matched only through its actual import bindings so a local ``completion()`` or an
     unrelated ``.completion`` is never mistaken for it."""
-    __slots__ = ("has_oa", "litellm_modules", "litellm_funcs")
+    __slots__ = ("has_oa", "litellm_modules", "litellm_funcs", "has_langchain",
+                 "lc_model_names", "lc_model_attrs", "lc_parser_names",
+                 "lc_parser_attrs")
 
-    def __init__(self, has_oa=False, litellm_modules=frozenset(), litellm_funcs=None):
+    def __init__(self, has_oa=False, litellm_modules=frozenset(), litellm_funcs=None,
+                 has_langchain=False, lc_model_names=frozenset(),
+                 lc_model_attrs=frozenset(), lc_parser_names=frozenset(),
+                 lc_parser_attrs=frozenset()):
         self.has_oa = has_oa
         self.litellm_modules = litellm_modules      # module aliases: {"litellm", "x"}
         self.litellm_funcs = litellm_funcs or {}    # bound name -> litellm func name
+        self.has_langchain = has_langchain
+        self.lc_model_names = lc_model_names        # vars bound to a chat model/chain
+        self.lc_model_attrs = lc_model_attrs        # self.<attr> bound to one
+        self.lc_parser_names = lc_parser_names      # vars bound to an output parser
+        self.lc_parser_attrs = lc_parser_attrs      # self.<attr> bound to one
 
     @property
     def any_sdk(self) -> bool:
-        return self.has_oa or bool(self.litellm_modules) or bool(self.litellm_funcs)
+        return (self.has_oa or bool(self.litellm_modules) or bool(self.litellm_funcs)
+                or self.has_langchain)
 
 
 _NO_LLM = _LlmBindings()
@@ -140,7 +187,165 @@ def _collect_llm_bindings(tree, source: str) -> _LlmBindings:
                         bound = a.asname or a.name
                         if bound not in local_defs:   # a local def shadows the import
                             funcs[bound] = a.name
-    return _LlmBindings(has_oa, frozenset(modules), funcs)
+    has_lc = bool(_LANGCHAIN_IMPORT.search(source))
+    lc_mn, lc_ma, lc_pn, lc_pa = (_collect_lc_models(tree) if has_lc
+                                  else (frozenset(),) * 4)
+    return _LlmBindings(has_oa, frozenset(modules), funcs,
+                        has_langchain=has_lc, lc_model_names=lc_mn,
+                        lc_model_attrs=lc_ma, lc_parser_names=lc_pn,
+                        lc_parser_attrs=lc_pa)
+
+
+def _lc_ctor_name(node):
+    """The bare constructor/callee name of a Call, else ''."""
+    return _name_of(node.func).split(".")[-1] if isinstance(node, ast.Call) else ""
+
+
+def _lc_is_model_ctor(node) -> bool:
+    return _lc_ctor_name(node) in _LC_MODEL_CTORS
+
+
+def _lc_is_parser_ctor(node) -> bool:
+    """An output-parser constructor: any ``*OutputParser`` (StrOutputParser,
+    PydanticOutputParser, ...). Output parsers only — NOT RunnableLambda, which wraps
+    arbitrary code that may replace the output."""
+    name = _lc_ctor_name(node)
+    return bool(name) and name.endswith("OutputParser")
+
+
+def _flatten_pipe(node):
+    """Left-to-right operands of an `a | b | c` BinOp chain."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _flatten_pipe(node.left) + _flatten_pipe(node.right)
+    return [node]
+
+
+def _lc_is_parser_expr(node, pnames, pattrs) -> bool:
+    if _lc_is_parser_ctor(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in pnames
+    return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            and node.value.id == "self" and node.attr in pattrs)
+
+
+def _lc_is_model_expr(node, mn, ma, pn, pa) -> bool:
+    """True if ``node`` evaluates to a chat model or a model-bearing runnable, given the
+    resolved sets of model names/attrs (mn/ma) and parser names/attrs (pn/pa)."""
+    if isinstance(node, ast.Call):
+        if _lc_is_model_ctor(node):
+            return True
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in _LC_MODEL_WRAPPERS:
+            return _lc_is_model_expr(func.value, mn, ma, pn, pa)
+        return False
+    if isinstance(node, ast.Name):
+        return node.id in mn
+    if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            and node.value.id == "self"):
+        return node.attr in ma
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        operands = _flatten_pipe(node)
+        # the LAST model operand; everything after it must be an output parser
+        idx = next((i for i in range(len(operands) - 1, -1, -1)
+                    if _lc_is_model_expr(operands[i], mn, ma, pn, pa)), None)
+        if idx is None:
+            return False
+        return all(_lc_is_parser_expr(o, pn, pa) for o in operands[idx + 1:])
+    return False
+
+
+def _lc_binding_targets(tree):
+    """(name_binds, attr_binds, bad_names, bad_attrs). ``*_binds`` map a plain Assign /
+    annotated-assign target (a single ``Name`` or ``self.<attr>``) to its value nodes.
+    ``bad_*`` are names/attrs that also appear in a store position we did NOT record a
+    clean value for — a function parameter, a ``for``/``with`` target, tuple unpacking,
+    an augmented assign or a walrus — so the name is ambiguous and must not be tracked."""
+    name_binds, attr_binds, recorded = {}, {}, set()
+
+    def _is_self_attr(t):
+        return (isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
+                and t.value.id == "self")
+
+    def _record(target, value):
+        if isinstance(target, ast.Name):
+            name_binds.setdefault(target.id, []).append(value)
+            recorded.add(id(target))
+        elif _is_self_attr(target):
+            attr_binds.setdefault(target.attr, []).append(value)
+            recorded.add(id(target))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if len(node.targets) == 1:
+                _record(node.targets[0], node.value)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            _record(node.target, node.value)
+
+    bad_names, bad_attrs = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            bad_names.add(node.arg)
+        elif (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+              and id(node) not in recorded):
+            bad_names.add(node.id)
+        elif (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+              and _is_self_attr(node) and id(node) not in recorded):
+            bad_attrs.add(node.attr)
+    return name_binds, attr_binds, bad_names, bad_attrs
+
+
+def _collect_lc_models(tree):
+    """File-wide sets of variable names and ``self.<attr>`` names bound to a chat model
+    (or a model-bearing chain). A name is tracked only if it has a qualifying binding
+    AND every binding of it qualifies (a name rebound to a non-model, or bound anywhere
+    ambiguously, is dropped). A small fixpoint resolves a name/chain that references an
+    earlier model (e.g. ``llm = llm.bind_tools(t)``) or a parser variable."""
+    name_binds, attr_binds, bad_names, bad_attrs = _lc_binding_targets(tree)
+
+    def _eligible(binds, bad):
+        return {k: v for k, v in binds.items() if k not in bad}
+
+    name_binds = _eligible(name_binds, bad_names)
+    attr_binds = _eligible(attr_binds, bad_attrs)
+
+    # parser names/attrs first (chains depend on them; parsers don't depend on models)
+    pn, pa = frozenset(), frozenset()
+    for _ in range(8):
+        npn = frozenset(k for k, vs in name_binds.items()
+                        if vs and all(_lc_is_parser_expr(v, pn, pa) for v in vs))
+        npa = frozenset(k for k, vs in attr_binds.items()
+                        if vs and all(_lc_is_parser_expr(v, pn, pa) for v in vs))
+        if (npn, npa) == (pn, pa):
+            break
+        pn, pa = npn, npa
+
+    def _ok(vs, mn, ma, k_name=None, k_attr=None):
+        # every binding qualifies once the name itself is assumed model-bearing
+        m2 = mn | ({k_name} if k_name else set())
+        a2 = ma | ({k_attr} if k_attr else set())
+        return (vs and any(_lc_is_model_expr(v, mn, ma, pn, pa) for v in vs)
+                and all(_lc_is_model_expr(v, m2, a2, pn, pa) for v in vs))
+
+    mn, ma = frozenset(), frozenset()
+    for _ in range(8):
+        nmn = frozenset(k for k, vs in name_binds.items() if _ok(vs, mn, ma, k_name=k))
+        nma = frozenset(k for k, vs in attr_binds.items() if _ok(vs, mn, ma, k_attr=k))
+        if (nmn, nma) == (mn, ma):
+            break
+        mn, ma = nmn, nma
+    return mn, ma, pn, pa
+
+
+def _is_langchain_invoke(node, b: _LlmBindings) -> bool:
+    """A ``<model>.invoke(...)`` / ``.ainvoke(...)`` whose receiver is a model-bearing
+    expression — the AIMessage it returns is an LLM05 output source."""
+    if not (b.has_langchain and isinstance(node, ast.Call)):
+        return False
+    func = node.func
+    return (isinstance(func, ast.Attribute) and func.attr in _LC_INVOKE_METHODS
+            and _lc_is_model_expr(func.value, b.lc_model_names, b.lc_model_attrs,
+                                  b.lc_parser_names, b.lc_parser_attrs))
 
 
 def _llm_call_kind(node, b: _LlmBindings):
@@ -256,6 +461,79 @@ def _llm_prompt_args(node, scope, kind) -> list:
             c = _dict_value(el, "content")
             if c is not None:
                 out.append(c)
+    return out
+
+
+def _lc_message_list(node):
+    """The message-list argument of a ``ChatPromptTemplate(...)`` or ``.from_messages(...)``
+    call (a ``model.invoke([...])`` list is handled at the call site, gated on a model
+    receiver)."""
+    if _lc_ctor_name(node) == "ChatPromptTemplate":
+        return node.args[0] if node.args else None
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "from_messages":
+        return node.args[0] if node.args else None
+    return None
+
+
+def _lc_first_content(node, content_kw=True):
+    """content= kwarg (if *content_kw*) else first positional arg of a call."""
+    c = _kw_value(node, "content") if content_kw else None
+    if c is None and node.args:
+        c = node.args[0]
+    return c
+
+
+def _lc_instruction_content(node) -> list:
+    """[content] when *node* is an instruction-position message: a ``SystemMessage(...)``
+    or a ``SystemMessagePromptTemplate.from_template(...)`` call."""
+    if _lc_ctor_name(node) in _LC_INSTRUCTION_MSG_CTORS:
+        c = _lc_first_content(node)
+        return [c] if c is not None else []
+    func = node.func
+    if (isinstance(func, ast.Attribute) and func.attr == "from_template"
+            and _name_of(func.value).split(".")[-1] == "SystemMessagePromptTemplate"):
+        c = _lc_first_content(node, content_kw=False)   # from_template(template)
+        return [c] if c is not None else []
+    return []
+
+
+def _lc_message_ctor_content(node) -> list:
+    """[content] when *node* is any message constructor (System/Human/AI/...), for the
+    LLM02 secret check."""
+    if _lc_ctor_name(node) not in _LC_MESSAGE_CTORS:
+        return []
+    c = _lc_first_content(node)
+    return [c] if c is not None else []
+
+
+def _lc_tuple_role_content(el):
+    """(role, content_node) for a ``("role", content)`` tuple element, else (None, None)."""
+    if isinstance(el, ast.Tuple) and len(el.elts) == 2:
+        role = _const_str(el.elts[0])
+        if role is not None:
+            return role, el.elts[1]
+    return None, None
+
+
+def _lc_list_contents(msgs, scope, instruction_only: bool) -> list:
+    """Content expressions of a LangChain message list: ``("system", X)`` tuples and
+    ``{"role": "system", "content": X}`` dicts (system/developer roles only when
+    *instruction_only*, every role otherwise). Message-constructor elements are skipped —
+    a SystemMessage in the list self-reports at its own call."""
+    out = []
+    for el in _resolve_elts(msgs, scope):
+        if isinstance(el, ast.Call):
+            continue
+        role, content = _lc_tuple_role_content(el)
+        if content is None:
+            role = _const_str(_dict_value(el, "role"))
+            content = _dict_value(el, "content")
+        if content is None:
+            continue
+        if instruction_only and role not in _INSTRUCTION_ROLES:
+            continue
+        out.append(content)
     return out
 
 
@@ -470,7 +748,9 @@ class _FuncScope:
             # Request/input/argv/environ are NOT sources in this pass.
             if isinstance(node, ast.Await):
                 return self.is_source_expr(node.value)
-            if isinstance(node, ast.Call) and _is_llm_call(node, self.llm_bindings):
+            if isinstance(node, ast.Call) and (
+                    _is_llm_call(node, self.llm_bindings)
+                    or _is_langchain_invoke(node, self.llm_bindings)):
                 return _LLM_OUTPUT_SOURCE
             return None
         # input(...) builtin
@@ -1206,6 +1486,35 @@ class PythonAnalyzer:
                                "a hard-coded secret in the prompt", scope)
                     break
             return None
+
+        # OWASP LLM01/LLM02 — LangChain (Python). A request-tainted value in an
+        # INSTRUCTION-position message (a SystemMessage, a ("system", X) tuple, or a
+        # {"role": "system"} dict) is prompt injection; a hard-coded secret in any
+        # message is sensitive-info-in-prompt. A user-role message is correct use and
+        # not flagged. Each SystemMessage self-reports at its own call.
+        if scope.llm_bindings.has_langchain and not scope.llm_source:
+            instr = _lc_instruction_content(node)       # LLM01: system message / template
+            prompts = _lc_message_ctor_content(node)    # LLM02: any message's content
+            if not (instr or prompts):
+                lists = []
+                ml = _lc_message_list(node)
+                if ml is not None:
+                    lists.append(ml)
+                if _is_langchain_invoke(node, scope.llm_bindings) and node.args:
+                    lists.append(node.args[0])   # model.invoke([ ...messages... ])
+                for ml in lists:
+                    instr += _lc_list_contents(ml, scope, instruction_only=True)
+                    prompts += _lc_list_contents(ml, scope, instruction_only=False)
+            for a in instr:
+                src = scope.taint_of(a, "llm_prompt_injection")
+                if src and not isinstance(a, ast.Constant):
+                    self._emit(findings, "llm_prompt_injection", node, fname, src, scope)
+                    break
+            for a in prompts:
+                if _expr_has_secret(a, scope):
+                    self._emit(findings, "llm_sensitive_info_in_prompt", node, fname,
+                               "a hard-coded secret in the prompt", scope)
+                    break
 
         # SQL injection
         if last in ("execute", "executemany", "executescript", "raw", "extra",

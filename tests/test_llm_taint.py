@@ -439,6 +439,232 @@ class TestLitellm(unittest.TestCase):
         self.assertEqual(_ll_vulns(src, pre="from flask import request\n"), [])
 
 
+LC_PRE = ("from flask import request\n"
+          "from langchain_openai import ChatOpenAI\n"
+          "from langchain_anthropic import ChatAnthropic\n"
+          "from langchain_core.messages import SystemMessage, HumanMessage\n"
+          "from langchain_core.prompts import ChatPromptTemplate\n"
+          "from langchain_core.output_parsers import StrOutputParser\n")
+
+
+def _lc_vulns(src, pre=LC_PRE):
+    return [f.vuln for f in PythonAnalyzer("python-native").analyze("x.py", pre + src)]
+
+
+class TestLangChain(unittest.TestCase):
+    """LangChain (Python). Chat models are an allowlist of constructors (NOT a Chat*
+    prefix, so ChatPromptTemplate is excluded); a model-bearing value propagates through
+    wrappers and a prompt|model[|parser] pipe. Instruction-position messages
+    (SystemMessage, ("system", X), {"role": "system"}) are LLM01/02; a model .invoke()
+    result is the LLM05 source. A plain-string .invoke and a prompt template are human
+    content and never flagged."""
+
+    # --- LLM01 prompt injection (instruction slot) ---
+    def test_system_message_fstring(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    SystemMessage(content=f"You are {q}")\n')
+        self.assertIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_system_message_positional(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    SystemMessage("Act as " + q)\n')
+        self.assertIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_system_tuple_in_from_messages(self):
+        src = ('def h():\n'
+               '    u = request.args.get("u")\n'
+               '    ChatPromptTemplate.from_messages([("system", u), ("human", "{x}")])\n')
+        self.assertIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_system_role_dict_in_invoke(self):
+        src = ('def h():\n'
+               '    u = request.args.get("u")\n'
+               '    llm = ChatOpenAI()\n'
+               '    llm.invoke([{"role": "system", "content": "Be " + u}])\n')
+        self.assertIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_human_message_not_injection(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    HumanMessage(content=q)\n')
+        self.assertNotIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_plain_string_invoke_not_injection(self):
+        # a bare string to .invoke() becomes a HumanMessage -> not an instruction slot
+        src = ('def h():\n'
+               '    u = request.args.get("u")\n'
+               '    llm = ChatOpenAI()\n'
+               '    llm.invoke(u)\n')
+        self.assertNotIn("llm_prompt_injection", _lc_vulns(src))
+
+    # --- LLM02 secret in a prompt ---
+    def test_secret_in_system_message(self):
+        src = ('def h():\n'
+               '    SystemMessage(content="key sk-EXAMPLEEXAMPLENOTAREALKEY00")\n')
+        self.assertIn("llm_sensitive_info_in_prompt", _lc_vulns(src))
+
+    def test_secret_in_human_message(self):
+        # a secret in any message, not only a system one (matches OpenAI user messages)
+        src = ('def h():\n'
+               '    HumanMessage(content="key sk-EXAMPLEEXAMPLENOTAREALKEY00")\n')
+        self.assertIn("llm_sensitive_info_in_prompt", _lc_vulns(src))
+
+    # --- LLM05 improper output handling (model output as source) ---
+    def test_invoke_output_to_sql(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    resp = llm.invoke([HumanMessage(content="summarize")])\n'
+               '    db.execute(resp.content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_constructor_invoke_output(self):
+        src = ('def h(db):\n'
+               '    db.execute(ChatOpenAI().invoke("hi").content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_chain_pipe_output_to_oscommand(self):
+        src = ('import os\n'
+               'def h():\n'
+               '    llm = ChatOpenAI()\n'
+               '    prompt = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    chain = prompt | llm | StrOutputParser()\n'
+               '    os.system(chain.invoke({"x": "hi"}))\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_self_attr_model_invoke_output(self):
+        src = ('class A:\n'
+               '    def __init__(self):\n'
+               '        self.llm = ChatAnthropic(model="claude-3")\n'
+               '    def run(self, db):\n'
+               '        db.execute(self.llm.invoke("hi").content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_bind_tools_still_model(self):
+        src = ('def h(db, tools):\n'
+               '    llm = ChatOpenAI().bind_tools(tools)\n'
+               '    db.execute(llm.invoke("hi").content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_rebind_via_self_reference(self):
+        src = ('def h(db, tools):\n'
+               '    llm = ChatOpenAI()\n'
+               '    llm = llm.bind_tools(tools)\n'
+               '    db.execute(llm.invoke("hi").content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_parser_in_variable(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    parser = StrOutputParser()\n'
+               '    prompt = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    chain = prompt | llm | parser\n'
+               '    db.execute(chain.invoke({"x": "hi"}))\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_two_stage_chain_last_model(self):
+        src = ('def h(db):\n'
+               '    a = ChatOpenAI()\n'
+               '    b = ChatAnthropic(model="c")\n'
+               '    p1 = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    p2 = ChatPromptTemplate.from_messages([("human", "{y}")])\n'
+               '    chain = p1 | a | p2 | b\n'
+               '    db.execute(chain.invoke({"x": "hi"}).content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_inline_pipe_invoke(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    prompt = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    db.execute((prompt | llm).invoke({"x": "hi"}).content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_await_ainvoke_output(self):
+        src = ('async def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    r = await llm.ainvoke("hi")\n'
+               '    db.execute(r.content)\n')
+        self.assertIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_param_shadowing_tracked_name_not_tracked(self):
+        # `chain` is a model chain in one function; a parameter named `chain` elsewhere
+        # must NOT inherit that — model tracking is disqualified for parameter names.
+        src = ('def build():\n'
+               '    llm = ChatOpenAI()\n'
+               '    prompt = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    chain = prompt | llm\n'
+               '    return chain\n'
+               'def run(db, chain):\n'
+               '    db.execute(chain.invoke("x").content)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_tuple_unpack_rebind_not_tracked(self):
+        src = ('def h(db, pair):\n'
+               '    llm = ChatOpenAI()\n'
+               '    llm, other = pair\n'
+               '    db.execute(llm.invoke("x").content)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_runnable_lambda_after_model_not_tracked(self):
+        # RunnableLambda wraps arbitrary code that may replace the output -> not a parser
+        src = ('from langchain_core.runnables import RunnableLambda\n'
+               'def h(db, f):\n'
+               '    llm = ChatOpenAI()\n'
+               '    prompt = ChatPromptTemplate.from_messages([("human", "{x}")])\n'
+               '    chain = prompt | llm | RunnableLambda(f)\n'
+               '    db.execute(chain.invoke({"x": "hi"}))\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_human_tuple_not_injection(self):
+        src = ('def h():\n'
+               '    u = request.args.get("u")\n'
+               '    ChatPromptTemplate.from_messages([("human", u)])\n')
+        self.assertNotIn("llm_prompt_injection", _lc_vulns(src))
+
+    def test_usage_metadata_clean(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    db.execute(llm.invoke("x").usage_metadata)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_response_metadata_clean(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    db.execute(llm.invoke("x").response_metadata)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_prompt_template_invoke_not_model_output(self):
+        # ChatPromptTemplate is NOT in the model allowlist (Chat* prefix excluded)
+        src = ('def h(db):\n'
+               '    tmpl = ChatPromptTemplate.from_template("Hello {x}")\n'
+               '    db.execute(str(tmpl.invoke({"x": "world"})))\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_rebound_name_not_tracked(self):
+        # a name is a model only if EVERY binding qualifies
+        src = ('def h(db, cond):\n'
+               '    llm = ChatOpenAI()\n'
+               '    if cond:\n'
+               '        llm = object()\n'
+               '    db.execute(llm.invoke("x").content)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_stream_not_a_source(self):
+        # .stream(...) is deliberately not recognised as an output source
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    for chunk in llm.stream("hi"):\n'
+               '        db.execute(chunk.content)\n')
+        self.assertNotIn("llm_improper_output_handling", _lc_vulns(src))
+
+    def test_no_langchain_import_no_fire(self):
+        src = ('def h(db):\n'
+               '    llm = ChatOpenAI()\n'
+               '    db.execute(llm.invoke("x").content)\n')
+        self.assertEqual(_lc_vulns(src, pre="from flask import request\n"), [])
+
+
 class TestLlmVulnInfo(unittest.TestCase):
     def test_classes_registered(self):
         for name, cwe in (("llm_prompt_injection", "CWE-1427"),

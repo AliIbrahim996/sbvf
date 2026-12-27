@@ -9,6 +9,26 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **LangChain coverage for the OWASP-LLM taint rules** (Python). In a file that
+  imports `langchain` or a `langchain_*` package, the prompt-injection (LLM01),
+  secret-in-prompt (LLM02) and improper-output-handling (LLM05) detections now
+  understand LangChain. A chat model is an allowlist of constructors (`ChatOpenAI`,
+  `ChatAnthropic`, `init_chat_model`, …) — deliberately NOT a `Chat*` prefix, so
+  `ChatPromptTemplate` is never treated as a model — and a model-bearing value
+  propagates through wrapper methods (`.bind_tools`, `.with_structured_output`,
+  `.bind`, …) and a `prompt | model | parser` pipe; a variable or `self.<attr>` is
+  tracked only when every binding of it qualifies. LLM01/02 fire on an instruction
+  slot — a `SystemMessage(...)`, a `("system", X)` tuple, or a `{"role": "system"}`
+  dict in a `from_messages` / `.invoke` list — while a user-role message and a plain
+  string passed to `.invoke()` (which LangChain sends as a human message) are not
+  flagged. LLM05 treats a model `.invoke()` / `.ainvoke()` result's `.content` as an
+  untrusted source; `usage_metadata` and `response_metadata` are metadata and do not
+  taint. No change to the default scan for files that do not import LangChain or
+  another supported LLM SDK. Follow-ups: LangChain JS, a `.stream(...)` source, and a
+  constant system template filled at `.invoke` time.
+
 ## [1.19.0] - 2026-12-27
 
 ### Added
