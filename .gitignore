@@ -1,5 +1,6 @@
 # Design/research documents are kept separately, not in this code repo
-docs/
+# (anchored to the repo root so the site's own /docs/ page is still tracked)
+/docs/
 
 # Generated experiment output
 results/

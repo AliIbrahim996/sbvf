@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Provenra — integrate &amp; use (MCP, plugin, CI)</title>
+  <meta name="description" content="Run Provenra where you work: install the Claude Code plugin, run the MCP server over Docker or stdio to scan code from Claude / Cursor, and wire the scanner into your CI pipeline (GitHub Action, SARIF code scanning, GitLab SAST, or a plain CLI gate).">
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('provenra-theme'); } catch (e) {}
+      if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      document.documentElement.classList.add('js');
+    })();
+  </script>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../landing.css">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0e1116">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Provenra — integrate & use (MCP, plugin, CI)">
+  <meta property="og:description" content="Install the plugin, run the MCP server over Docker or stdio, and gate your CI pipeline with Provenra.">
+
+  <style>
+    /* Docs page — reuses the site tokens; only the doc-specific bits here. */
+    .doc { max-width: 820px; }
+    .doc section.block { margin: 40px 0; }
+    .doc h2 { font: 600 22px/1.25 var(--font-display, var(--font-body)); margin: 0 0 6px;
+      letter-spacing: -0.01em; }
+    .doc h2 .n { font: 600 13px var(--font-mono); color: var(--accent-ink);
+      margin-inline-end: 10px; }
+    .doc h3 { font: 600 15px var(--font-body); margin: 22px 0 6px; color: var(--text); }
+    .doc p { color: var(--muted); font: 400 15px/1.65 var(--font-body); margin: 8px 0; }
+    .doc a { color: var(--accent-ink); }
+    .doc ul { color: var(--muted); font: 400 15px/1.6 var(--font-body);
+      margin: 8px 0; padding-inline-start: 20px; }
+    .doc li { margin: 4px 0; }
+    .doc code { font: 500 13px var(--font-mono); background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 5px; }
+    pre.code { background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 16px; overflow-x: auto; margin: 12px 0;
+      font: 500 13px/1.6 var(--font-mono); color: var(--text); }
+    pre.code code { background: none; border: 0; padding: 0; font-size: inherit; }
+    pre.code .c { color: var(--faint); }   /* comment */
+    .cap { font: 600 11px var(--font-mono); color: var(--faint); text-transform: uppercase;
+      letter-spacing: .06em; margin: 16px 0 2px; }
+    .note { border-inline-start: 3px solid var(--accent); background: var(--surface);
+      border-radius: var(--radius); padding: 12px 15px; margin: 14px 0;
+      color: var(--muted); font: 400 14px/1.6 var(--font-body); }
+    .note b { color: var(--text); }
+    .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; }
+    .toc a { font: 600 12px var(--font-mono); color: var(--muted); background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 7px 11px;
+      text-decoration: none; }
+    .toc a:hover { color: var(--text); border-color: var(--border-strong); }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <a class="brand" href="../" aria-label="Provenra home" translate="no">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="var(--accent)" stroke-width="2.2">
+        <path d="M9 6 L6 6 L6 26 L9 26"/>
+        <path d="M23 6 L26 6 L26 26 L23 26"/>
+        <path d="M12 23 L12 9 L17 9 Q21 9 21 13 Q21 17 17 17 L12 17" stroke-width="2.4"/>
+      </svg>
+      <span class="brandName">Provenra</span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a class="tab" href="../#how">How it works</a>
+      <a class="tab" href="../try/">Try it</a>
+      <a class="tab" href="../advisories.html">Advisories</a>
+      <a class="tab" href="./" aria-current="page">Docs</a>
+      <a class="tab" href="../#finds">What it finds</a>
+    </nav>
+    <a class="ghButton" href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+    <button type="button" id="theme" class="iconButton" aria-label="Switch dark or light theme" title="Dark / light">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+    </button>
+  </header>
+
+  <main id="main">
+    <section class="section">
+      <div class="wrap doc">
+        <p class="eyebrow">Integrate &amp; use · MCP · CI</p>
+        <h1 class="demoPageH1">Run Provenra where you <span class="mark">work.</span></h1>
+        <p class="lead">Scan from inside your editor through the Model Context Protocol, or
+        gate your pipeline with the same engine. The static core is Python
+        standard-library only, so install is light and CI is a one-liner. Findings are
+        <b>static</b> — <code>likely</code> (a traced taint flow) or <code>possible</code>
+        (a pattern), never &ldquo;confirmed&rdquo;; only the dynamic replay path proves
+        exploitability.</p>
+
+        <div class="toc">
+          <a href="#plugin">Claude Code plugin</a>
+          <a href="#docker">MCP over Docker</a>
+          <a href="#stdio">MCP standalone</a>
+          <a href="#ci">CI pipelines</a>
+        </div>
+
+        <section class="block" id="plugin">
+          <h2><span class="n">01</span>From inside Claude — the plugin</h2>
+          <p>The Claude Code plugin bundles the MCP server and a <code>provenra:scan</code>
+          skill. Add this repository as a plugin marketplace, then install it:</p>
+          <pre class="code"><code>/plugin marketplace add AliIbrahim996/sbvf
+/plugin install provenra@provenra</code></pre>
+          <p>You get the <code>provenra:scan</code> skill (ask Claude to &ldquo;scan this
+          for vulnerabilities&rdquo;) and three MCP tools — <code>scan_path</code>,
+          <code>scan_snippet</code> and <code>check_dependencies</code>.</p>
+          <div class="note"><b>Requires Python 3.12+</b> with <code>sbvf</code> importable
+          (<code>pipx install sbvf</code>). No local Python? Use the Docker route below —
+          the container brings its own.</div>
+        </section>
+
+        <section class="block" id="docker">
+          <h2><span class="n">02</span>MCP over Docker — no local Python</h2>
+          <p>Clone the repo and start the <code>mcp</code> service. It serves the MCP
+          endpoint over HTTP and mounts your project read-only, so you can scan it without
+          installing anything locally.</p>
+          <pre class="code"><code>git clone https://github.com/AliIbrahim996/sbvf
+cd sbvf
+
+<span class="c"># serve MCP on http://127.0.0.1:8765, with YOUR project mounted read-only</span>
+PROVENRA_WORKSPACE_HOST="/abs/path/to/your/project" docker compose up mcp</code></pre>
+          <p>Then point Claude Code at it as an HTTP MCP server:</p>
+          <pre class="code"><code>claude mcp add --transport http provenra http://127.0.0.1:8765/</code></pre>
+          <p>Ask Claude to scan a path and it calls <code>scan_path</code>; the path you
+          send is translated into the mounted <code>/workspace</code> and confined to it.
+          The server binds to loopback and validates the <code>Origin</code> and
+          <code>Host</code> headers against DNS-rebinding.</p>
+          <div class="note">The MCP endpoint is <b>unauthenticated</b> — keep it on
+          <code>127.0.0.1</code>, or put your own auth in front of it. It runs stand-alone;
+          it does not need the dashboard or the database.</div>
+        </section>
+
+        <section class="block" id="stdio">
+          <h2><span class="n">03</span>MCP standalone — stdio</h2>
+          <p>For a local client that launches the server itself (Claude Desktop, the MCP
+          Inspector), run it over stdio. The plugin uses this transport under the hood.</p>
+          <pre class="code"><code>python -m sbvf.mcp_server            <span class="c"># stdio</span>
+python -m sbvf.mcp_server --http     <span class="c"># HTTP on 127.0.0.1:8765</span></code></pre>
+          <p class="cap">claude_desktop_config.json</p>
+          <pre class="code"><code>{
+  "mcpServers": {
+    "provenra": {
+      "command": "python",
+      "args": ["-m", "sbvf.mcp_server"]
+    }
+  }
+}</code></pre>
+          <p>Use the interpreter that is Python 3.12+ (e.g. <code>python3.12</code>, or a
+          full path), and make sure <code>sbvf</code> is importable for it.</p>
+        </section>
+
+        <section class="block" id="ci">
+          <h2><span class="n">04</span>In your CI pipeline</h2>
+          <p>CI uses the CLI or the GitHub Action, <b>not</b> MCP. Because the core is
+          standard-library only on Python 3.12, a job is just a run step — no services, no
+          database, no network unless you opt into the dependency checks. The CLI exits
+          non-zero when a high-severity finding remains, so it can gate a build directly.</p>
+
+          <h3>Quickest gate — any CI, any provider</h3>
+          <pre class="code"><code>pipx install sbvf
+sbvf-scan . --fail-on high            <span class="c"># non-zero exit fails the build</span></code></pre>
+          <p>Adopt it on a legacy repo without drowning in pre-existing findings: record a
+          baseline once, commit it, and only new findings are reported after.</p>
+          <pre class="code"><code>sbvf-scan . --write-baseline .sbvf-baseline.json   <span class="c"># once, on a known-good commit</span>
+sbvf-scan . --baseline .sbvf-baseline.json --fail-on high</code></pre>
+
+          <h3>GitHub — inline PR review</h3>
+          <p>The composite Action comments on <em>only the new findings</em> and can fail
+          the job. It needs <code>fetch-depth: 0</code> and <code>pull-requests: write</code>.</p>
+          <pre class="code"><code>on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  sbvf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.sha }}" }
+      - uses: AliIbrahim996/sbvf@main        <span class="c"># pin a tag/commit in real use</span>
+        with: { fail-on: high }</code></pre>
+
+          <h3>GitHub — code scanning (SARIF)</h3>
+          <p>Emit SARIF 2.1.0 and upload it, so findings surface in the Security tab with
+          CWE links and severity ranking.</p>
+          <pre class="code"><code>permissions:
+  security-events: write
+jobs:
+  sbvf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m sbvf.scan_code . --sarif sbvf.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()                         <span class="c"># upload even when the gate fails the step</span>
+        with: { sarif_file: sbvf.sarif }</code></pre>
+
+          <h3>GitLab SAST — including self-hosted</h3>
+          <p>Include or copy
+          <a href="https://github.com/AliIbrahim996/sbvf/blob/main/templates/gitlab-ci.yml" target="_blank" rel="noopener"><code>templates/gitlab-ci.yml</code></a>.
+          The API base comes from <code>CI_API_V4_URL</code>, so a self-managed instance
+          needs no extra setup. Create a project access token with the <code>api</code>
+          scope and store it as the masked variable <code>SBVF_GITLAB_TOKEN</code>;
+          merge-request pipelines must set <code>GIT_DEPTH: "0"</code>.</p>
+
+          <div class="note">The same SARIF loads into GitLab&rsquo;s SAST report. Add
+          <code>--osv --slopsquat</code> to any scan to also flag dependencies with known
+          CVEs or slopsquatted/hallucinated names (opt-in network; it sends only
+          <code>{ecosystem, name, version}</code>, never your code).</div>
+        </section>
+
+        <p class="demoBack"><a href="../">&larr; Back to the overview</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="footInner">
+      <span class="credit"><span translate="no">Provenra</span> &middot; powered by <b translate="no">SBVF</b> &middot; a <b translate="no">Tech with Ali</b> project</span>
+      <nav class="footLinks" aria-label="Footer">
+        <a href="https://github.com/AliIbrahim996/sbvf" target="_blank" rel="noopener">GitHub</a>
+        <a href="../try/">Try the scanner</a>
+        <a href="../">Overview</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="../js/app.js"></script>
+</body>
+</html>
