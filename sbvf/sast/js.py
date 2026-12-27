@@ -593,6 +593,31 @@ _XSS = re.compile(
     r"\b(?:res|response|resp)(?:\s*\.\s*(?:status|type|set|header|cookie|vary|append)"
     r"\s*\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(send|write|end)\s*\(")
 
+# --- LLM prompt rules (OWASP LLM Top 10), JS/TS counterpart of the Python ones --
+# Gated on the file importing a known LLM SDK, so an ordinary `.messages.create`
+# (Twilio) or `.completions.create` never collides. Exact module strings only, in
+# both require() and import forms; `'./ai'` and `'ai-foo'` must not match.
+from .python_analyzer import _SECRET_VALUE_RE       # one credential-shape source
+_LLM_IMPORT_JS = re.compile(
+    r"""(?:require\(\s*|from\s+|import\s*\(\s*)(['"])(openai|@anthropic-ai/sdk|ai)\1""")
+# OpenAI / Anthropic SDK completion calls (member form), by their dotted suffix.
+_LLM_MEMBER_CREATE = re.compile(
+    r"(?<![\w$])(?:[A-Za-z_$][\w$]*\s*\.\s*)*"
+    r"(chat\s*\.\s*completions|completions|responses|messages)\s*\.\s*create\s*\(")
+# Vercel AI SDK free functions. Here `prompt` is a USER message (confirmed against
+# the SDK docs), so it is NOT an instruction slot -- only `system`/`instructions`
+# and system-role messages are.
+_LLM_VERCEL = re.compile(
+    r"(?<![\w$.])(generateText|streamText|generateObject|streamObject)\s*\(")
+# Instruction (system-prompt) keyword slots. `prompt` is role-less instruction for
+# the OpenAI legacy completions API, but user data for Vercel -- so it is an
+# instruction slot for member calls only, never for Vercel calls.
+_LLM_INSTR_KW_MEMBER = ("system", "instructions", "prompt")
+_LLM_INSTR_KW_VERCEL = ("system", "instructions")
+# Any slot that carries prompt content (checked for a hard-coded secret).
+_LLM_PROMPT_KW = ("system", "instructions", "prompt", "input")
+_LLM_INSTR_ROLES = ("system", "developer")
+
 
 class _Scope:
     def __init__(self, parent: Optional["_Scope"]):
@@ -635,6 +660,7 @@ class JsAnalyzer:
         self._rel, self._on_source = rel_path, on_source
         self._lines = source.splitlines()
         self._has_cp = "child_process" in source
+        self._has_llm = bool(_LLM_IMPORT_JS.search(source))
         self._scopes: Dict[Block, _Scope] = {}
         self._module = _Scope(None)
         self._rx_cache: Dict[Tuple[str, ...], tuple] = {}
@@ -942,6 +968,92 @@ class JsAnalyzer:
                 changed |= self._taint_var(sc, var, src, self._origin_in(rhs, sc), line)
         return changed
 
+    # --- LLM prompt rules -------------------------------------------------------
+
+    @staticmethod
+    def _obj_top_props(obj_text: str) -> List[Tuple[str, str]]:
+        """``[(key, value_text)]`` for the top-level properties of a ``{...}`` object
+        literal. Shorthand/spread/computed keys are skipped (their value can't be
+        inspected), mirroring the Python analyzer's unresolvable cases."""
+        a = obj_text.strip()
+        if not a.startswith("{"):
+            return []
+        _, spans = split_args(a, 0)
+        out: List[Tuple[str, str]] = []
+        for x, y in spans:
+            prop = a[x:y].strip()
+            m = re.match(r"(['\"]?)([A-Za-z_$][\w$]*)\1\s*:\s*(.+)$", prop, re.S)
+            if m:
+                out.append((m.group(2), m.group(3)))
+        return out
+
+    @staticmethod
+    def _const_str(val: Optional[str]) -> Optional[str]:
+        if val is None:
+            return None
+        m = re.fullmatch(r"\s*(['\"`])([^'\"`]*)\1\s*", val)
+        return m.group(2) if m else None
+
+    def _llm_messages(self, msgs_val: Optional[str]) -> List[Tuple[Optional[str], str]]:
+        """``[(role, content_text)]`` for a ``messages: [ {role, content}, ... ]``
+        array literal. A non-literal (variable/shorthand) yields nothing, so a role
+        we can't read is never treated as an instruction position."""
+        if msgs_val is None:
+            return []
+        a = msgs_val.strip()
+        if not a.startswith("["):
+            return []
+        _, spans = split_args(a, 0)
+        out: List[Tuple[Optional[str], str]] = []
+        for x, y in spans:
+            el = a[x:y].strip()
+            if not el.startswith("{"):
+                continue
+            props = dict(self._obj_top_props(el))
+            content = props.get("content")
+            if content is not None:
+                out.append((self._const_str(props.get("role")), content))
+        return out
+
+    @staticmethod
+    def _llm_sink_name(m) -> str:
+        g1 = re.sub(r"\s+", "", m.group(1))
+        return g1 + ".create" if ".create" in re.sub(r"\s+", "", m.group(0)) else g1
+
+    def _llm_check(self, s: Stmt, sc: "_Scope", findings: List[Finding]):
+        t = s.text
+
+        def scan(rx, is_vercel: bool):
+            for m in rx.finditer(t):
+                close, spans = split_args(t, m.end() - 1)
+                if not spans:
+                    continue
+                pd: Dict[str, str] = {}
+                for k, v in self._obj_top_props(t[spans[0][0]:spans[0][1]]):
+                    pd.setdefault(k, v)
+                msgs = self._llm_messages(pd.get("messages"))
+                # LLM01: request taint reaching an instruction (system-prompt) slot.
+                instr_kw = _LLM_INSTR_KW_VERCEL if is_vercel else _LLM_INSTR_KW_MEMBER
+                instr_vals = [pd[k] for k in instr_kw if k in pd]
+                instr_vals += [c for (role, c) in msgs if role in _LLM_INSTR_ROLES]
+                for val in instr_vals:
+                    src = self._taint_in(val, sc)
+                    if src:
+                        self._emit(findings, s, "llm_prompt_injection", m,
+                                   self._llm_sink_name(m), src, val, sc)
+                        break                      # one LLM01 per call
+                # LLM02: a hard-coded secret literal in any prompt-content slot.
+                secret_vals = [pd[k] for k in _LLM_PROMPT_KW if k in pd]
+                secret_vals += [c for (_r, c) in msgs]
+                for val in secret_vals:
+                    if _SECRET_VALUE_RE.search(val):
+                        self._emit(findings, s, "llm_sensitive_info_in_prompt", m,
+                                   self._llm_sink_name(m), "hard-coded secret", val, sc)
+                        break                      # one LLM02 per call
+
+        scan(_LLM_MEMBER_CREATE, False)
+        scan(_LLM_VERCEL, True)
+
     # --- sinks ------------------------------------------------------------------
 
     def _check(self, s: Stmt, findings: List[Finding]):
@@ -953,6 +1065,11 @@ class JsAnalyzer:
 
         def emit(vuln, m, sink, src, region):
             return self._emit(findings, s, vuln, m, sink, src, region, sc)
+
+        # LLM prompt rules run first and DO NOT return, so a statement that also
+        # hits an ordinary sink (e.g. res.send) still reports that finding too.
+        if self._has_llm:
+            self._llm_check(s, sc, findings)
 
         for m in _SQLI.finditer(t):                                   # SQL injection
             region, args = args_of(m)

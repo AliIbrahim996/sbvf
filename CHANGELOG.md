@@ -9,6 +9,24 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **OWASP-LLM taint rules for JavaScript / TypeScript.** `llm_prompt_injection`
+  (LLM01) and `llm_sensitive_info_in_prompt` (LLM02), previously Python-only, now
+  also fire in JS/TS files that import a known LLM SDK — `openai`,
+  `@anthropic-ai/sdk`, or the Vercel AI SDK (`ai`). Request taint reaching an
+  instruction slot (`system` / `instructions`, a `role: system`/`developer`
+  message, or the OpenAI legacy role-less `prompt`) is flagged; a normal `user`
+  message is not — including the **Vercel AI `prompt` argument**, which the SDK
+  sends as a user message (confirmed against the SDK docs). Roles that can't be
+  read statically (a `messages` variable/shorthand) are never treated as
+  instructions. The secret check matches an inline secret literal in a prompt slot;
+  the client-constructor `apiKey` is not flagged. Runs in the default scan, gated on
+  the SDK import so an ordinary `.create()` (e.g. Twilio) is never mistaken for an
+  LLM call; sources are the Express/NestJS inputs the engine already tracks, so
+  default output for non-LLM files is byte-identical. New `tests/test_llm_taint.py`
+  JS cases; the site demo's JS sample now shows a prompt-injection finding.
+
 ## [1.13.0] - 2026-12-27
 
 ### Added

@@ -177,5 +177,81 @@ class TestLlmVulnInfo(unittest.TestCase):
         self.assertIn("1427", sarif)
 
 
+class TestLlmTaintJs(unittest.TestCase):
+    """The JS/TS counterpart of the LLM rules, driven through JsAnalyzer. Mirrors
+    the Python cases and adds the Vercel-AI `prompt` (user-role) distinction."""
+
+    @staticmethod
+    def _vulns(src, fw="express"):
+        from sbvf.sast.js import JsAnalyzer
+        return sorted(f.vuln for f in JsAnalyzer(fw).analyze("app.js", src))
+
+    def test_openai_system_role_message(self):
+        src = ("const OpenAI = require('openai');\n"
+               "app.post('/x', (req, res) => {\n"
+               "  openai.chat.completions.create({ messages: ["
+               "{role:'system', content: req.body.sys}, {role:'user', content:'hi'}] });\n"
+               "});\n")
+        self.assertIn("llm_prompt_injection", self._vulns(src))
+
+    def test_user_role_message_not_flagged(self):
+        src = ("const OpenAI = require('openai');\n"
+               "app.post('/x', (req, res) => {\n"
+               "  openai.chat.completions.create({ messages: [{role:'user', content: req.body.q}] });\n"
+               "});\n")
+        self.assertNotIn("llm_prompt_injection", self._vulns(src))
+
+    def test_vercel_prompt_is_user_position_not_flagged(self):
+        # Vercel AI `prompt` maps to a USER message (confirmed vs the SDK docs),
+        # so request taint there is not an instruction-position injection.
+        src = ("import { generateText } from 'ai';\n"
+               "app.post('/x', (req, res) => { generateText({ prompt: req.body.q }); });\n")
+        self.assertNotIn("llm_prompt_injection", self._vulns(src))
+
+    def test_vercel_system_flagged(self):
+        src = ("import { generateText } from 'ai';\n"
+               "app.post('/x', (req, res) => { generateText({ system: req.query.s, prompt: 'hi' }); });\n")
+        self.assertIn("llm_prompt_injection", self._vulns(src))
+
+    def test_anthropic_system_flagged(self):
+        src = ("const Anthropic = require('@anthropic-ai/sdk');\n"
+               "app.post('/x', (req,res)=>{ anthropic.messages.create({ system: req.body.s, messages: [] }); });\n")
+        self.assertIn("llm_prompt_injection", self._vulns(src))
+
+    def test_legacy_completions_prompt_flagged(self):
+        src = ("const OpenAI = require('openai');\n"
+               "app.post('/x',(req,res)=>{ openai.completions.create({ prompt: req.body.p }); });\n")
+        self.assertIn("llm_prompt_injection", self._vulns(src))
+
+    def test_messages_variable_not_flagged(self):
+        src = ("const OpenAI = require('openai');\n"
+               "app.post('/x',(req,res)=>{ const msgs=[{role:'system',content:req.body.s}];\n"
+               "  openai.chat.completions.create({ messages: msgs }); });\n")
+        self.assertNotIn("llm_prompt_injection", self._vulns(src))
+
+    def test_no_sdk_import_no_analysis(self):
+        # A Twilio `messages.create({ body })` in a file with no LLM import.
+        src = ("app.post('/x',(req,res)=>{ client.messages.create({ body: req.body.msg }); });\n")
+        self.assertEqual(self._vulns(src), [])
+
+    def test_secret_literal_in_instructions(self):
+        src = ("const OpenAI = require('openai');\n"
+               "openai.responses.create({ instructions: 'key is sk-abcdef0123456789abcd', input: 'x' });\n")
+        self.assertIn("llm_sensitive_info_in_prompt", self._vulns(src))
+
+    def test_constructor_api_key_not_llm_secret(self):
+        src = ("const OpenAI = require('openai');\n"
+               "const o = new OpenAI({ apiKey: 'sk-abcdef0123456789abcd' });\n")
+        self.assertNotIn("llm_sensitive_info_in_prompt", self._vulns(src))
+
+    def test_llm_call_and_xss_both_reported(self):
+        src = ("const OpenAI = require('openai');\n"
+               "app.get('/x',(req,res)=>{\n"
+               "  openai.chat.completions.create({ messages:[{role:'system',content:req.query.s}] });\n"
+               "  res.send('<h1>'+req.query.name+'</h1>');\n"
+               "});\n")
+        self.assertEqual(self._vulns(src), ["llm_prompt_injection", "xss"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
