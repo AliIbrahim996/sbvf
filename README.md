@@ -553,7 +553,11 @@ the mediated transitive versions (httpcore, commons-codec, commons-logging, comm
 were verified exactly against the published POMs. (`mvn` was not available in the build
 environment, so a full `mvn dependency:list` parity check was not run.)
 
-Both flags are CLI + `scan_lockfiles` only for now; a dashboard toggle is a follow-up.
+Both flags are also exposed in the web dashboard's **Scan** page: *Resolve Maven
+versions (BOM/parent)* and *…including transitive dependencies (tree walk)*. Either
+turns on the OSV lookup it feeds, and the transitive option implies version
+resolution; the scan step log reports how many versions were resolved and the
+pinned/mediated transitive split.
 
 It is **off by default** because it is the only SAST step that leaves the host.
 The sole data sent to OSV.dev is the public coordinate of each pinned

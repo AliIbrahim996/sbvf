@@ -247,6 +247,49 @@ class TestOsvScanFlow(unittest.TestCase):
             stub.assert_not_called()
             self.assertNotIn("osv", payload)
 
+    def test_maven_transitive_flag_implies_osv_and_forwards(self):
+        # Selecting the Maven transitive walk turns on the OSV lookup (Maven
+        # resolution only feeds it) and forwards both maven kwargs as True.
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_lockfiles)
+        with _Server() as s, mock.patch("sbvf.sast.osv.scan_lockfiles", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native",
+                                                 "maven_transitive": True}))
+            token = json.loads(body)["scan_id"]
+            payload = TestOsvScanFlow._read_scan_done(s, token)
+            stub.assert_called_once()                       # OSV ran despite no osv flag
+            self.assertTrue(stub.call_args.kwargs["maven_resolve"])
+            self.assertTrue(stub.call_args.kwargs["maven_transitive"])
+            self.assertIn("osv", payload)
+
+    def test_maven_resolve_flag_does_not_imply_transitive(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_lockfiles)
+        with _Server() as s, mock.patch("sbvf.sast.osv.scan_lockfiles", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native",
+                                                 "maven_resolve": True}))
+            token = json.loads(body)["scan_id"]
+            TestOsvScanFlow._read_scan_done(s, token)
+            stub.assert_called_once()
+            self.assertTrue(stub.call_args.kwargs["maven_resolve"])
+            self.assertFalse(stub.call_args.kwargs["maven_transitive"])
+
+    def test_no_maven_flags_resolve_off(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_lockfiles)
+        with _Server() as s, mock.patch("sbvf.sast.osv.scan_lockfiles", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native", "osv": True}))
+            token = json.loads(body)["scan_id"]
+            TestOsvScanFlow._read_scan_done(s, token)
+            self.assertFalse(stub.call_args.kwargs["maven_resolve"])
+            self.assertFalse(stub.call_args.kwargs["maven_transitive"])
+
 
 class TestSlopsquatScanFlow(unittest.TestCase):
     """The opt-in `slopsquat` flag folds a dependency-hallucination check into a
