@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-28
+
 ### Added
 
 - **Bandit and njsscan added to the scanner-comparison benchmark.**
@@ -601,7 +603,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.20.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.21.0...HEAD
+[1.21.0]: https://github.com/AliIbrahim996/sbvf/compare/1.20.0...1.21.0
 [1.20.0]: https://github.com/AliIbrahim996/sbvf/compare/1.19.0...1.20.0
 [1.19.0]: https://github.com/AliIbrahim996/sbvf/compare/1.18.0...1.19.0
 [1.18.0]: https://github.com/AliIbrahim996/sbvf/compare/1.17.0...1.18.0

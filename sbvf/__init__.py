@@ -5,7 +5,7 @@ vulnerabilities in local web applications.
 """
 import sys
 
-__version__ = "1.20.0"
+__version__ = "1.21.0"
 
 # Minimum supported interpreter. Fail early with a clear message instead of an
 # obscure error deep inside the framework when started with an older Python.
