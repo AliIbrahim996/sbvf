@@ -5,6 +5,8 @@ detection, so these use synthetic result dicts (no scan fixture).
 """
 import copy
 import unittest
+from datetime import datetime, timezone
+from unittest import mock
 
 from sbvf.sast import ai_risk
 from sbvf.sast.ai_risk import ai_risk_profile, render_text, AI_RISK_CLASSES
@@ -100,12 +102,26 @@ class TestHtmlOptIn(unittest.TestCase):
         self.assertIn("AI-risk profile", to_html(res, ai_profile=True))
 
     def test_default_html_byte_identical_regardless_of_lens(self):
-        # The default (no ai_profile) output must not change because the lens exists.
+        # The default (ai_profile=False) report must be byte-identical to the
+        # lens output with the inserted section removed: the lens only adds a
+        # block between the OWASP breakdown and Findings, touching nothing else.
+        # Freeze the timestamp so the two renders can't straddle a second.
         res = _result([_f("code_injection"), _f("idor")])
-        a = to_html(res)
-        b = to_html(res)
-        self.assertEqual(a, b)
-        self.assertNotIn("AI-risk", a)
+        fixed = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with mock.patch("sbvf.sast.report.datetime") as m:
+            m.now.return_value = fixed
+            default = to_html(res)
+            withlens = to_html(res, ai_profile=True)
+
+        self.assertNotIn("AI-risk", default)
+        self.assertGreater(len(withlens), len(default))   # the lens added content
+        # Prefix (head, cards, OWASP breakdown) is identical up to the insertion.
+        pre_d = default[:default.index("<h2>Findings</h2>")]
+        pre_w = withlens[:withlens.index("<h2>AI-risk profile</h2>")]
+        self.assertEqual(pre_d.rstrip("\n"), pre_w.rstrip("\n"))
+        # Suffix (Findings table + footer) is byte-identical either way.
+        self.assertEqual(default[default.index("<h2>Findings</h2>"):],
+                         withlens[withlens.index("<h2>Findings</h2>"):])
 
 
 if __name__ == "__main__":
