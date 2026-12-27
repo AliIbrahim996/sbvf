@@ -9,6 +9,30 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **`pyproject.toml` support for the slopsquat check** (`--slopsquat`). Declared
+  PyPI names are now read from PEP 621 `[project].dependencies` and
+  `optional-dependencies`, `[build-system].requires`, and PEP 735
+  `[dependency-groups]` (skipping `{include-group = …}`); Poetry's non-PEP-621
+  `[tool.poetry.dependencies]` tables are not parsed. A name that resolves
+  **locally** — the project's own name (self-referential extras / monorepo
+  siblings), a `[tool.uv.sources]` entry, or a `[tool.poetry.dependencies]` pinned
+  to a `path` / `git` / `url` / `source` — is skipped, never queried. `uv.lock`
+  `[[package]]` names join the other lockfiles as already-resolved, and a name
+  repeated across a monorepo's manifests is queried only once.
+- **Ecosystem-wide private-index detection for PyPI.** A non-public uv
+  (`[[tool.uv.index]]` / `index-url` / `extra-index-url` / `find-links`, in
+  `pyproject.toml` or a `uv.toml`), Poetry (`[[tool.poetry.source]]`) or PDM
+  (`[[tool.pdm.source]]`) index, the `UV_DEFAULT_INDEX` / `UV_INDEX` /
+  `UV_INDEX_URL` / `UV_EXTRA_INDEX_URL` / `UV_FIND_LINKS` env vars, **and** a private
+  `--index-url` in any `requirements` file (previously skipped only that one
+  file's names) now make the whole PyPI ecosystem private, so no PyPI name is
+  queried. An index marked uv `explicit` / Poetry `priority = "explicit"`, and a
+  Poetry source named `PyPI` with no URL, stay public. Private-index hosts are
+  matched by exact hostname (so `mypypi.org` is not mistaken for `pypi.org`). No
+  change to the default scan.
+
 ## [1.16.0] - 2026-12-27
 
 ### Added
