@@ -65,7 +65,7 @@
         <ul class="trust reveal" aria-label="In numbers">
           <li><b data-count="32">32</b> vulnerability classes</li>
           <li><b class="accent" data-count="82" data-suffix="%">82%</b> recall on real apps</li>
-          <li><b data-count="500" data-suffix="+">500+</b> tests</li>
+          <li><b data-count="880" data-suffix="+">880+</b> tests</li>
           <li><b>0</b> findings you can't reproduce</li>
         </ul>
       </div>
@@ -120,7 +120,7 @@
     <section class="section" id="why">
       <div class="wrap">
         <p class="eyebrow reveal">The problem with "found 400 issues"</p>
-        <h2 class="reveal">A flag is a <span class="mark">guess</span>. A verdict is the truth.</h2>
+        <h2 class="reveal">A flag is a guess. A verdict is the truth.</h2>
         <p class="lead reveal">Most static scanners pattern-match source and hand you a long list — every one still a maybe, left for a human to triage. Provenra goes one step further: where it can reach the code, it tries to actually exploit the finding and keeps the evidence. Each result carries a verdict.</p>
         <div class="verdicts reveal" style="margin-top:20px">
           <span class="vchip confirmed">CONFIRMED</span>
@@ -169,7 +169,7 @@
     <section class="section" id="try">
       <div class="wrap">
         <p class="eyebrow reveal">See it run</p>
-        <h2 class="reveal">Scan real code — <span class="mark">in your browser.</span></h2>
+        <h2 class="reveal">Scan real code — in your browser.</h2>
         <p class="lead reveal">The whole static engine is pure-Python standard library, so it runs client-side on WebAssembly — the <em>same</em> taint analysis the CLI runs, on your machine, with your code never leaving the page. Open the live scanner, pick a sample or paste your own, and watch Provenra trace it.</p>
         <div class="ctas reveal">
           <a class="button primary" href="try/">Open the live scanner &rarr;</a>
@@ -183,7 +183,7 @@
     <section class="section" id="finds">
       <div class="wrap">
         <p class="eyebrow reveal">What it finds</p>
-        <h2 class="reveal">32 vulnerability classes, <span class="mark">one</span> engine.</h2>
+        <h2 class="reveal">32 vulnerability classes, one engine.</h2>
         <p class="lead reveal">From injection and template flaws to access-control and configuration issues — and the OWASP LLM Top 10 risks in apps that call an LLM — each mapped to its CWE.</p>
         <div class="classGrid" id="classGrid"></div>
         <p class="classMore reveal">&#43; weak crypto, broken TLS, permissive CORS, insecure cookies, JWT weaknesses, mass assignment, error leaks and more — plus opt-in known-CVE dependency scanning via OSV.</p>
@@ -204,7 +204,7 @@
             </div>
             <div class="barRow">
               <div class="who">Semgrep OSS <span>(p/default)</span></div>
-              <div class="barTrack"><div class="barFill other" data-w="53">9 / 17 · 53%</div></div>
+              <div class="barTrack"><div class="barFill other" data-w="59">10 / 17 · 59%</div></div>
             </div>
           </div>
           <p class="benchNote">Recall over the vulnerability classes this engine targets, on the same clones with the same scorer — not an overall verdict on either tool. Semgrep is excluded from the directories Provenra skips, so it earns no free recall. Full method and the honest caveats: <a href="https://github.com/AliIbrahim996/sbvf/blob/main/benchmarks/thirdparty-results.md" target="_blank" rel="noopener">benchmarks/thirdparty-results.md</a>.</p>
@@ -216,7 +216,7 @@
     <section class="section" id="use">
       <div class="wrap">
         <p class="eyebrow reveal">Use it</p>
-        <h2 class="reveal">Runs where your code already <span class="mark">lives.</span></h2>
+        <h2 class="reveal">Runs where your code already lives.</h2>
         <p class="lead reveal">The core is pure Python 3.12 standard library — no install needed to scan a source tree.</p>
         <div class="useGrid">
           <div class="codeCard reveal">
@@ -242,7 +242,7 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
     <section class="section">
       <div class="wrap">
         <p class="eyebrow reveal">Under the hood</p>
-        <h2 class="reveal">Static finds it. Dynamic <span class="mark">proves</span> it.</h2>
+        <h2 class="reveal">Static finds it. Dynamic proves it.</h2>
         <div class="pipe reveal">
           <div class="pipeBox"><b>Static core</b><span>stdlib-only taint analysis, fully offline</span></div>
           <i class="pipeLink" aria-hidden="true"></i>
@@ -257,7 +257,7 @@ python -m sbvf.scan_code . <span class="k">--sarif</span> results.sarif</pre>
     <section class="section" id="faq">
       <div class="wrap">
         <p class="eyebrow reveal">Questions</p>
-        <h2 class="reveal">Good <span class="mark">questions.</span></h2>
+        <h2 class="reveal">Good questions.</h2>
         <div class="faq reveal">
           <details open><summary>What makes Provenra different from a normal SAST scanner?</summary>
             <p>A static scanner reports where code <i>looks</i> vulnerable. Provenra adds a validation stage: it searches for an input that actually triggers the flaw and replays it against a running target, so a confirmed finding comes with proof you can reproduce — not a guess to triage.</p></details>
