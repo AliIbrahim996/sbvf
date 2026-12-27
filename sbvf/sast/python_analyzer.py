@@ -35,6 +35,13 @@ from .model import INJECTION_CLASSES, Finding
 # Only analyze LLM calls when the file imports a supported SDK (kills the
 # `something.create(` collision with ORM/other `.create` calls).
 _LLM_IMPORT = re.compile(r"(?m)^\s*(?:from|import)\s+(?:openai|anthropic)\b")
+# litellm is OpenAI-format: completion(model, messages, ...) returns a response whose
+# text is resp.choices[0].message.content (same shape as OpenAI), and text_completion
+# (model, prompt, ...) is a role-less prompt. These are resolved through the file's
+# imports (never by bare name), so a local completion() is not mistaken for the SDK.
+_LITELLM_CHAT_FUNCS = frozenset({"completion", "acompletion"})
+_LITELLM_TEXT_FUNCS = frozenset({"text_completion", "atext_completion"})
+_LITELLM_FUNCS = _LITELLM_CHAT_FUNCS | _LITELLM_TEXT_FUNCS
 # Dotted-name suffixes of an LLM completion/response "create" call (OpenAI +
 # Anthropic): client.chat.completions.create, client.completions.create,
 # client.responses.create, client.messages.create (sync or awaited).
@@ -62,6 +69,11 @@ _LLM_METADATA_FIELDS = frozenset({
     "usage", "id", "model", "created", "created_at", "role", "type", "object",
     "index", "stop_reason", "finish_reason", "system_fingerprint", "service_tier",
     "completion_tokens", "prompt_tokens", "total_tokens", "logprobs"})
+# For SUBSCRIPT access on model-derived data (e.g. json.loads(out)["id"]) only a
+# narrow set is metadata, NOT model text: a parsed JSON "id"/"type"/"model"/"role"
+# IS model-produced, so those stay tainted. (On the SDK RESPONSE object `resp.id` is
+# the response id -> covered by _LLM_METADATA_FIELDS above; the two differ by design.)
+_LLM_METADATA_SUBSCRIPT = frozenset({"usage", "finish_reason", "system_fingerprint"})
 # Sink classes for which an LLM-output->sink flow is reported as LLM05 (the injection
 # sinks this analyzer emits). Access-control / open-redirect / LLM01 / LLM02 excluded.
 _LLM05_SINKS = frozenset({
@@ -83,9 +95,84 @@ _SECRET_VALUE_RE = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 
 
-def _is_llm_create(fname: str) -> bool:
+def _is_oa_create(fname: str) -> bool:
+    """OpenAI/Anthropic completion/response create() by dotted-name suffix."""
     f = fname.lower()
     return any(f.endswith(sfx) for sfx in _LLM_CREATE_SUFFIXES) or f in _LLM_CREATE_EXACT
+
+
+class _LlmBindings:
+    """Per-file resolution of which calls are LLM completion calls. openai/anthropic
+    are matched by dotted-name suffix (gated on their import, ``has_oa``); litellm is
+    matched only through its actual import bindings so a local ``completion()`` or an
+    unrelated ``.completion`` is never mistaken for it."""
+    __slots__ = ("has_oa", "litellm_modules", "litellm_funcs")
+
+    def __init__(self, has_oa=False, litellm_modules=frozenset(), litellm_funcs=None):
+        self.has_oa = has_oa
+        self.litellm_modules = litellm_modules      # module aliases: {"litellm", "x"}
+        self.litellm_funcs = litellm_funcs or {}    # bound name -> litellm func name
+
+    @property
+    def any_sdk(self) -> bool:
+        return self.has_oa or bool(self.litellm_modules) or bool(self.litellm_funcs)
+
+
+_NO_LLM = _LlmBindings()
+
+
+def _collect_llm_bindings(tree, source: str) -> _LlmBindings:
+    has_oa = bool(_LLM_IMPORT.search(source))
+    modules = set()
+    funcs = {}
+    local_defs = {n.name for n in tree.body
+                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                root = a.name.split(".")[0]
+                if root == "litellm":
+                    modules.add((a.asname or a.name).split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "litellm" and node.level == 0:
+                for a in node.names:
+                    if a.name in _LITELLM_FUNCS:
+                        bound = a.asname or a.name
+                        if bound not in local_defs:   # a local def shadows the import
+                            funcs[bound] = a.name
+    return _LlmBindings(has_oa, frozenset(modules), funcs)
+
+
+def _llm_call_kind(node, b: _LlmBindings):
+    """'oa' | 'litellm_chat' | 'litellm_text' | None for a Call node."""
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    if b.has_oa and _is_oa_create(_name_of(func)):
+        return "oa"
+    if isinstance(func, ast.Attribute) and func.attr in _LITELLM_FUNCS:
+        if _name_of(func.value) in b.litellm_modules:
+            return "litellm_text" if func.attr in _LITELLM_TEXT_FUNCS else "litellm_chat"
+    if isinstance(func, ast.Name) and func.id in b.litellm_funcs:
+        real = b.litellm_funcs[func.id]
+        return "litellm_text" if real in _LITELLM_TEXT_FUNCS else "litellm_chat"
+    return None
+
+
+def _is_llm_call(node, b: _LlmBindings) -> bool:
+    return _llm_call_kind(node, b) is not None
+
+
+def _is_llm_metadata(node) -> bool:
+    """A model-response field that is metadata, not model text, so it does not taint in
+    the LLM05 pass. Attribute access on the SDK response object uses the full set;
+    SUBSCRIPT access (on parsed JSON the model produced) uses the narrow set only."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in _LLM_METADATA_FIELDS
+    if isinstance(node, ast.Subscript):
+        key = _const_str(node.slice)
+        return bool(key) and (key in _LLM_METADATA_SUBSCRIPT or key.endswith("_tokens"))
+    return False
 
 
 def _resolve_elts(node, scope):
@@ -110,32 +197,65 @@ def _dict_value(node, key: str):
     return None
 
 
-def _llm_instruction_args(node, scope) -> list:
+def _kw_value(node, name):
+    for k in node.keywords:
+        if k.arg == name:
+            return k.value
+    return None
+
+
+def _messages_node(node, kind):
+    """The messages list expression: the ``messages=`` kwarg, or (litellm only) the
+    second positional arg of ``completion(model, messages)``."""
+    m = _kw_value(node, "messages")
+    if m is None and kind == "litellm_chat" and len(node.args) >= 2:
+        m = node.args[1]
+    return m
+
+
+def _llm_instruction_args(node, scope, kind) -> list:
     """Arg expressions that sit in an INSTRUCTION slot of an LLM call."""
     out = []
+    if kind == "litellm_text":
+        # text_completion(model, prompt): the whole prompt is a role-less instruction
+        p = _kw_value(node, "prompt")
+        if p is None and len(node.args) >= 2:
+            p = node.args[1]
+        if p is not None:
+            out.append(p)
+        return out
     for k in node.keywords:
         if k.arg in _LLM_INSTRUCTION_KW:
             out.append(k.value)
-        elif k.arg == "messages":
-            for el in _resolve_elts(k.value, scope):
-                if _const_str(_dict_value(el, "role")) in _INSTRUCTION_ROLES:
-                    c = _dict_value(el, "content")
-                    if c is not None:
-                        out.append(c)
-    return out
-
-
-def _llm_prompt_args(node, scope) -> list:
-    """Arg expressions carrying any prompt content of an LLM call."""
-    out = []
-    for k in node.keywords:
-        if k.arg in _LLM_PROMPT_KW:
-            out.append(k.value)
-        elif k.arg == "messages":
-            for el in _resolve_elts(k.value, scope):
+    msgs = _messages_node(node, kind)
+    if msgs is not None:
+        for el in _resolve_elts(msgs, scope):
+            if _const_str(_dict_value(el, "role")) in _INSTRUCTION_ROLES:
                 c = _dict_value(el, "content")
                 if c is not None:
                     out.append(c)
+    return out
+
+
+def _llm_prompt_args(node, scope, kind) -> list:
+    """Arg expressions carrying any prompt content of an LLM call."""
+    out = []
+    if kind == "litellm_text":
+        p = _kw_value(node, "prompt")
+        if p is None and len(node.args) >= 2:
+            p = node.args[1]
+        if p is not None:
+            out.append(p)
+        return out
+    for k in node.keywords:
+        if k.arg in _LLM_PROMPT_KW:
+            out.append(k.value)
+    msgs = _messages_node(node, kind)
+    if msgs is not None:
+        for el in _resolve_elts(msgs, scope):
+            c = _dict_value(el, "content")
+            if c is not None:
+                out.append(c)
     return out
 
 
@@ -283,13 +403,17 @@ class _FuncScope:
     """Taint state for a single function (or the synthetic module scope)."""
 
     def __init__(self, framework: str, func_name: str = "", http_handler: bool = False,
-                 summaries: Optional[dict] = None, llm_source: bool = False):
+                 summaries: Optional[dict] = None, llm_source: bool = False,
+                 llm_bindings=None):
         self.framework = framework
         self.func_name = func_name
         self.http_handler = http_handler   # method of an http.server RequestHandler
         # LLM05 pass: the ONLY taint source is an LLM completion result (model output);
         # request/input/argv/environ are not sources here (see is_source_expr).
         self.llm_source = llm_source
+        # Per-file resolution of which calls are LLM completion calls (openai/
+        # anthropic/litellm). Needed in both passes for is_source_expr and the sinks.
+        self.llm_bindings = llm_bindings if llm_bindings is not None else _NO_LLM
         self.guarded = False               # handler has an ownership/authz check (IDOR)
         self.tainted = {}   # var name -> human-readable source description
         self.sanitized = {} # var name -> frozenset of classes it is already safe for
@@ -346,7 +470,7 @@ class _FuncScope:
             # Request/input/argv/environ are NOT sources in this pass.
             if isinstance(node, ast.Await):
                 return self.is_source_expr(node.value)
-            if isinstance(node, ast.Call) and _is_llm_create(_name_of(node.func)):
+            if isinstance(node, ast.Call) and _is_llm_call(node, self.llm_bindings):
                 return _LLM_OUTPUT_SOURCE
             return None
         # input(...) builtin
@@ -457,8 +581,7 @@ class _FuncScope:
         address, e.g. IDOR)."""
         if node is None:
             return None
-        if self.llm_source and isinstance(node, ast.Attribute) \
-                and node.attr in _LLM_METADATA_FIELDS:
+        if self.llm_source and _is_llm_metadata(node):
             return None                               # response metadata, not model text
         sc = self.sanitizer_classes(node)
         if sc is not None:
@@ -492,8 +615,7 @@ class _FuncScope:
         treated as clean (returns (None, ...)) so it never taints the target."""
         if node is None:
             return None, frozenset()
-        if self.llm_source and isinstance(node, ast.Attribute) \
-                and node.attr in _LLM_METADATA_FIELDS:
+        if self.llm_source and _is_llm_metadata(node):
             return None, frozenset()               # response metadata, not model text
         sc = self.sanitizer_classes(node)
         if sc is not None:
@@ -547,7 +669,7 @@ class PythonAnalyzer:
         self._rel = rel_path
         self._on_source = on_source
         self._template_names = _template_class_names(tree)
-        self._has_llm_sdk = bool(_LLM_IMPORT.search(source))
+        self._llm_bindings = _collect_llm_bindings(tree, source)
         self._llm_mode = False            # pass 1 (request/input sources)
         findings: List[Finding] = []
 
@@ -560,7 +682,8 @@ class PythonAnalyzer:
         self._build_summaries(tree)
 
         # Module-level (native scripts with no functions) plus each function body.
-        module_scope = _FuncScope(self.framework, summaries=self._summaries)
+        module_scope = _FuncScope(self.framework, summaries=self._summaries,
+                                  llm_bindings=self._llm_bindings)
         self._seed_module(tree, module_scope)
         self._fixpoint(tree.body, module_scope)
         self._collect_sinks(tree.body, module_scope, findings)
@@ -582,7 +705,8 @@ class PythonAnalyzer:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 scope = _FuncScope(self.framework, node.name,
                                    http_handler=id(node) in handler_methods,
-                                   summaries=self._summaries)
+                                   summaries=self._summaries,
+                                   llm_bindings=self._llm_bindings)
                 scope.guarded = self._has_ownership_guard(node)
                 scope.secret_vars |= module_secrets
                 for _n, _lit in module_lists.items():
@@ -596,13 +720,14 @@ class PythonAnalyzer:
         # sanitizers, so a model-output -> SQL/command/eval/SSTI/HTML/SSRF/path flow is
         # caught and relabelled; request-tainted flows already reported in pass 1 are
         # not duplicated. Only runs for files that import a supported LLM SDK.
-        if self._has_llm_sdk:
+        if self._llm_bindings.any_sdk:
             pass1 = list(findings)
             self._llm_mode = True
             self._summaries = {}
             self._build_summaries(tree)               # summaries in LLM-source terms
             p2: List[Finding] = []
-            mod2 = _FuncScope(self.framework, summaries=self._summaries, llm_source=True)
+            mod2 = _FuncScope(self.framework, summaries=self._summaries, llm_source=True,
+                              llm_bindings=self._llm_bindings)
             self._seed_module(tree, mod2)
             self._fixpoint(tree.body, mod2)
             self._collect_sinks(tree.body, mod2, p2)
@@ -612,7 +737,8 @@ class PythonAnalyzer:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     scope = _FuncScope(self.framework, node.name,
                                        http_handler=id(node) in handler_methods,
-                                       summaries=self._summaries, llm_source=True)
+                                       summaries=self._summaries, llm_source=True,
+                                       llm_bindings=self._llm_bindings)
                     scope.secret_vars |= mod2_secrets
                     for _n, _lit in mod2_lists.items():
                         scope.list_literals.setdefault(_n, _lit)
@@ -693,7 +819,7 @@ class PythonAnalyzer:
         (returns_source, {(param, vuln)}). Uses the current summaries for any
         helper it calls, so the enclosing fixpoint converges."""
         scope = _FuncScope(self.framework, func.name, summaries=self._summaries,
-                           llm_source=self._llm_mode)
+                           llm_source=self._llm_mode, llm_bindings=self._llm_bindings)
         for p in self._param_names(func):
             scope.tainted[p] = f"parameter '{p}'"
             scope.origin[p] = (p, "PARAM")
@@ -1067,14 +1193,14 @@ class PythonAnalyzer:
         # OWASP LLM01/LLM02 — only in files that import a supported LLM SDK, and
         # only on a completion/response create() call (so `.create` does not collide
         # with ORM/other create methods). No other sink matches a create() call.
-        if getattr(self, "_has_llm_sdk", False) and not scope.llm_source \
-                and _is_llm_create(fname):
-            for a in _llm_instruction_args(node, scope):   # LLM01: taint in instructions
+        llm_kind = None if scope.llm_source else _llm_call_kind(node, scope.llm_bindings)
+        if llm_kind is not None:
+            for a in _llm_instruction_args(node, scope, llm_kind):  # LLM01: instruction taint
                 src = scope.taint_of(a, "llm_prompt_injection")
                 if src and not isinstance(a, ast.Constant):
                     self._emit(findings, "llm_prompt_injection", node, fname, src, scope)
                     break
-            for a in _llm_prompt_args(node, scope):        # LLM02: hard-coded secret
+            for a in _llm_prompt_args(node, scope, llm_kind):      # LLM02: hard-coded secret
                 if _expr_has_secret(a, scope):
                     self._emit(findings, "llm_sensitive_info_in_prompt", node, fname,
                                "a hard-coded secret in the prompt", scope)

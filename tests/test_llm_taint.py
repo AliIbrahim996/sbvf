@@ -329,6 +329,116 @@ class TestImproperOutputHandling(unittest.TestCase):
         self.assertNotIn("llm_improper_output_handling", vulns)   # no duplicate on that line
 
 
+LITELLM_PRE = "from flask import request\nimport litellm\n"
+
+
+def _ll_vulns(src, pre=LITELLM_PRE):
+    return [f.vuln for f in PythonAnalyzer("python-native").analyze("x.py", pre + src)]
+
+
+class TestLitellm(unittest.TestCase):
+    """litellm is OpenAI-format; resolved only through its imports (never bare name)."""
+
+    def test_prompt_injection_system_message(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    litellm.completion(model="m",'
+               ' messages=[{"role":"system","content":"Be "+q}])\n')
+        self.assertIn("llm_prompt_injection", _ll_vulns(src))
+
+    def test_output_to_sql(self):
+        src = ('def h(cur):\n'
+               '    r = litellm.completion(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling", _ll_vulns(src))
+
+    def test_output_positional_messages(self):
+        src = ('def h(cur):\n'
+               '    r = litellm.completion("m", [{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling", _ll_vulns(src))
+
+    def test_acompletion_await(self):
+        src = ('async def h(cur):\n'
+               '    r = await litellm.acompletion(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling", _ll_vulns(src))
+
+    def test_from_import_bare_name(self):
+        src = ('def h(cur):\n'
+               '    r = completion(model="m", messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling",
+                      _ll_vulns(src, pre="from litellm import completion\n"))
+
+    def test_import_alias(self):
+        src = ('def h(cur):\n'
+               '    r = L.completion(model="m", messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling",
+                      _ll_vulns(src, pre="import litellm as L\n"))
+
+    def test_text_completion_prompt_is_instruction(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    litellm.text_completion(model="m", prompt="Summarize: "+q)\n')
+        self.assertIn("llm_prompt_injection", _ll_vulns(src))
+
+    def test_text_completion_positional_prompt(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    litellm.text_completion("m", "Summarize: "+q)\n')
+        self.assertIn("llm_prompt_injection", _ll_vulns(src))
+
+    def test_subscript_metadata_clean(self):
+        src = ('def h(cur):\n'
+               '    r = litellm.completion(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute("x %s" % r["usage"]["total_tokens"])\n')
+        self.assertNotIn("llm_improper_output_handling", _ll_vulns(src))
+
+    def test_subscript_model_json_id_still_tainted(self):
+        # ["id"] on parsed model JSON is model-produced text, not response metadata
+        src = ('import json\n'
+               'def h(cur):\n'
+               '    r = litellm.completion(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    d = json.loads(r.choices[0].message.content)\n'
+               '    cur.execute(d["id"])\n')
+        self.assertIn("llm_improper_output_handling", _ll_vulns(src))
+
+    # --- must NOT fire ------------------------------------------------------
+    def test_user_message_not_flagged(self):
+        src = ('def h():\n'
+               '    q = request.args.get("q")\n'
+               '    litellm.completion(model="m",'
+               ' messages=[{"role":"user","content":q}])\n')
+        self.assertNotIn("llm_prompt_injection", _ll_vulns(src))
+
+    def test_twilio_messages_create_not_llm(self):
+        # a non-LLM .messages.create in a litellm-only file is not an LLM call
+        src = ('def h(client, cur):\n'
+               '    m = client.messages.create(to="+1", body="hi")\n'
+               '    cur.execute(m.body)\n')
+        self.assertEqual(_ll_vulns(src), [])
+
+    def test_local_completion_def_shadows_import(self):
+        src = ('def completion(x):\n'
+               '    return x\n'
+               'def h(cur):\n'
+               '    cur.execute(completion("hi"))\n')
+        self.assertEqual(_ll_vulns(src, pre="import litellm\n"), [])
+
+    def test_no_litellm_import_no_fire(self):
+        src = ('def h(cur):\n'
+               '    r = litellm.completion(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertEqual(_ll_vulns(src, pre="from flask import request\n"), [])
+
+
 class TestLlmVulnInfo(unittest.TestCase):
     def test_classes_registered(self):
         for name, cwe in (("llm_prompt_injection", "CWE-1427"),
