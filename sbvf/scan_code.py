@@ -67,6 +67,12 @@ def main(argv=None):
                     "finding, with OWASP Top 10 2025/2021 and CWE columns)")
     ap.add_argument("--html", help="write a self-contained HTML report to this file "
                     "(offline, no external assets; OWASP compliance breakdown)")
+    ap.add_argument("--ai-profile", action="store_true",
+                    help="print an AI-risk profile — the findings whose class is "
+                    "AI-specific (hallucinated/typo-squatted deps) or reported by "
+                    "studies as frequent in AI-generated code — and include it in "
+                    "the --html report. A reporting lens over existing findings; "
+                    "adds no detection and reports patterns, not authorship.")
     ap.add_argument("--diff", metavar="BASE",
                     help="report only findings on lines changed vs BASE (a git ref "
                     "or SHA, e.g. origin/main) — diff mode for pull-request CI")
@@ -332,8 +338,13 @@ def main(argv=None):
     if args.html:
         from .sast.report import to_html
         with open(args.html, "w", encoding="utf-8") as fh:
-            fh.write(to_html(result))
+            fh.write(to_html(result, ai_profile=args.ai_profile))
         print(f"  HTML report written to {args.html}")
+
+    if args.ai_profile:
+        from .sast.ai_risk import ai_risk_profile, render_text
+        print()
+        print(render_text(ai_risk_profile(result)))
 
     # non-zero exit if any high-severity finding (useful in CI gates)
     return 1 if counts["by_severity"].get("high", 0) else 0
