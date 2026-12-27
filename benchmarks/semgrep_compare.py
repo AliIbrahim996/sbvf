@@ -77,6 +77,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sbvf.sast import detect  # noqa: E402
+from sbvf.sast.js import JS_EXT  # noqa: E402
 from sbvf.sast.engine import scan_path  # noqa: E402
 from sbvf.sast.model import VULN_INFO  # noqa: E402
 from sbvf.sast.repo import clone_repo, remove_tree  # noqa: E402
@@ -187,11 +188,29 @@ def _strip_prefix(path: str) -> str:
     return p
 
 
+def _scanned_by_sbvf(path: str) -> bool:
+    """Mirror SBVF's own file-selection (sbvf.sast.detect): SKIP_DIRS prune every
+    language, while JS_ASSET_DIRS and the JS skip-suffixes (.min.js, .d.ts, .spec.ts, …)
+    prune only JS/TS files. A PHP or Python file under e.g. ``static/`` is still scanned
+    by SBVF, so it must not be filtered out of a comparator's findings either."""
+    p = str(path).replace("\\", "/")
+    parts = set(p.split("/"))
+    if parts & detect.SKIP_DIRS:
+        return False
+    if p.endswith(JS_EXT):
+        if p.endswith(detect.JS_SKIP_SUFFIX):
+            return False
+        if parts & detect.JS_ASSET_DIRS:
+            return False
+    return True
+
+
 def _apply_excludes(findings: List[Dict]) -> List[Dict]:
-    """Drop findings under any excluded directory — one shared post-filter for every
-    comparator, so all tools are scored on the files SBVF actually scans."""
-    ex = set(EXCLUDES)
-    return [f for f in findings if not (set(str(f.get("file", "")).split("/")) & ex)]
+    """One shared post-filter for every tool, SBVF included, keeping only findings in
+    files SBVF actually scans (see :func:`_scanned_by_sbvf`). For SBVF it is a no-op by
+    construction; for the comparators it removes the asset/vendor/minified files SBVF
+    skips, so all tools are scored on the same files."""
+    return [f for f in findings if _scanned_by_sbvf(f.get("file", ""))]
 
 
 # --------------------------------------------------------------------------- Semgrep
