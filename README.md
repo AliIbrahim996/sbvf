@@ -641,16 +641,20 @@ Two limits, stated honestly:
 #### LLM application security (OWASP LLM Top 10)
 
 For apps that call an LLM, the Python taint engine detects two OWASP-LLM risks.
-This is part of the default static scan (no flag), and runs only in files that
-`import openai` / `anthropic`, so an ordinary `.create()` call is never mistaken
-for an LLM call.
+This is part of the default static scan (no flag). It runs in **Python** files that
+`import openai` / `anthropic`, and in **JavaScript / TypeScript** files that import a
+known LLM SDK — `openai`, `@anthropic-ai/sdk`, or the Vercel AI SDK (`ai`) — so an
+ordinary `.create()` call (e.g. Twilio `messages.create`) is never mistaken for an
+LLM call.
 
 - **`llm_prompt_injection`** (CWE-1427, OWASP **LLM01:2025**): untrusted request
-  input reaches an **instruction** slot of an LLM call — an Anthropic `system=`, an
-  OpenAI Responses `instructions=`, a `role: system` / `developer` message, or a
-  role-less `prompt=`. Putting user input in a normal `user`-role message is the
-  correct pattern and is **not** flagged; if the role cannot be determined
-  statically (e.g. a `messages` list built with `.append`), it is not flagged.
+  input reaches an **instruction** slot of an LLM call — an Anthropic `system`, an
+  OpenAI Responses `instructions`, a `role: system` / `developer` message, a
+  role-less OpenAI legacy `prompt`, or a Vercel AI `system` / `instructions`.
+  Putting user input in a normal `user`-role message is the correct pattern and is
+  **not** flagged — this includes the Vercel AI `prompt` argument, which the SDK
+  sends as a *user* message. If the role cannot be determined statically (a
+  `messages` list built with `.append`, or passed as a variable), it is not flagged.
 - **`llm_sensitive_info_in_prompt`** (CWE-201, OWASP **LLM02:2025**): a hard-coded
   secret literal (a provider key prefix such as `sk-…`/`ghp_…`, or a PEM key) flows
   into prompt content sent to the provider. The client-constructor `api_key=` is
@@ -659,11 +663,15 @@ for an LLM call.
 
 Both are rated high and surfaced as SARIF `external/owasp-llm/llm01|llm02` tags;
 for the existing exports they map to the nearest web Top 10 categories (Injection;
-Cryptographic Failures). Insecure handling of model **output** that reaches a code,
-SQL, command or HTML sink is already caught by the ordinary taint rules when the
-prompt itself is request-tainted; a dedicated LLM05:2025 *Improper Output Handling*
-source (treating model output as untrusted even for a constant prompt), plus the
-JavaScript SDKs, LangChain and litellm, are a planned follow-up.
+Cryptographic Failures). In JavaScript/TypeScript the request **sources** are the
+Express / NestJS inputs the engine already tracks (`req.query` / `req.body` / `@Body`
+…); the JS secret check matches an inline secret literal in a prompt slot (unlike
+Python, it does not yet follow a secret assigned to a variable first). Insecure
+handling of model **output** that reaches a code, SQL, command or HTML sink is
+already caught by the ordinary taint rules when the prompt itself is
+request-tainted; a dedicated LLM05:2025 *Improper Output Handling* source (treating
+model output as untrusted even for a constant prompt), plus LangChain and litellm,
+are a planned follow-up.
 
 #### Pull/merge request review bot (GitHub and GitLab)
 
