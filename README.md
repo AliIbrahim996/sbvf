@@ -394,6 +394,35 @@ PDF:
 GET /api/scans/<id>/export?format=csv   # or html | json | sarif (default json)
 ```
 
+#### AI-risk profile (`--ai-profile`, opt-in)
+
+```bash
+python -m sbvf.scan_code . --ai-profile            # text profile on stdout
+python -m sbvf.scan_code . --ai-profile --html report.html   # also in the HTML
+```
+
+A **reporting lens over the findings already produced** — it adds no detection.
+It selects the findings whose class is either **AI-specific** (hallucinated /
+typo-squatted dependencies — "slopsquatting", which only an AI assistant tends to
+introduce) or a class that peer-reviewed studies report as **frequent in
+AI-generated code**, and groups them under those two headings.
+
+The "frequent in AI-generated code" set is sourced, not guessed — from Fu et al.
+(ACM TOSEM 2025, real-world Copilot study: CWE-330 insecure randomness, CWE-94
+code injection, CWE-79 XSS, CWE-78 command injection, CWE-89 SQL injection) and
+Pearce et al. (IEEE S&P 2022: CWE-78, CWE-22 path traversal, CWE-798 hard-coded
+credentials, CWE-502 deserialization, and MD5 weak crypto). Classes with no such
+source — TLS `verify=False`, permissive CORS, `DEBUG=True` — are deliberately
+left out.
+
+Two honest limits are stated in the output itself: SBVF **cannot know who wrote a
+line**, so this reports *patterns commonly introduced by AI coding assistants*,
+never authorship; and these classes are also common in human-written code, so a
+finding here is not evidence the code was AI-written. No percentages are printed.
+The profile honours `--diff` / `--baseline` / `--min-confidence` (it is computed
+from the same filtered findings) and never changes the exit code or the default
+report — the HTML section appears only with `--ai-profile`.
+
 #### Diff mode (report only what a pull request changed)
 
 `--diff BASE` scans the whole tree but reports only the findings on lines the

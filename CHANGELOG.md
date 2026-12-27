@@ -11,6 +11,19 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **AI-risk profile** (`scan_code --ai-profile`): a reporting lens over the
+  findings a scan already produced (no new detection). It surfaces the findings
+  whose class is **AI-specific** (hallucinated / typo-squatted dependencies) or
+  one that peer-reviewed studies (Fu et al., ACM TOSEM 2025; Pearce et al., IEEE
+  S&P 2022) report as **frequent in AI-generated code** — insecure randomness,
+  code injection, XSS, command injection, path traversal, hard-coded credentials,
+  insecure deserialization, weak crypto (MD5), SQL injection — grouped under those
+  two headings. Unsourced guesses (TLS `verify=False`, permissive CORS,
+  `DEBUG=True`) are excluded; LLM-app classes are out of scope. The output states
+  that SBVF cannot attribute authorship and prints no percentages. Opt-in: the CLI
+  text and the `--html` section appear only with the flag; the default scan,
+  report and exit code are unchanged.
+
 - **Java / Maven dependency scanning** (`--osv`): the known-CVE dependency scan
   now reads `gradle.lockfile` (pinned `group:artifact:version`) and `pom.xml`
   dependencies that carry a literal version (resolving `${properties}` and

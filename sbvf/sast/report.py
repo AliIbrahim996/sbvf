@@ -182,8 +182,44 @@ def _owasp_breakdown(findings: List[Dict]) -> str:
             f'<tbody>{rows}</tbody></table>')
 
 
-def to_html(result: Dict, *, title: str = "SBVF security report") -> str:
-    """Return a single self-contained HTML document for the scan result."""
+def _ai_risk_section(result: Dict) -> str:
+    """The opt-in AI-risk profile block. Returns '' only when suppressed by the
+    caller; when shown it always renders (with a 'not proof' note if empty)."""
+    from .ai_risk import ai_risk_profile          # local: keeps report import-light
+    profile = ai_risk_profile(result)
+    parts = ['<h2>AI-risk profile</h2>',
+             '<p class="sub">Patterns commonly introduced by AI coding assistants. '
+             'SBVF cannot know who wrote any line &mdash; a finding here is not '
+             'evidence the code was AI-written.</p>']
+    if not profile["present"]:
+        parts.append(f'<p class="muted">{_e(profile["note"])}</p>')
+        return "".join(parts)
+    for tier in profile["tiers"]:
+        parts.append(f'<p class="sub"><b>{_e(tier["label"])}</b> '
+                     f'({tier["total"]}) &mdash; {_e(tier["note"])}</p>')
+        rows = "".join(
+            "<tr>"
+            f'<td>{_e(c["title"])}</td>'
+            f'<td>{_e(c["cwe"])}</td>'
+            f'<td>{c["count"]}</td>'
+            f'<td>{_e(", ".join(f"{n} {s}" for s, n in c["by_severity"].items() if n))}</td>'
+            f'<td class="muted">{_e(c["why"])}</td>'
+            "</tr>"
+            for c in tier["classes"]
+        )
+        parts.append('<table><thead><tr><th>Type</th><th>CWE</th><th>Findings</th>'
+                     '<th>Severity</th><th>Why it is AI-relevant</th></tr></thead>'
+                     f'<tbody>{rows}</tbody></table>')
+    return "".join(parts)
+
+
+def to_html(result: Dict, *, title: str = "SBVF security report",
+            ai_profile: bool = False) -> str:
+    """Return a single self-contained HTML document for the scan result.
+
+    With ``ai_profile=True`` an AI-risk profile section is inserted; by default it
+    is omitted so existing reports are byte-identical.
+    """
     findings = _sorted_findings(result)
     root = result.get("root", "")
     frameworks = ", ".join(result.get("frameworks", []) or []) or "none detected"
@@ -220,6 +256,7 @@ def to_html(result: Dict, *, title: str = "SBVF security report") -> str:
             "</tr>"
         )
     body_rows = "".join(rows) or '<tr><td colspan="8" class="muted">No findings.</td></tr>'
+    ai_section = _ai_risk_section(result) if ai_profile else ""
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -234,7 +271,7 @@ def to_html(result: Dict, *, title: str = "SBVF security report") -> str:
 <h1>{_e(title)}</h1>
 <p class="sub">{_e(root)} &middot; {_e(frameworks)} &middot; {_e(files_scanned)} files scanned &middot; {_e(generated)}</p>
 <div class="cards">{_summary_cards(result, findings)}</div>
-{_owasp_breakdown(findings)}
+{_owasp_breakdown(findings)}{ai_section}
 <h2>Findings</h2>
 <table>
 <thead><tr><th>#</th><th>Severity</th><th>Confidence</th><th>Type</th><th>OWASP 2025</th><th>CWE</th><th>Location</th><th>Detail</th></tr></thead>
