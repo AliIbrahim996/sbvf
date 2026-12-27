@@ -48,14 +48,34 @@ def _pom(group, artifact, version, *, parent=None, props=None, managed=None,
         out.append("</dependencies></dependencyManagement>")
     if deps:
         out.append("<dependencies>")
-        for d in deps:                         # (g,a,v) ; v="" -> no <version>
-            out.append(f"<dependency><groupId>{d[0]}</groupId>"
-                       f"<artifactId>{d[1]}</artifactId>"
-                       + (f"<version>{d[2]}</version>" if d[2] else "")
-                       + "</dependency>")
+        for d in deps:                         # (g,a,v) tuple, or a dict (see below)
+            out.append(_dep_block(d))
         out.append("</dependencies>")
     out.append("</project>")
     return "\n".join(out)
+
+
+def _dep_block(d) -> str:
+    """A <dependency> element from a (g,a,v) tuple, or a dict with keys
+    group/artifact/version/scope/optional/exclusions (list of (g,a))."""
+    if isinstance(d, tuple):
+        d = {"group": d[0], "artifact": d[1], "version": d[2]}
+    s = [f"<dependency><groupId>{d['group']}</groupId>"
+         f"<artifactId>{d['artifact']}</artifactId>"]
+    if d.get("version"):
+        s.append(f"<version>{d['version']}</version>")
+    if d.get("scope"):
+        s.append(f"<scope>{d['scope']}</scope>")
+    if d.get("optional"):
+        s.append("<optional>true</optional>")
+    if d.get("exclusions"):
+        s.append("<exclusions>")
+        for eg, ea in d["exclusions"]:
+            s.append(f"<exclusion><groupId>{eg}</groupId>"
+                     f"<artifactId>{ea}</artifactId></exclusion>")
+        s.append("</exclusions>")
+    s.append("</dependency>")
+    return "".join(s)
 
 
 class _Tmp(unittest.TestCase):
@@ -249,6 +269,302 @@ class TestNoManagedDeps(_Tmp):
         self.assertEqual(deps, [])
         self.assertEqual(report["resolved"], 0)
         stub.assert_not_called()
+
+
+# ===================================================================== transitive
+
+class _TransitiveBase(_Tmp):
+    """Helpers for transitive-walk tests: a root module whose dependencyManagement
+    acts as the BOM (pins transitive versions), plus a fake fetch of library POMs."""
+
+    def _resolve(self, mapping):
+        return resolve_managed(self.dir, fetch=self._fetch(mapping), transitive=True)
+
+    @staticmethod
+    def _names(deps):
+        return {d.name: d for d in deps}
+
+
+class TestTransitiveBasic(_TransitiveBase):
+    def test_root_pinned_transitive_is_emitted_with_via(self):
+        # app --(direct, version-less)--> starter --(compile)--> lib
+        # root dependencyManagement (the BOM) pins starter and lib versions.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.l", "lib", "9.9.9")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "")])
+        lib = _pom("org.l", "lib", "9.9.9")
+        deps, report = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.l", "lib", "9.9.9"): lib})
+        got = self._names(deps)
+        self.assertIn("org.l:lib", got)              # transitive emitted
+        self.assertEqual(got["org.l:lib"].version, "9.9.9")
+        self.assertEqual(got["org.l:lib"].via, "org.s:starter")
+        self.assertFalse(report["truncated"])
+        self.assertEqual(report["transitive"], 1)
+
+    def test_root_management_overrides_child_declared_version(self):
+        # starter's POM declares lib 1.0.0, but the root BOM pins lib 2.0.0: the
+        # emitted version is the root-pinned one, and the POM traversed for lib is 2.0.0.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.l", "lib", "2.0.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "1.0.0")])
+        fetched = {}
+
+        def fetch(g, a, v):
+            fetched[(g, a)] = v
+            return {("org.s", "starter", "5.0.0"): starter,
+                    ("org.l", "lib", "2.0.0"): _pom("org.l", "lib", "2.0.0")}.get((g, a, v))
+        deps, _ = resolve_managed(self.dir, fetch=fetch, transitive=True)
+        got = self._names(deps)
+        self.assertEqual(got["org.l:lib"].version, "2.0.0")   # root BOM wins
+        self.assertEqual(fetched[("org.l", "lib")], "2.0.0")  # traversed the pinned POM
+
+    def test_unpinned_transitive_is_counted_not_guessed(self):
+        # lib is reachable with a literal version in starter's POM, but NOT pinned by
+        # the root BOM -> not emitted (mediation not relied on), counted unresolved.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "1.2.3")])
+        deps, report = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.l", "lib", "1.2.3"): _pom("org.l", "lib", "1.2.3")})
+        self.assertNotIn("org.l:lib", self._names(deps))
+        self.assertGreaterEqual(report["unresolved"], 1)
+
+    def test_literal_direct_dep_not_re_emitted_as_transitive(self):
+        # app directly depends on lib (literal); lib also appears transitively.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.l", "lib", "9.9.9")],
+            deps=[("org.s", "starter", ""), ("org.l", "lib", "9.9.9")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.l", "lib", "9.9.9"): _pom("org.l", "lib", "9.9.9")})
+        # lib is a direct dep (handled by collect_deps/parse_pom); the transitive walk
+        # must not also emit it.
+        libs = [d for d in deps if d.name == "org.l:lib"]
+        self.assertEqual(libs, [])
+
+
+class TestTransitiveScope(_TransitiveBase):
+    def _root(self, starter_deps, managed):
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0", managed=managed, deps=[("org.s", "starter", "")]))
+        return _pom("org.s", "starter", "5.0.0", deps=starter_deps)
+
+    def test_test_and_provided_transitives_dropped(self):
+        starter = self._root(
+            [{"group": "org.t", "artifact": "tlib", "scope": "test"},
+             {"group": "org.p", "artifact": "plib", "scope": "provided"},
+             {"group": "org.c", "artifact": "clib"}],
+            [("org.s", "starter", "5.0.0"), ("org.t", "tlib", "1.0"),
+             ("org.p", "plib", "1.0"), ("org.c", "clib", "1.0")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.c", "clib", "1.0"): _pom("org.c", "clib", "1.0")})
+        got = self._names(deps)
+        self.assertIn("org.c:clib", got)             # compile transitive kept
+        self.assertNotIn("org.t:tlib", got)          # test dropped
+        self.assertNotIn("org.p:plib", got)          # provided dropped
+
+    def test_test_scope_direct_dep_marks_subtree_dev(self):
+        # app --(test)--> starter --(compile)--> clib : clib is dev=True.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.c", "clib", "1.0")],
+            deps=[{"group": "org.s", "artifact": "starter", "scope": "test"}]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.c", "clib", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.c", "clib", "1.0"): _pom("org.c", "clib", "1.0")})
+        self.assertTrue(self._names(deps)["org.c:clib"].dev)
+
+    def test_optional_transitive_subtree_not_followed(self):
+        # starter --(optional)--> opt --> deep : neither opt nor deep is emitted.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.o", "opt", "1.0"),
+                     ("org.d", "deep", "1.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0",
+                       deps=[{"group": "org.o", "artifact": "opt", "optional": True}])
+        opt = _pom("org.o", "opt", "1.0", deps=[("org.d", "deep", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.o", "opt", "1.0"): opt,
+            ("org.d", "deep", "1.0"): _pom("org.d", "deep", "1.0")})
+        got = self._names(deps)
+        self.assertNotIn("org.o:opt", got)
+        self.assertNotIn("org.d:deep", got)
+
+
+class TestTransitiveExclusions(_TransitiveBase):
+    def test_exact_exclusion_removes_subtree(self):
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.x", "excl", "1.0")],
+            deps=[{"group": "org.s", "artifact": "starter",
+                   "exclusions": [("org.x", "excl")]}]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.x", "excl", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.x", "excl", "1.0"): _pom("org.x", "excl", "1.0")})
+        self.assertNotIn("org.x:excl", self._names(deps))
+
+    def test_wildcard_exclusion_removes_all(self):
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.x", "excl", "1.0")],
+            deps=[{"group": "org.s", "artifact": "starter",
+                   "exclusions": [("*", "*")]}]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.x", "excl", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.x", "excl", "1.0"): _pom("org.x", "excl", "1.0")})
+        self.assertNotIn("org.x:excl", self._names(deps))
+
+
+class TestTransitiveStructure(_TransitiveBase):
+    def test_parent_inherited_deps_are_followed(self):
+        # starter inherits a dependency from ITS parent POM.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.c", "clib", "1.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0",
+                       parent=("org.s", "starter-parent", "5.0.0"))
+        sparent = _pom("org.s", "starter-parent", "5.0.0", deps=[("org.c", "clib", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.s", "starter-parent", "5.0.0"): sparent,
+            ("org.c", "clib", "1.0"): _pom("org.c", "clib", "1.0")})
+        self.assertIn("org.c:clib", self._names(deps))
+
+    def test_diamond_emitted_once(self):
+        # app -> a -> c and app -> b -> c : c emitted once.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.a", "a", "1.0"), ("org.b", "b", "1.0"),
+                     ("org.c", "c", "1.0")],
+            deps=[("org.a", "a", ""), ("org.b", "b", "")]))
+        a = _pom("org.a", "a", "1.0", deps=[("org.c", "c", "")])
+        b = _pom("org.b", "b", "1.0", deps=[("org.c", "c", "")])
+        deps, _ = self._resolve({
+            ("org.a", "a", "1.0"): a, ("org.b", "b", "1.0"): b,
+            ("org.c", "c", "1.0"): _pom("org.c", "c", "1.0")})
+        cs = [d for d in deps if d.name == "org.c:c"]
+        self.assertEqual(len(cs), 1)
+
+    def test_dependency_cycle_terminates(self):
+        # a -> b -> a : must not loop.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.a", "a", "1.0"), ("org.b", "b", "1.0")],
+            deps=[("org.a", "a", "")]))
+        a = _pom("org.a", "a", "1.0", deps=[("org.b", "b", "")])
+        b = _pom("org.b", "b", "1.0", deps=[("org.a", "a", "")])
+        deps, report = self._resolve({
+            ("org.a", "a", "1.0"): a, ("org.b", "b", "1.0"): b})
+        self.assertIn("org.b:b", self._names(deps))   # returns without hanging
+
+
+class TestTransitiveSafety(_TransitiveBase):
+    def test_failed_fetch_marks_truncated(self):
+        # starter's POM can't be fetched -> its subtree is unknown; truncated set.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("org.c", "clib", "1.0")],
+            deps=[("org.s", "starter", "")]))
+        deps, report = self._resolve({})             # no POMs available
+        self.assertTrue(report["truncated"])
+
+    def test_internal_group_transitive_not_fetched(self):
+        # starter pulls in an internal com.ex:internal (same group as the project):
+        # it must not be fetched from Central, and is not emitted.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0"), ("com.ex", "internal", "1.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("com.ex", "internal", "")])
+        stub_hits = {"n": 0}
+
+        def fetch(g, a, v):
+            if g == "com.ex":
+                stub_hits["n"] += 1                  # should never happen
+            return {("org.s", "starter", "5.0.0"): starter}.get((g, a, v))
+        deps, _ = resolve_managed(self.dir, fetch=fetch, transitive=True)
+        self.assertEqual(stub_hits["n"], 0)          # internal coord never fetched
+        self.assertNotIn("com.ex:internal", self._names(deps))
+
+    def test_transitive_off_adds_no_transitive_key(self):
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0")],
+            deps=[("org.s", "starter", "")]))
+        _deps, report = resolve_managed(
+            self.dir, fetch=self._fetch({}), transitive=False)
+        self.assertNotIn("transitive", report)
+        self.assertNotIn("truncated", report)
+
+    def test_direct_mode_literal_only_with_parent_does_not_fetch(self):
+        # Regression guard: a POM with no version-less deps must not fetch its parent
+        # in direct mode (1.10.0 behaviour; byte-identical for multi-module repos).
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0", parent=("org.ext", "parent", "1.0"),
+            deps=[("org.l", "lib", "1.2.3")]))
+        stub = mock.Mock(return_value=None)
+        deps, report = resolve_managed(self.dir, fetch=stub, transitive=False)
+        stub.assert_not_called()
+        self.assertEqual(report["resolved"], 0)
+
+
+class TestTransitiveAttribution(_TransitiveBase):
+    def test_production_path_wins_dev_and_via(self):
+        # tstarter(test) --> lib at depth 2; cstarter(compile) --> mid --> lib at
+        # depth 3. Even though the test path is nearer, lib ships in production: it
+        # must be dev=False and attributed to the compile starter.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.t", "tstarter", "1.0"), ("org.c", "cstarter", "1.0"),
+                     ("org.m", "mid", "1.0"), ("org.l", "lib", "9.9.9")],
+            deps=[{"group": "org.t", "artifact": "tstarter", "scope": "test"},
+                  ("org.c", "cstarter", "")]))
+        tstarter = _pom("org.t", "tstarter", "1.0", deps=[("org.l", "lib", "")])
+        cstarter = _pom("org.c", "cstarter", "1.0", deps=[("org.m", "mid", "")])
+        mid = _pom("org.m", "mid", "1.0", deps=[("org.l", "lib", "")])
+        deps, _ = self._resolve({
+            ("org.t", "tstarter", "1.0"): tstarter,
+            ("org.c", "cstarter", "1.0"): cstarter,
+            ("org.m", "mid", "1.0"): mid,
+            ("org.l", "lib", "9.9.9"): _pom("org.l", "lib", "9.9.9")})
+        lib = self._names(deps)["org.l:lib"]
+        self.assertFalse(lib.dev)                     # production wins
+        self.assertEqual(lib.via, "org.c:cstarter")   # attributed to compile starter
+
+    def test_transitive_line_points_at_the_direct_dependency(self):
+        # The transitive finding's line is the version-less starter's <artifactId>
+        # line in pom.xml (not 1, and not stolen by the direct pass's cursor).
+        raw = _pom("com.ex", "app", "1.0",
+                   managed=[("org.s", "starter", "5.0.0"), ("org.l", "lib", "9.9.9")],
+                   deps=[("org.s", "starter", "")])
+        self._write("pom.xml", raw)
+        expected = next(i for i, ln in enumerate(raw.splitlines(), 1)
+                        if "<artifactId>starter</artifactId>" in ln)
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "")])
+        deps, _ = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter,
+            ("org.l", "lib", "9.9.9"): _pom("org.l", "lib", "9.9.9")})
+        lib = self._names(deps)["org.l:lib"]
+        self.assertEqual(lib.line, expected)
+        self.assertGreaterEqual(lib.line, 2)
 
 
 if __name__ == "__main__":

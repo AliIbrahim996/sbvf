@@ -9,15 +9,28 @@ that is not in the repository. This module fills in the versions for those
 
 Scope and stance:
 
-* **Direct dependencies only.** Transitive dependencies (tomcat-embed, jackson,
-  snakeyaml, ... pulled in by a starter) still need a fully resolved dependency
-  tree and are out of scope — many Spring Boot CVEs live there.
+* **Direct dependencies** are resolved by default. With ``transitive=True`` the
+  dependency **tree** is walked as well (tomcat-embed, jackson, snakeyaml, ...
+  pulled in by a Spring Boot starter — where many CVEs live).
 * **Only project-level ``<dependencies>``.** ``<build>``/``<plugins>`` and
   ``<profiles>`` dependencies are not resolved (``osv.parse_pom`` over-includes
   profile/plugin deps today; this pass deliberately does not follow them).
 * **Skip, and count, anything uncertain** — a leftover ``${...}``, a version range,
   a failed fetch, an unknown property. A wrong version would produce a false CVE or
   a false all-clear, so under-reporting is always preferred.
+
+Transitive stance (conservative by design):
+
+* The tree walk discovers which transitive artifacts are **reachable** (applying
+  Maven scope propagation, ``<optional>`` suppression and ``<exclusions>``), but a
+  transitive artifact is **emitted only when its version is pinned by the effective
+  root ``dependencyManagement``** (including imported BOMs). That version is exact
+  no matter the tree shape, so an incomplete tree can only under-report, never
+  mis-version. This covers the whole Spring-Boot-BOM case; a transitive whose
+  version is not root-pinned (e.g. a plain library with no BOM) is counted
+  unresolved rather than guessed, and ``report['truncated']`` is set if any POM
+  fetch failed or a budget/depth cap was hit. Version *mediation* (nearest-wins
+  among competing non-managed transitives) is intentionally not relied on.
 
 Maven semantics encoded here (verified against Maven's *Introduction to the
 Dependency Mechanism* and the POM reference, not from memory):
@@ -54,6 +67,7 @@ import re
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -61,7 +75,9 @@ from .osv import Dep, _find_line, _pom_local, _POM_MAX_BYTES, _RANGE_START
 
 _CENTRAL = "https://repo1.maven.org/maven2"
 _MAX_DEPTH = 16                     # parent-chain / nested-import depth cap
-_MAX_POMS = 400                    # overall fetch/parse budget per run
+_MAX_POMS = 400                    # overall fetch/parse budget (direct mode)
+_MAX_POMS_TRANSITIVE = 2500        # transitive mode fetches every node's POM
+_MAX_TREE_DEPTH = 32               # transitive dependency-tree depth cap
 _PROP_EXPAND_STEPS = 10            # ${a}->${b} chain cap
 
 #: a fetch callable: (group, artifact, version) -> pom XML text, or None on failure.
@@ -77,6 +93,17 @@ class _ManagedEntry:
 
 
 @dataclass
+class _DepDecl:
+    group: str = ""
+    artifact: str = ""
+    version: str = ""              # raw (may be "", a ${property} or range)
+    scope: str = ""               # "", compile, runtime, provided, test
+    optional: bool = False
+    #: exclusions declared on this dependency: (groupId, artifactId), "*" = wildcard
+    exclusions: Tuple[Tuple[str, str], ...] = ()
+
+
+@dataclass
 class PomModel:
     group: str = ""
     artifact: str = ""
@@ -84,15 +111,20 @@ class PomModel:
     parent: Optional[Tuple[str, str, str]] = None   # (group, artifact, version)
     properties: Dict[str, str] = field(default_factory=dict)
     managed: List[_ManagedEntry] = field(default_factory=list)
-    deps: List[Tuple[str, str, str, str]] = field(default_factory=list)  # g,a,version,scope
+    deps: List[_DepDecl] = field(default_factory=list)
 
 
 class _Budget:
     """Shared per-run limits: a POM cache and a fetch/parse counter."""
-    def __init__(self) -> None:
+    def __init__(self, cap: int = _MAX_POMS) -> None:
         self.cache: Dict[Tuple[str, str, str], Optional[PomModel]] = {}
         self.pom_count = 0
         self.fetched = 0
+        self.cap = cap
+        self.hit_cap = False
+        self.fetch_failed = False
+        self.block_local = False       # transitive mode: never fetch project-group coords
+        self.local_groups: Tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- parse
@@ -178,8 +210,10 @@ def _read_managed(dep) -> _ManagedEntry:
     return _ManagedEntry(g, a, v, is_import=(scope == "import"))
 
 
-def _read_dep(dep) -> Tuple[str, str, str, str]:
+def _read_dep(dep) -> _DepDecl:
     g = a = v = scope = ""
+    optional = False
+    exclusions: List[Tuple[str, str]] = []
     for c in list(dep):
         ct, txt = _pom_local(c.tag), (c.text or "").strip()
         if ct == "groupId":
@@ -190,7 +224,22 @@ def _read_dep(dep) -> Tuple[str, str, str, str]:
             v = txt
         elif ct == "scope":
             scope = txt.lower()
-    return (g, a, v, scope)
+        elif ct == "optional":
+            optional = txt.lower() == "true"
+        elif ct == "exclusions":
+            for ex in list(c):
+                if _pom_local(ex.tag) != "exclusion":
+                    continue
+                eg = ea = ""
+                for part in list(ex):
+                    pt, ptxt = _pom_local(part.tag), (part.text or "").strip()
+                    if pt == "groupId":
+                        eg = ptxt
+                    elif pt == "artifactId":
+                        ea = ptxt
+                if eg or ea:
+                    exclusions.append((eg, ea))
+    return _DepDecl(g, a, v, scope, optional, tuple(exclusions))
 
 
 # ----------------------------------------------------------------------- resolving
@@ -340,17 +389,187 @@ def _repo_is_private(poms: List[Tuple[str, str, PomModel]]) -> bool:
     return False
 
 
+# --------------------------------------------------------------- transitive walk
+
+def _local_groups(poms: List[Tuple[str, str, PomModel]]) -> Tuple[str, ...]:
+    """The project modules' own groupIds. Coordinates related to these are never
+    fetched from Central in transitive mode (an internal library/parent might
+    resolve only off a private registry; its coordinates must not leak). Parent
+    groups are deliberately NOT included here — an external parent such as
+    ``org.springframework.boot`` is a third party that must stay fetchable; an
+    internal parent shares the modules' own group and is caught by the dot-boundary
+    check in :func:`_is_local`."""
+    return tuple(sorted({m.group for _rel, _raw, m in poms if m.group}))
+
+
+def _is_local(group: str, local_groups: Tuple[str, ...]) -> bool:
+    # Related iff one is the other or a dot-boundary ancestor/descendant: this
+    # catches an internal parent (com.acme) of a module (com.acme.app) and vice
+    # versa, without catching org.springframework.boot for org.springframework.samples.
+    for g in local_groups:
+        if group == g or group.startswith(g + ".") or g.startswith(group + "."):
+            return True
+    return False
+
+
+# Maven scope propagation: (direct/ancestor scope, declared child scope) -> resolved
+# scope on the subtree, or None if the child is dropped. "import" never reaches here
+# (it does not limit transitivity). Verified against Maven's dependency-mechanism guide.
+def _propagate(parent_scope: str, child_scope: str) -> Optional[str]:
+    child = child_scope or "compile"
+    if child in ("provided", "test"):       # never transitive
+        return None
+    if child not in ("compile", "runtime"):  # system, or anything odd -> drop
+        return None
+    if parent_scope == "compile":
+        return child                        # compile->compile, runtime->runtime
+    if parent_scope == "runtime":
+        return "runtime"
+    if parent_scope == "provided":
+        return "provided"
+    if parent_scope == "test":
+        return "test"
+    return None
+
+
+def _excluded(group: str, artifact: str, exclusions: frozenset) -> bool:
+    for eg, ea in exclusions:
+        if (eg in ("*", group)) and (ea in ("*", artifact)):
+            return True
+    return False
+
+
+def _effective_deps(model: PomModel, get_pom) -> List[_DepDecl]:
+    """A node's effective ``<dependencies>``: its own plus those inherited from its
+    parent chain, child winning on the same (group, artifact). group/artifact that
+    use ``${...}`` are expanded against the merged (child-wins) property map."""
+    chain = _chain(model, get_pom, set())
+    if chain is None:
+        chain = [model]
+    props = _merged_props(chain)
+    seen: set = set()
+    out: List[_DepDecl] = []
+    for m in chain:                          # child first, then parents
+        for d in m.deps:
+            g = _expand(d.group, props)
+            a = _expand(d.artifact, props)
+            if not g or not a or "${" in g or "${" in a:
+                continue
+            if (g, a) in seen:
+                continue                     # child already declared it (child wins)
+            seen.add((g, a))
+            out.append(_DepDecl(g, a, d.version, d.scope, d.optional, d.exclusions))
+    return out
+
+
+def _walk_transitive(rel: str, raw: str, model: PomModel,
+                     root_mm: Dict[Tuple[str, str], str], get_pom,
+                     local_groups: Tuple[str, ...], direct_names: set,
+                     dep_lines: Dict[Tuple[str, str], int],
+                     out: List[Dep], out_names: set, report: dict) -> None:
+    """Breadth-first walk of *model*'s dependency tree. Emits a :class:`Dep` for each
+    reachable TRANSITIVE artifact whose version is pinned by the effective root
+    dependencyManagement (``root_mm``) — exact regardless of tree shape — attributed
+    to the direct dependency that pulls it in. Versions not root-pinned are counted
+    unresolved, never guessed; anything that leaves the tree only partly walked (a
+    failed fetch, a node whose version can't be determined, a depth/budget cap) sets
+    ``report['truncated']`` and only ever under-reports.
+
+    Production (compile/runtime) seeds are walked to completion BEFORE test/provided
+    seeds, sharing one ``visited`` set: an artifact reachable from any production path
+    is emitted as production (``dev=False``) and attributed to a production direct
+    dependency, even if a test path reaches it at a shallower depth. Emitted versions
+    come only from ``root_mm``, so this ordering never changes any version — only
+    ``dev``, ``via`` and the reported line."""
+    def pin(g: str, a: str) -> Optional[str]:
+        v = root_mm.get((g, a))
+        if v and "${" not in v and not v.startswith(_RANGE_START):
+            return v
+        return None
+
+    def seed(scopes) -> deque:
+        q = deque()
+        for d in _effective_deps(model, get_pom):
+            if d.optional or (d.scope or "compile") not in scopes:
+                continue
+            line = dep_lines.get((d.group, d.artifact), 1)
+            fetch_ver = pin(d.group, d.artifact) or (
+                d.version if d.version and "${" not in d.version
+                and not d.version.startswith(_RANGE_START) else None)
+            q.append((d.group, d.artifact, fetch_ver, d.scope or "compile", 1,
+                      frozenset(d.exclusions), f"{d.group}:{d.artifact}", line))
+        return q
+
+    visited: set = set()                     # (g,a): nearest wins within a phase
+
+    def drain(queue: deque) -> None:
+        while queue:
+            g, a, fetch_ver, scope, depth, excl, via_name, via_line = queue.popleft()
+            if (g, a) in visited:
+                continue
+            visited.add((g, a))
+            # Emit a transitive finding (depth >= 2), root-pinned versions only.
+            if depth >= 2 and f"{g}:{a}" not in direct_names \
+                    and not _is_local(g, local_groups):
+                name = f"{g}:{a}"
+                pv = pin(g, a)
+                if (rel, name) not in out_names:
+                    if pv:
+                        out_names.add((rel, name))
+                        out.append(Dep("Maven", name, pv, rel, via_line,
+                                       scope in ("test", "provided"), via=via_name))
+                        report["transitive"] += 1
+                    else:
+                        report["unresolved"] += 1
+            if depth >= _MAX_TREE_DEPTH:
+                report["truncated"] = True
+                continue
+            if fetch_ver is None:            # cannot fetch this node -> subtree unknown
+                report["truncated"] = True
+                continue
+            node = get_pom(g, a, fetch_ver)
+            if node is None:
+                report["truncated"] = True
+                continue
+            from_props = _merged_props(_chain(node, get_pom, set()) or [node])
+            for d in _effective_deps(node, get_pom):
+                if d.optional:
+                    continue
+                cg, ca = d.group, d.artifact
+                if _excluded(cg, ca, excl):
+                    continue
+                csc = _propagate(scope, d.scope)
+                if csc is None:
+                    continue
+                cver = pin(cg, ca) or (
+                    _expand(d.version, from_props) if d.version else "")
+                if cver and ("${" in cver or cver.startswith(_RANGE_START)):
+                    cver = ""
+                queue.append((cg, ca, cver or None, csc, depth + 1,
+                              excl | frozenset(d.exclusions), via_name, via_line))
+
+    drain(seed(("compile", "runtime")))      # production paths first ...
+    drain(seed(("provided", "test")))        # ... then dev paths (shared visited)
+
+
 def resolve_managed(root: str, *, fetch: Optional[FetchFn] = None,
-                    timeout: float = 20.0) -> Tuple[List[Dep], dict]:
-    """Resolve managed versions for direct, version-less Maven dependencies.
+                    timeout: float = 20.0,
+                    transitive: bool = False) -> Tuple[List[Dep], dict]:
+    """Resolve managed versions for direct (and, with ``transitive``, transitive)
+    Maven dependencies.
 
     Returns ``(deps, report)``. ``deps`` are extra :class:`osv.Dep` entries (only
     fully-resolved ones) to merge into the known-CVE scan. ``report`` carries
-    ``resolved`` / ``unresolved`` / ``fetched`` counts and ``private`` (True when an
-    external fetch was suppressed for safety). Never raises."""
+    ``resolved`` / ``unresolved`` / ``fetched`` counts, ``private`` (True when an
+    external fetch was suppressed for safety) and, with ``transitive``,
+    ``transitive`` (count emitted) and ``truncated`` (True if a fetch failed or the
+    budget was hit, so the transitive set may be incomplete). Never raises."""
     root = os.path.abspath(root)
     base = root if os.path.isdir(root) else os.path.dirname(root)
     report = {"resolved": 0, "unresolved": 0, "fetched": 0, "private": False}
+    if transitive:
+        report["transitive"] = 0
+        report["truncated"] = False
 
     poms: List[Tuple[str, str, PomModel]] = []
     for path in _iter_poms(root):
@@ -372,45 +591,74 @@ def resolve_managed(root: str, *, fetch: Optional[FetchFn] = None,
 
     repo_index: Dict[Tuple[str, str, str], PomModel] = {
         (m.group, m.artifact, m.version): m for _rel, _raw, m in poms if m.group and m.version}
-    budget = _Budget()
+    # Coordinates we must never fetch from Central in transitive mode: anything under
+    # the project's own groupId(s) that is not itself a repo module — an internal
+    # library whose mirror is set only in CI would otherwise leak to Central (the
+    # transitive walk fetches every node's POM, unlike direct mode).
+    local_groups = _local_groups(poms)
+    budget = _Budget(cap=_MAX_POMS_TRANSITIVE if transitive else _MAX_POMS)
+    budget.block_local = transitive
+    budget.local_groups = local_groups
 
     def get_pom(group: str, artifact: str, version: str) -> Optional[PomModel]:
         key = (group, artifact, version)
         if key in budget.cache:
             return budget.cache[key]
-        if budget.pom_count >= _MAX_POMS:
+        if budget.pom_count >= budget.cap:
+            budget.hit_cap = True
             budget.cache[key] = None
             return None
         model = repo_index.get(key)
-        if model is None and netfetch is not None:
+        blocked = (model is None and budget.block_local
+                   and _is_local(group, budget.local_groups))
+        if model is None and netfetch is not None and not blocked:
             raw = netfetch(group, artifact, version)
             if raw is not None:
                 budget.fetched += 1
                 model = parse_pom_model(raw)
+            else:
+                budget.fetch_failed = True
         budget.pom_count += 1
         budget.cache[key] = model
         return model
 
     out: List[Dep] = []
-    out_names: set = set()
+    out_names: set = set()           # (rel, "g:a") already emitted
     used: set = set()
     for rel, raw, model in poms:
-        noversion = [(g, a, scope) for (g, a, v, scope) in model.deps if g and a and not v]
-        if not noversion:
-            continue
+        noversion = [d for d in model.deps if d.group and d.artifact and not d.version]
+        if not noversion and not transitive:
+            continue                 # 1.10.0: no parent/BOM fetch when nothing to resolve
+        # Each direct dep's line, found once with a shared cursor so the direct pass
+        # and the transitive walk agree on it (``_find_line`` consumes a line).
+        direct_names: set = set()
+        dep_lines: Dict[Tuple[str, str], int] = {}
+        for d in model.deps:
+            if d.group and d.artifact:
+                direct_names.add(f"{d.group}:{d.artifact}")
+                if (d.group, d.artifact) not in dep_lines:
+                    dep_lines[(d.group, d.artifact)] = _find_line(
+                        raw, f"<artifactId>{d.artifact}", used)
         mm = _effective_management(model, get_pom, budget, set())
-        for g, a, scope in noversion:
-            ver = mm.get((g, a))
+        for d in noversion:
+            ver = mm.get((d.group, d.artifact))
             if ver and "${" not in ver and not ver.startswith(_RANGE_START):
-                name = f"{g}:{a}"
+                name = f"{d.group}:{d.artifact}"
                 if (rel, name) in out_names:
                     continue
                 out_names.add((rel, name))
                 out.append(Dep("Maven", name, ver, rel,
-                               _find_line(raw, f"<artifactId>{a}", used),
-                               scope in ("test", "provided")))
+                               dep_lines[(d.group, d.artifact)],
+                               d.scope in ("test", "provided")))
                 report["resolved"] += 1
             else:
                 report["unresolved"] += 1
+        # --- transitive walk (opt-in) -----------------------------------------
+        if transitive:
+            _walk_transitive(rel, raw, model, mm, get_pom, local_groups,
+                             direct_names, dep_lines, out, out_names, report)
+
     report["fetched"] = budget.fetched
+    if transitive and (budget.fetch_failed or budget.hit_cap):
+        report["truncated"] = True
     return out, report
