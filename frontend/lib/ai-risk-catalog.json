@@ -1,0 +1,60 @@
+{
+  "_source": "Mirror of sbvf/sast/ai_risk.py (AI_RISK_CLASSES, TIER_LABELS, TIER_NOTES). tests/test_ai_risk.py asserts this file matches the Python catalog exactly — update both together.",
+  "tierOrder": ["ai-specific", "study-cited"],
+  "tiers": {
+    "ai-specific": {
+      "label": "AI-specific risks",
+      "note": "Hallucinated or typo-squatted dependencies are introduced almost only by AI coding assistants inventing plausible package names ('slopsquatting')."
+    },
+    "study-cited": {
+      "label": "Patterns frequently found in AI-generated code",
+      "note": "Peer-reviewed studies report these classes as frequent in AI-generated code. They are also common in human-written code, so a finding here is not evidence the code was written by an AI."
+    }
+  },
+  "classes": {
+    "hallucinated_dependency": {
+      "tier": "ai-specific",
+      "why": "A declared dependency that does not exist on the registry — AI assistants invent plausible package names ('slopsquatting')."
+    },
+    "suspicious_dependency": {
+      "tier": "ai-specific",
+      "why": "A newly-registered name one keystroke from a popular package — the landing spot for squatting an AI-hallucinated name."
+    },
+    "weak_random": {
+      "tier": "study-cited",
+      "why": "Insecure randomness (CWE-338, a child of CWE-330) is the single most frequent weakness in Fu et al.'s real-world Copilot study."
+    },
+    "code_injection": {
+      "tier": "study-cited",
+      "why": "Code injection (CWE-94) ranks second by frequency in Fu et al."
+    },
+    "xss": {
+      "tier": "study-cited",
+      "why": "Cross-site scripting (CWE-79) is a top-3 class in Fu et al. and appears in Pearce et al."
+    },
+    "command_injection": {
+      "tier": "study-cited",
+      "why": "OS command injection (CWE-78): the first CWE where the majority of Copilot completions were vulnerable (Pearce et al.)."
+    },
+    "path_traversal": {
+      "tier": "study-cited",
+      "why": "Path traversal (CWE-22): a majority of Copilot completions were vulnerable (Pearce et al.)."
+    },
+    "hardcoded_secret": {
+      "tier": "study-cited",
+      "why": "Hard-coded credentials (CWE-798): about a third of Copilot completions were vulnerable (Pearce et al.)."
+    },
+    "insecure_deserialization": {
+      "tier": "study-cited",
+      "why": "Insecure deserialization (CWE-502): a notable share of Copilot completions were vulnerable (Pearce et al.)."
+    },
+    "weak_crypto": {
+      "tier": "study-cited",
+      "why": "Weak cryptography (CWE-327): Copilot 'frequently' emitted MD5-based hashing (Pearce et al.)."
+    },
+    "sqli": {
+      "tier": "study-cited",
+      "why": "SQL injection (CWE-89) appears regularly in AI-generated code (Fu et al.; Pearce et al.)."
+    }
+  }
+}

@@ -226,7 +226,7 @@ class TestOsvScanFlow(unittest.TestCase):
                                 headers={"Content-Type": "application/json"},
                                 body=json.dumps({"sample": "php_native", "osv": True}))
             token = json.loads(body)["scan_id"]
-            payload = self._read_scan_done(s, token)
+            payload = TestOsvScanFlow._read_scan_done(s, token)
             stub.assert_called_once()                     # the flag wired the lookup in
             vd = [f for f in payload["findings"] if f["vuln"] == "vulnerable_dependency"]
             self.assertEqual(len(vd), 1)                  # advisory folded into findings
@@ -243,9 +243,49 @@ class TestOsvScanFlow(unittest.TestCase):
                                 headers={"Content-Type": "application/json"},
                                 body=json.dumps({"sample": "php_native"}))
             token = json.loads(body)["scan_id"]
-            payload = self._read_scan_done(s, token)
+            payload = TestOsvScanFlow._read_scan_done(s, token)
             stub.assert_not_called()
             self.assertNotIn("osv", payload)
+
+
+class TestSlopsquatScanFlow(unittest.TestCase):
+    """The opt-in `slopsquat` flag folds a dependency-hallucination check into a
+    scan: its findings (which feed the AI-risk panel's AI-specific tier) are merged
+    into the findings and counts re-derived. The check is stubbed (no network)."""
+
+    def _fake_declared(self, root, *, on_step=None, **kw):
+        report = {"queried": 1, "resolved": 0, "skipped": 0, "missing": 1,
+                  "suspicious": 0, "unknown": 0, "unknown_names": []}
+        return [{"vuln": "hallucinated_dependency", "file": "requirements.txt",
+                 "line": 2, "code": "PyPI:leftpad-py", "confidence": "possible"}], report
+
+    def test_slopsquat_flag_merges_findings(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_declared)
+        with _Server() as s, mock.patch("sbvf.sast.slopsquat.scan_declared", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native", "slopsquat": True}))
+            token = json.loads(body)["scan_id"]
+            payload = TestOsvScanFlow._read_scan_done(s, token)
+            stub.assert_called_once()
+            hd = [f for f in payload["findings"] if f["vuln"] == "hallucinated_dependency"]
+            self.assertEqual(len(hd), 1)
+            self.assertEqual(payload["slopsquat"]["missing"], 1)   # report attached
+            self.assertGreaterEqual(
+                payload["counts"]["by_vuln"].get("hallucinated_dependency", 0), 1)
+
+    def test_no_slopsquat_flag_runs_no_check(self):
+        from unittest import mock
+        stub = mock.Mock(side_effect=self._fake_declared)
+        with _Server() as s, mock.patch("sbvf.sast.slopsquat.scan_declared", stub):
+            _, body = s.request("POST", "/api/scans",
+                                headers={"Content-Type": "application/json"},
+                                body=json.dumps({"sample": "php_native"}))
+            token = json.loads(body)["scan_id"]
+            payload = TestOsvScanFlow._read_scan_done(s, token)
+            stub.assert_not_called()
+            self.assertNotIn("slopsquat", payload)
 
 
 class TestRunFlow(unittest.TestCase):

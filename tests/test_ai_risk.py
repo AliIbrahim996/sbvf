@@ -4,14 +4,21 @@ The lens is a pure reporting view over an existing scan ``result`` — it adds n
 detection, so these use synthetic result dicts (no scan fixture).
 """
 import copy
+import json
+import os
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
 from sbvf.sast import ai_risk
-from sbvf.sast.ai_risk import ai_risk_profile, render_text, AI_RISK_CLASSES
+from sbvf.sast.ai_risk import (ai_risk_profile, render_text, AI_RISK_CLASSES,
+                               TIER_LABELS, TIER_NOTES, _TIER_ORDER)
 from sbvf.sast.model import VULN_INFO
 from sbvf.sast.report import to_html
+
+_CATALOG_JSON = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "frontend", "lib", "ai-risk-catalog.json")
 
 
 def _f(vuln, **kw):
@@ -122,6 +129,29 @@ class TestHtmlOptIn(unittest.TestCase):
         # Suffix (Findings table + footer) is byte-identical either way.
         self.assertEqual(default[default.index("<h2>Findings</h2>"):],
                          withlens[withlens.index("<h2>Findings</h2>"):])
+
+
+class TestFrontendCatalogInSync(unittest.TestCase):
+    """The dashboard panel (frontend/lib/ai-risk-catalog.json) must mirror the
+    Python catalog exactly — same membership, tiers AND why-text (the why strings
+    carry the sourcing claims, which are honesty-critical)."""
+
+    def setUp(self):
+        with open(_CATALOG_JSON, encoding="utf-8") as fh:
+            self.cat = json.load(fh)
+
+    def test_classes_match_keys_tiers_and_why(self):
+        js = {k: {"tier": v["tier"], "why": v["why"]}
+              for k, v in self.cat["classes"].items()}
+        py = {k: {"tier": v["tier"], "why": v["why"]}
+              for k, v in AI_RISK_CLASSES.items()}
+        self.assertEqual(js, py)
+
+    def test_tier_labels_notes_and_order_match(self):
+        self.assertEqual(self.cat["tierOrder"], list(_TIER_ORDER))
+        for tier in _TIER_ORDER:
+            self.assertEqual(self.cat["tiers"][tier]["label"], TIER_LABELS[tier])
+            self.assertEqual(self.cat["tiers"][tier]["note"], TIER_NOTES[tier])
 
 
 if __name__ == "__main__":

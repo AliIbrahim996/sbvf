@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { Advisories } from "@/components/Advisories";
+import { AiRisk } from "@/components/AiRisk";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
 import { Nav } from "@/components/Nav";
@@ -26,6 +27,7 @@ export default function ScanPage() {
   const [path, setPath] = useState("");
   const [confirmUrl, setConfirmUrl] = useState("");
   const [osv, setOsv] = useState(false);
+  const [slopsquat, setSlopsquat] = useState(false);
   const [steps, setSteps] = useState<{ kind: string; text: string }[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -85,6 +87,7 @@ export default function ScanPage() {
     const payload: Record<string, unknown> = t ? { path: t, branch_select: true } : { sample };
     if (confirmUrl.trim()) payload.confirm = confirmUrl.trim();
     if (osv) payload.osv = true;
+    if (slopsquat) payload.slopsquat = true;
 
     let eventsUrl: string;
     try {
@@ -260,6 +263,10 @@ export default function ScanPage() {
             <input type="checkbox" checked={osv} disabled={scanning} onChange={(e) => setOsv(e.target.checked)} />
             Known-CVE dependency scan (OSV, network)
           </label>
+          <label className="osv-toggle" title="Check declared dependency names against PyPI / npm for hallucinated (nonexistent) or typo-squatted packages — the 'slopsquatting' AI-coding risk. Opt-in network request; only the package names are sent. Populates the AI-risk panel's AI-specific tier.">
+            <input type="checkbox" checked={slopsquat} disabled={scanning} onChange={(e) => setSlopsquat(e.target.checked)} />
+            Dependency-hallucination check (slopsquat, network)
+          </label>
         </div>
         <button className="btn btn-primary" onClick={scan} disabled={scanning}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -345,6 +352,7 @@ export default function ScanPage() {
       </div>
 
       <Advisories findings={result?.findings ?? findings} report={result?.osv} />
+      <AiRisk findings={result?.findings ?? findings} />
       </AuthGate>
 
       <footer>SBVF · all targets run on 127.0.0.1 · your code stays on your machine</footer>
