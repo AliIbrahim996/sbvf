@@ -526,27 +526,34 @@ Maven's rules: scope propagation, `<optional>` suppression, and `<exclusions>`
 (including the `*` wildcard). Each transitive finding names, via `osv.via`, the direct
 dependency that pulls it in, and points at that dependency's line in `pom.xml`.
 
-By design it is **conservative about versions**: a transitive dependency is emitted
-only when its version is pinned by the effective **root** `dependencyManagement`
-(including imported BOMs) — that version is exact regardless of the tree's shape, so an
-incomplete tree can only under-report, never mis-version and raise a false CVE. A
-transitive whose version is *not* root-pinned (e.g. a plain library with no BOM) is
-counted unresolved rather than guessed; version *mediation* (nearest-wins among
-competing non-managed versions) is intentionally not relied on. Whenever the tree could
-not be walked in full — a POM fetch failed, a reachable node's version could not be
-determined (so its subtree is unknown), or a depth/budget cap was hit —
-`report['maven']['truncated']` is set, so partial results are never mistaken for
-complete ones (this is common and expected on real projects, and only ever means the
-transitive set may be under-reported). To avoid leaking internal coordinates, nothing
-under the project's own groupId is ever fetched from Central (on top of the
-`--maven-resolve` private-registry guard). On `spring-petclinic` this takes coverage
-from 23 direct dependencies to **123** (100 root-BOM-pinned transitives, each attributed
-to its starter), with versions spot-checked against the published
-`spring-boot-dependencies` BOM. (`mvn` was not available in the build environment, so a
-full `mvn dependency:list` parity check was not run.)
+Versions are chosen in two tiers. **Root-pinned:** the version comes from the effective
+**root** `dependencyManagement` (including imported BOMs) — exact regardless of the
+tree's shape, so always trusted (the whole Spring-Boot-BOM case). **Mediated:** when a
+transitive dependency is *not* root-pinned (a plain library with no BOM), its version is
+chosen by Maven's **nearest-wins** dependency mediation — the declaration closest to the
+root, first-declared breaking ties — so BOM-less projects get transitive coverage too.
+Because mediation depends on the tree being fully walked, a mediated version is trusted
+**only** when it can't have been beaten by a part of the tree we couldn't resolve (its
+depth must not exceed the shallowest truncation depth), and never in the ambiguous
+cross-scope case where a nearer test-scoped occurrence conflicts with a production one
+(Maven's docs don't pin that case down); otherwise it is counted unresolved, never
+guessed — so an incomplete tree can only under-report, never mis-version into a false
+CVE. Whenever the tree could not be walked in full — a POM fetch failed, a reachable
+node's version could not be determined, or a depth/budget cap was hit —
+`report['maven']['truncated']` is set (common and expected on real projects; it only
+ever means the transitive set may be under-reported). `report['maven']` breaks the
+emitted transitives into `pinned` and `mediated` counts.
 
-Both flags are CLI + `scan_lockfiles` only for now; a dashboard toggle, and
-nearest-wins mediation for non-BOM projects, are follow-ups.
+To avoid leaking internal coordinates, nothing under the project's own groupId is ever
+fetched from Central (on top of the `--maven-resolve` private-registry guard). On
+`spring-petclinic` (BOM-pinned) this takes coverage from 23 direct dependencies to
+**123** (100 transitives, all root-BOM-pinned), versions spot-checked against the
+published `spring-boot-dependencies` BOM; on a BOM-less graph (httpclient + commons-text)
+the mediated transitive versions (httpcore, commons-codec, commons-logging, commons-lang3)
+were verified exactly against the published POMs. (`mvn` was not available in the build
+environment, so a full `mvn dependency:list` parity check was not run.)
+
+Both flags are CLI + `scan_lockfiles` only for now; a dashboard toggle is a follow-up.
 
 It is **off by default** because it is the only SAST step that leaves the host.
 The sole data sent to OSV.dev is the public coordinate of each pinned
