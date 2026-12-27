@@ -157,6 +157,125 @@ class TestRequirements(unittest.TestCase):
         self.assertEqual(got, {"requests"})
 
 
+class TestComposerJson(unittest.TestCase):
+    def _extract(self, text):
+        return s.extract_composer_json("composer.json", text)
+
+    def test_require_and_require_dev(self):
+        got = {d.norm for d in self._extract(
+            '{"require": {"monolog/monolog": "^3.0"}, '
+            '"require-dev": {"phpunit/phpunit": "^10.0"}}')}
+        self.assertEqual(got, {"monolog/monolog", "phpunit/phpunit"})
+
+    def test_platform_and_slashless_skipped(self):
+        got = self._extract('{"require": {"php": ">=8.1", "ext-json": "*", '
+                            '"lib-curl": "*", "composer-runtime-api": "^2.0", '
+                            '"guzzlehttp/guzzle": "^7.0"}}')
+        self.assertEqual([d.norm for d in got], ["guzzlehttp/guzzle"])
+
+    def test_name_is_lowercased(self):
+        got = self._extract('{"require": {"Monolog/MonoLog": "^3.0"}}')
+        self.assertEqual([(d.name, d.norm) for d in got],
+                         [("Monolog/MonoLog", "monolog/monolog")])
+
+    def test_virtual_implementation_name_skipped(self):
+        # a *-implementation virtual package 404s on Packagist -> never a Declared
+        got = self._extract('{"require": {"psr/http-client-implementation": "1.0", '
+                            '"monolog/monolog": "^3.0"}}')
+        self.assertEqual([d.norm for d in got], ["monolog/monolog"])
+
+
+class TestComposerPrivate(unittest.TestCase):
+    """`repositories` handling lives in private_ecosystems (whole-ecosystem skip)."""
+
+    def _priv(self, text):
+        return s._composer_private(json.loads(text))
+
+    def test_custom_composer_repo_is_private(self):
+        self.assertTrue(self._priv('{"repositories": [{"type": "composer", '
+                                   '"url": "https://repo.mycorp.internal"}]}'))
+
+    def test_packagist_disabled_dict_form_is_private(self):
+        self.assertTrue(self._priv('{"repositories": {"packagist.org": false}}'))
+
+    def test_wpackagist_is_private_not_substring_public(self):
+        # wpackagist.org must NOT pass as public Packagist (substring trap)
+        self.assertTrue(self._priv('{"repositories": [{"type": "composer", '
+                                   '"url": "https://wpackagist.org"}]}'))
+
+    def test_vcs_and_package_repos_are_private(self):
+        self.assertTrue(self._priv('{"repositories": [{"type": "vcs", '
+                                   '"url": "https://github.com/acme/lib"}]}'))
+        self.assertTrue(self._priv('{"repositories": [{"type": "package", '
+                                   '"package": {"name": "acme/lib"}}]}'))
+
+    def test_explicit_public_packagist_is_not_private(self):
+        self.assertFalse(self._priv('{"repositories": [{"type": "composer", '
+                                    '"url": "https://repo.packagist.org"}]}'))
+
+    def test_no_repositories_is_not_private(self):
+        self.assertFalse(self._priv('{"require": {"monolog/monolog": "^3.0"}}'))
+
+    def test_root_path_repo_makes_nested_names_private(self):
+        # Composer honours `repositories` from the root; a nested composer.json
+        # without it must still be skipped -> whole ecosystem private.
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "composer.json",
+                   '{"repositories": [{"type": "path", "url": "packages/*"}], '
+                   '"require": {"acme/app": "@dev"}}')
+            _write(d, "packages/foo/composer.json",
+                   '{"require": {"ghostvendor/ghostpkg": "^1.0"}}')
+            self.assertIn("Packagist", s.private_ecosystems(d))
+            findings, report = s.scan_declared(d, now=NOW, fetch=fetch)
+        self.assertEqual(calls, [])
+        self.assertEqual(findings, [])
+        self.assertGreater(report["skipped"], 0)
+
+
+class TestComposerScan(unittest.TestCase):
+    def test_missing_packagist_name_is_hallucinated(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "composer.json", '{"require": {"ghostvendor/ghostpkg": "^1.0"}}')
+            findings, report = s.scan_declared(d, now=NOW, fetch=_fetch_map({
+                ("Packagist", "ghostvendor/ghostpkg"):
+                    s.RegistryStatus("missing", None, "404")}))
+        self.assertEqual([f["vuln"] for f in findings], ["hallucinated_dependency"])
+        self.assertEqual(report["missing"], 1)
+
+    def test_recent_packagist_typosquat_is_suspicious(self):
+        recent = NOW - timedelta(days=10)
+        with tempfile.TemporaryDirectory() as d:
+            # one edit from guzzlehttp/guzzle (in popular_packagist.txt)
+            _write(d, "composer.json", '{"require": {"guzzlehttp/guzzlr": "^1.0"}}')
+            findings, _ = s.scan_declared(d, now=NOW, fetch=_fetch_map({
+                ("Packagist", "guzzlehttp/guzzlr"):
+                    s.RegistryStatus("exists", recent, "")}))
+        self.assertEqual([f["vuln"] for f in findings], ["suspicious_dependency"])
+
+    def test_composer_lock_resolved_not_queried(self):
+        calls = []
+
+        def fetch(eco, norm):
+            calls.append((eco, norm))
+            return s.RegistryStatus("missing", None, "404")
+
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "composer.json", '{"require": {"ghostvendor/ghostpkg": "^1.0"}}')
+            _write(d, "composer.lock",
+                   '{"packages": [{"name": "ghostvendor/ghostpkg", "version": "1.0.0"}],'
+                   ' "packages-dev": []}')
+            findings, report = s.scan_declared(d, now=NOW, fetch=fetch)
+        self.assertEqual(calls, [])
+        self.assertEqual(report["resolved"], 1)
+        self.assertEqual(findings, [])
+
+
 class TestResolvedNames(unittest.TestCase):
     def test_lockfile_names_collected_requirements_ignored(self):
         with tempfile.TemporaryDirectory() as d:
@@ -322,6 +441,10 @@ class TestRegistryStatus(unittest.TestCase):
                 "1.1": [{"upload_time_iso_8601": "2019-05-01T00:00:00Z"}]}}),
             "/goodnpm": (200, {"time": {"created": "2021-07-01T00:00:00Z"}}),
             "/ghostnpm": (404, None),
+            "/p2/ghost/pkg.json": (404, None),
+            "/p2/real/pkg.json": (200, {"packages": {"real/pkg": [
+                {"version": "2.0.0", "time": "2022-03-04T00:00:00Z"},
+                {"version": "1.0.0", "time": "2021-02-01T00:00:00Z"}]}}),
         }
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -354,6 +477,16 @@ class TestRegistryStatus(unittest.TestCase):
     def test_npm_404_is_missing(self):
         r = s.registry_status("npm", "ghostnpm", npm_base=self.base)
         self.assertEqual(r.state, "missing")
+
+    def test_packagist_404_is_missing(self):
+        r = s.registry_status("Packagist", "ghost/pkg", packagist_base=self.base)
+        self.assertEqual(r.state, "missing")
+
+    def test_packagist_200_earliest_time(self):
+        r = s.registry_status("Packagist", "real/pkg", packagist_base=self.base)
+        self.assertEqual(r.state, "exists")
+        self.assertEqual(r.first_release,
+                         datetime(2021, 2, 1, tzinfo=timezone.utc))
 
     def test_connection_refused_is_unknown(self):
         # a definitely-closed port -> URLError, must be unknown (never missing)

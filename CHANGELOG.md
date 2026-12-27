@@ -9,6 +9,20 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Composer / Packagist support for the slopsquat check** (`--slopsquat`, and the
+  dashboard toggle). Declared PHP dependencies in `composer.json` (`require` /
+  `require-dev`) are now checked against Packagist alongside npm/PyPI:
+  `hallucinated_dependency` for a name that 404s on Packagist, and
+  `suspicious_dependency` for a recently-published name one typo from a popular
+  package (new `data/popular_packagist.txt`). Platform requirements (`php`, `ext-*`,
+  …) are skipped; a `composer.json` with a custom `repositories` source (or
+  `packagist.org` disabled) skips the whole ecosystem, mirroring the private-index
+  guard for pip/npm; names already pinned in `composer.lock` are not re-queried.
+  Only the bare `vendor/package` name is sent to `repo.packagist.org`. New offline
+  `tests/test_slopsquat.py` cases (extractor, live-registry 404/exists, scan).
+
 ## [1.14.0] - 2026-12-27
 
 ### Added

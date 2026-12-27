@@ -267,7 +267,7 @@ export default function ScanPage() {
             <input type="checkbox" checked={osv} disabled={scanning} onChange={(e) => setOsv(e.target.checked)} />
             Known-CVE dependency scan (OSV, network)
           </label>
-          <label className="osv-toggle" title="Check declared dependency names against PyPI / npm for hallucinated (nonexistent) or typo-squatted packages — the 'slopsquatting' AI-coding risk. Opt-in network request; only the package names are sent. Populates the AI-risk panel's AI-specific tier.">
+          <label className="osv-toggle" title="Check declared dependency names against PyPI / npm / Packagist for hallucinated (nonexistent) or typo-squatted packages — the 'slopsquatting' AI-coding risk. Opt-in network request; only the package names are sent. Populates the AI-risk panel's AI-specific tier.">
             <input type="checkbox" checked={slopsquat} disabled={scanning} onChange={(e) => setSlopsquat(e.target.checked)} />
             Dependency-hallucination check (slopsquat, network)
           </label>

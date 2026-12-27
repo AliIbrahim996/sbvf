@@ -107,15 +107,17 @@ def main(argv=None):
                     "by default because it is the only SAST step that leaves the host.")
     ap.add_argument("--slopsquat", action="store_true",
                     help="OPT-IN NETWORK: check DECLARED dependency names "
-                    "(package.json, requirements*.txt) against the public PyPI / npm "
-                    "registries and flag names that do not exist (404 -> hallucinated, "
-                    "the 'slopsquat' AI-coding risk) or look like a typosquat of a "
-                    "popular package. Only the bare normalized package name is sent to "
-                    "pypi.org / registry.npmjs.org; scoped npm names, VCS/URL/file "
-                    "specs, and requirements files using a private --index-url are "
-                    "skipped (as is a whole ecosystem configured for a private "
-                    "registry via .npmrc / pip.conf / PIP_INDEX_URL / "
-                    "npm_config_registry). Off by default (it leaves the host).")
+                    "(package.json, requirements*.txt, composer.json) against the "
+                    "public PyPI / npm / Packagist registries and flag names that do "
+                    "not exist (404 -> hallucinated, the 'slopsquat' AI-coding risk) "
+                    "or look like a typosquat of a popular package. Only the bare "
+                    "normalized package name is sent to pypi.org / registry.npmjs.org "
+                    "/ repo.packagist.org; scoped npm names, Composer platform reqs, "
+                    "VCS/URL/file specs, and requirements files using a private "
+                    "--index-url are skipped (as is a whole ecosystem configured for "
+                    "a private registry via .npmrc / pip.conf / PIP_INDEX_URL / "
+                    "npm_config_registry, or a composer.json with a custom "
+                    "repositories source). Off by default (it leaves the host).")
     ap.add_argument("--maven-resolve", action="store_true",
                     help="OPT-IN NETWORK (use with --osv): fill in versions for "
                     "DIRECT Maven dependencies declared without one (managed by a "
