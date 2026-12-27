@@ -136,6 +136,44 @@
   .b-find{background:rgba(251,90,106,.16);color:var(--bad)}
   .b-sum{background:rgba(45,212,167,.14);color:var(--ok)}
 
+  /* ---- dependency-check toggles ---- */
+  .depchecks{display:flex;flex-wrap:wrap;gap:10px 22px;margin:-6px 0 18px;padding:0 2px}
+  .depchecks label{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--txt);
+    cursor:pointer;user-select:none}
+  .depchecks input:disabled+*{opacity:.5} .depchecks label:has(input:disabled){opacity:.55;cursor:default}
+  .depchecks .dim{color:var(--dim)}
+  /* ---- advisories + AI-risk panels ---- */
+  .pcount{margin-left:auto;font-size:11px;color:var(--dim)}
+  .dchip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;
+    border:1px solid var(--line2);color:var(--muted);background:#0c1424}
+  .reach-yes{color:var(--bad);border-color:rgba(251,90,106,.4)}
+  .reach-no{color:var(--ok);border-color:rgba(45,212,167,.4)}
+  .reach-na{color:var(--muted)}
+  .adv-group{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;
+    background:linear-gradient(180deg,#0f1930,#0d1526)}
+  .adv-pkg{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .adv-name{font:13px ui-monospace,Consolas,monospace;color:#9fb3d9;font-weight:700}
+  .adv-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .adv-row{display:flex;align-items:center;gap:10px;font-size:12.5px}
+  .adv-row .adv-id{color:var(--ga);text-decoration:none} .adv-row .adv-id:hover{text-decoration:underline}
+  .adv-row .adv-cve{color:var(--dim);font-size:11.5px}
+  .adv-row .spacer{flex:1}
+  .adv-fix.has-fix{color:var(--ok);font-weight:600} .adv-fix.no-fix{color:var(--dim)}
+  .hint{margin:-4px 0 14px;color:var(--muted);font-size:12.5px;line-height:1.6}
+  .hint .k-fix{color:var(--ok)}
+  .airisk-tier{margin-bottom:16px} .airisk-tier:last-child{margin-bottom:0}
+  .airisk-tier-head{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+  .airisk-tier-head h3{margin:0;font-size:12.5px;color:var(--txt);font-weight:700}
+  .airisk-note{margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.55}
+  .airisk-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+  .airisk-row{border:1px solid var(--line);border-radius:11px;padding:10px 13px;
+    background:linear-gradient(180deg,#0f1930,#0d1526)}
+  .airisk-row-head{display:flex;align-items:center;gap:9px}
+  .airisk-title{font-weight:700;font-size:13.5px;color:var(--txt)}
+  .airisk-row-head .spacer{flex:1}
+  .airisk-meta{margin-top:5px;color:var(--muted);font-size:12px} .airisk-meta .dim{color:var(--dim)}
+  .airisk-why{margin:6px 0 0;color:#d4def2;font-size:12.5px;line-height:1.55}
+
   /* ---- finding cards ---- */
   .findings{display:flex;flex-direction:column;gap:12px}
   .finding{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:13px;
@@ -289,6 +327,17 @@
       <button class="run-btn" id="scan">▶&nbsp;&nbsp;Scan code</button>
     </div>
 
+    <div class="depchecks">
+      <label title="Check pinned dependency versions against OSV.dev for known CVEs. Opt-in network request; only {ecosystem, name, version} is sent.">
+        <input type="checkbox" id="chk-osv"> Known-CVE advisories <span class="dim">(OSV, network)</span></label>
+      <label title="Check declared dependency names against PyPI / npm / Packagist for hallucinated (nonexistent) or typo-squatted packages. Opt-in network request; only the package names are sent.">
+        <input type="checkbox" id="chk-slop"> Dependency-hallucination <span class="dim">(slopsquat, network)</span></label>
+      <label title="For Maven (pom.xml): resolve BOM/parent-managed versions so the OSV scan can check them. Implies the OSV check.">
+        <input type="checkbox" id="chk-mvnres"> Maven: resolve managed versions</label>
+      <label title="For Maven: walk the transitive dependency tree (nearest-wins). Implies managed-version resolution and the OSV check.">
+        <input type="checkbox" id="chk-mvntr"> Maven: walk transitive tree</label>
+    </div>
+
     <div class="kpis">
       <div class="kpi accent"><div class="cap">Files scanned</div>
         <div class="big"><span id="s-files">0</span></div></div>
@@ -316,6 +365,9 @@
         <b style="color:var(--ok);font-weight:600">how to close it</b>. Click a card to expand.</p>
       <div class="findings" id="findings"><div class="empty">No scan yet. Press Scan to analyze the source code.</div></div>
     </div>
+
+    <div id="advisories"></div>
+    <div id="airisk"></div>
   </section>
 
   <footer>SBVF research prototype · all targets run on 127.0.0.1 · for academic use only</footer>
@@ -493,13 +545,15 @@ el("scan").onclick=async ()=>{
   sFindings=[]; lastScan=null; el("pdf").disabled=true;
   el("slog").innerHTML=""; el("s-files").textContent="0"; el("s-total").textContent="0";
   el("s-high").textContent="0"; el("s-fw").textContent="…"; el("s-count").textContent="scanning…";
-  renderFindings([]);
+  renderFindings([]); el("advisories").innerHTML=""; el("airisk").innerHTML="";
   const sample=el("sample").value, path=el("scanpath").value.trim();
   const remote=/^(https?:\/\/|git@|(www\.)?(github\.com|gitlab\.com|bitbucket\.org)\/)/i.test(path);
   el("scan").disabled=true; el("s-msg").textContent=remote?"Cloning repository…":"Scanning…";
   // Start with a same-origin POST, then stream over SSE. The POST (JSON body) is
   // what stops a cross-site GET from starting a scan — see ui/server.py `_guard`.
-  const payload=path?{path}:{sample};
+  const payload=Object.assign(path?{path}:{sample},{
+    osv:el("chk-osv").checked, slopsquat:el("chk-slop").checked,
+    maven_resolve:el("chk-mvnres").checked, maven_transitive:el("chk-mvntr").checked});
   let eventsUrl;
   try{
     const res=await fetch("/api/scans",{method:"POST",
@@ -531,6 +585,8 @@ el("scan").onclick=async ()=>{
     const r=JSON.parse(e.data); lastScan=r;
     el("s-files").textContent=r.files_scanned;
     renderFindings(r.findings);
+    renderAdvisories(r.findings, r.osv);
+    renderAiRisk(r.ai_risk);
     el("s-total").textContent=r.findings.length;
     el("s-high").textContent=(r.counts.by_severity.high||0)+(r.counts.by_severity.critical||0);
     el("s-count").textContent=r.findings.length+" vulnerabilities";
@@ -544,6 +600,118 @@ el("scan").onclick=async ()=>{
   });
   ses.onerror=()=>{el("s-msg").textContent="Stream ended"; el("scan").disabled=false; if(ses) ses.close();};
 };
+
+// Dependency-check toggle implications (mirror the Next.js scan page): a Maven
+// option implies managed-version resolution and the OSV lookup; clearing OSV
+// clears the Maven options; clearing resolve clears transitive.
+(function(){
+  const osv=el("chk-osv"), mres=el("chk-mvnres"), mtr=el("chk-mvntr");
+  if(!osv) return;
+  osv.onchange=()=>{ if(!osv.checked){ mres.checked=false; mtr.checked=false; } };
+  mres.onchange=()=>{ if(mres.checked){ osv.checked=true; } else { mtr.checked=false; } };
+  mtr.onchange=()=>{ if(mtr.checked){ mres.checked=true; osv.checked=true; } };
+})();
+
+// ---- Dependency advisories panel (parity with frontend/components/Advisories.tsx).
+// Built from the UNFILTERED findings; grouped by package@version; advisory text is
+// untrusted, so everything is set via textContent / safe DOM, never innerHTML.
+const SEV_RANK={critical:4,high:3,medium:2,low:1};
+const sevCls=s=>{const t=(s||"").toLowerCase(); return t&&SEV_RANK[t]?"sev-"+t:"sev-low";};
+function mk(tag,cls,text){const n=document.createElement(tag); if(cls)n.className=cls;
+  if(text!=null)n.textContent=text; return n;}
+function renderAdvisories(findings,report){
+  const host=el("advisories"); host.innerHTML="";
+  const advs=(findings||[]).filter(f=>f.vuln==="vulnerable_dependency"&&f.osv).map(f=>f.osv);
+  if(!report && advs.length===0) return;                 // check never ran -> quiet
+  const card=mk("div","card");
+  const head=mk("div"); head.style.cssText="display:flex;align-items:baseline;gap:12px";
+  head.appendChild(mk("h2",null,"Dependency advisories"));
+  const groups=new Map();
+  for(const a of advs){const key=a.ecosystem+":"+a.package+"@"+a.version;
+    let g=groups.get(key); if(!g){g={pkg:a.package,version:a.version,ecosystem:a.ecosystem,
+      dev:a.dev,reachable:a.reachable,advs:[],worst:0}; groups.set(key,g);}
+    g.advs.push(a); g.worst=Math.max(g.worst,SEV_RANK[(a.severity||"").toLowerCase()]||0);
+    if(a.reachable===true) g.reachable=true;}
+  const gs=[...groups.values()];
+  gs.forEach(g=>g.advs.sort((x,y)=>(SEV_RANK[(y.severity||"").toLowerCase()]||0)-(SEV_RANK[(x.severity||"").toLowerCase()]||0)));
+  gs.sort((x,y)=>y.worst-x.worst||x.pkg.localeCompare(y.pkg));
+  if(advs.length){const withFix=advs.filter(a=>a.fixed&&a.fixed.length).length;
+    const tag=mk("span","pcount",advs.length+(advs.length===1?" advisory · ":" advisories · ")+
+      gs.length+(gs.length===1?" package · ":" packages · ")+withFix+" with a fix");
+    head.appendChild(tag);}
+  card.appendChild(head);
+  const noDeps=!!report&&!report.error&&(report.dependencies||0)===0;
+  if(report&&report.error){
+    card.appendChild(mk("div","empty","The known-CVE lookup failed ("+report.error+
+      "). No advisory data in this scan — not the same as “no advisories”."));
+  }else if(noDeps){
+    card.appendChild(mk("div","empty","No dependency lockfiles with pinned versions were found, "+
+      "so no known-CVE check could run — this is not an all-clear."));
+  }else if(advs.length===0){
+    card.appendChild(mk("div","empty","No known advisories for the pinned dependencies"+
+      (typeof report.dependencies==="number"?" ("+report.dependencies+" checked across "+
+        report.lockfiles.length+" lockfile"+(report.lockfiles.length===1?"":"s")+").":".")));
+  }else{
+    const hint=mk("p","hint"); hint.appendChild(document.createTextNode(
+      "Published advisories (OSV.dev) affecting versions pinned in this project’s lockfiles, grouped by package. "));
+    hint.appendChild(mk("b","k-fix","Fixed in")); hint.appendChild(document.createTextNode(
+      " shows the version to upgrade to."+(report&&report.truncated?
+        " The dependency list was large and was truncated, so some packages were not checked.":"")));
+    card.appendChild(hint);
+    gs.forEach(g=>{
+      const grp=mk("div","adv-group"); const pk=mk("div","adv-pkg");
+      pk.appendChild(mk("code","adv-name",g.pkg+"@"+g.version));
+      pk.appendChild(mk("span","dchip",g.ecosystem));
+      if(g.dev) pk.appendChild(mk("span","dchip","dev"));
+      const rl=g.reachable===true?["imported by the code","reach-yes"]:
+        g.reachable===false?["not seen imported","reach-no"]:["reachability not analyzed","reach-na"];
+      pk.appendChild(mk("span","dchip "+rl[1],rl[0])); grp.appendChild(pk);
+      const ul=mk("ul","adv-list");
+      g.advs.forEach(a=>{const li=mk("li","adv-row");
+        li.appendChild(mk("span","sev "+sevCls(a.severity),(a.severity||"unknown").toUpperCase()));
+        const link=mk("a","adv-id",a.id); link.href="https://osv.dev/vulnerability/"+encodeURIComponent(a.id);
+        link.target="_blank"; link.rel="noopener noreferrer"; li.appendChild(link);
+        if(a.cve&&a.cve!==a.id) li.appendChild(mk("span","adv-cve",a.cve));
+        li.appendChild(mk("span","spacer"));
+        const fx=a.fixed&&a.fixed.length; li.appendChild(mk("span","adv-fix "+(fx?"has-fix":"no-fix"),
+          fx?"Fixed in "+a.fixed.join(", "):"No fix published")); ul.appendChild(li);});
+      grp.appendChild(ul); card.appendChild(grp);});
+  }
+  host.appendChild(card);
+}
+
+// ---- AI-risk profile panel (parity with the --ai-profile lens). The server
+// computes the tiers from the authoritative Python catalog and sends them in the
+// scan result; this only renders them (stays quiet when nothing was tracked).
+function renderAiRisk(profile){
+  const host=el("airisk"); host.innerHTML="";
+  if(!profile||!profile.present||!(profile.tiers||[]).length) return;
+  const card=mk("div","card");
+  const head=mk("div"); head.style.cssText="display:flex;align-items:baseline;gap:12px";
+  head.appendChild(mk("h2",null,"AI-risk profile"));
+  head.appendChild(mk("span","pcount",profile.total+(profile.total===1?" finding":" findings")+" in tracked classes"));
+  card.appendChild(head);
+  card.appendChild(mk("p","hint","Patterns commonly introduced by AI coding assistants. "+
+    "SBVF cannot know who wrote any line — a finding here is not evidence the code was "+
+    "AI-written, and no percentages are implied."));
+  const sevSum=bs=>["critical","high","medium","low"].filter(s=>bs[s]).map(s=>bs[s]+" "+s).join(", ");
+  const confSum=bc=>["proven","likely","possible"].filter(c=>bc[c]).map(c=>bc[c]+" "+c).join(" · ");
+  (profile.tiers||[]).forEach(t=>{
+    const tier=mk("div","airisk-tier"); const th=mk("div","airisk-tier-head");
+    th.appendChild(mk("h3",null,t.label)); if(t.total) th.appendChild(mk("span","dchip",String(t.total)));
+    tier.appendChild(th); tier.appendChild(mk("p","airisk-note",t.note));
+    const ul=mk("ul","airisk-list");
+    (t.classes||[]).forEach(c=>{const li=mk("li","airisk-row");
+      const rh=mk("div","airisk-row-head"); rh.appendChild(mk("span","airisk-title",c.title||c.vuln));
+      if(c.cwe) rh.appendChild(mk("span","dchip",c.cwe)); rh.appendChild(mk("span","spacer"));
+      const bs=c.by_severity||{}; const worst=["critical","high","medium","low"].find(s=>bs[s])||"low";
+      rh.appendChild(mk("span","sev "+sevCls(worst),String(c.count))); li.appendChild(rh);
+      const meta=mk("div","airisk-meta",sevSum(bs));
+      const cs=confSum(c.by_confidence||{}); if(cs){meta.appendChild(mk("span","dim"," · "+cs));}
+      li.appendChild(meta); li.appendChild(mk("p","airisk-why",c.why)); ul.appendChild(li);});
+    tier.appendChild(ul); card.appendChild(tier);});
+  host.appendChild(card);
+}
 
 /* ---------------- PDF report (browser print → Save as PDF) ---------------- */
 el("pdf").onclick=()=>{ if(lastScan) exportPDF(lastScan); };
