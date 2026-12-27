@@ -925,7 +925,7 @@ class UIHandler(BaseHTTPRequestHandler):
 
             # Optional dependency-hallucination check (opt-in network, off by
             # default). Mirrors scan_code's --slopsquat: declared dependency names
-            # are checked against PyPI/npm; nonexistent names (hallucinated_dependency)
+            # are checked against PyPI/npm/Packagist; nonexistent names (hallucinated_dependency)
             # and typo-squat lookalikes (suspicious_dependency) are folded into the
             # finding set and counts re-derived. These populate the AI-risk panel's
             # AI-specific tier. A failure never loses the static result.
@@ -933,8 +933,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 from sbvf.sast.slopsquat import scan_declared
                 from sbvf.sast.engine import counts_of_dicts
                 self._sse("scan_step", {"kind": "slopsquat", "text":
-                          "Checking declared dependency names against PyPI / npm "
-                          "(network) ...", "data": {}})
+                          "Checking declared dependency names against PyPI / npm / "
+                          "Packagist (network) ...", "data": {}})
                 try:
                     slop_findings, slop_report = scan_declared(target, on_step=on_step)
                 except Exception as exc:

@@ -3,8 +3,8 @@
 AI coding assistants routinely invent plausible-looking package names, and
 attackers register those names to catch the hallucination (and ordinary typos) —
 "slopsquatting". This module reads a project's **declared** dependency manifests
-(``package.json``, ``requirements*.txt``) and checks each public package name
-against its registry:
+(``package.json``, ``requirements*.txt``, ``composer.json``) and checks each public
+package name against its registry (npm, PyPI, Packagist):
 
 * ``hallucinated_dependency`` (CWE-1357, high): the exact name returns **404** on
   the public registry — it does not exist, so the manifest points at an open
@@ -21,10 +21,11 @@ Design constraints (deliberate):
   name (``yaml`` -> PyPI ``PyYAML``), and importing would leak internal module
   names off the machine.
 * **Only public coordinates leave the host**: the bare, normalized package name is
-  sent to ``pypi.org`` / ``registry.npmjs.org`` and nothing else. Scoped npm names
-  (``@scope/pkg``), VCS/URL/file/workspace specs, and any ``requirements`` file
-  that configures a non-public index (``--index-url`` / ``--extra-index-url``) are
-  **skipped, never queried**.
+  sent to ``pypi.org`` / ``registry.npmjs.org`` / ``repo.packagist.org`` and nothing
+  else. Scoped npm names (``@scope/pkg``), VCS/URL/file/workspace specs, any
+  ``requirements`` file that configures a non-public index (``--index-url`` /
+  ``--extra-index-url``), and any ``composer.json`` that configures a custom
+  ``repositories`` source are **skipped, never queried**.
 * A name already present in a committed **lockfile** resolved at install time, so
   it exists — those are skipped (not re-queried).
 
@@ -41,15 +42,21 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from .model import Step
-from .osv import iter_lockfiles, parse_package_lock, parse_poetry_lock
+from .osv import (iter_lockfiles, parse_composer_lock, parse_package_lock,
+                  parse_poetry_lock)
 from .supply_chain import _find_line, iter_manifests
 
 PYPI_BASE = "https://pypi.org"
 NPM_BASE = "https://registry.npmjs.org"
+PACKAGIST_BASE = "https://repo.packagist.org"
 _PUBLIC_PYPI = ("pypi.org", "pythonhosted.org")
 _PUBLIC_NPM = "registry.npmjs.org"
+# Exact public Packagist hosts — a substring test would pass wpackagist.org etc.
+_PUBLIC_PACKAGIST_HOSTS = frozenset(
+    {"packagist.org", "repo.packagist.org", "www.packagist.org"})
 
 _UA = "sbvf-slopsquat/1.0"          # generic client name; never the operator's identity
 _RECENT_DAYS = 90                   # "recently first published" window for a typosquat
@@ -79,12 +86,17 @@ def normalize_npm(name: str) -> str:
     return name.strip().lower()
 
 
+def normalize_packagist(name: str) -> str:
+    """Packagist names are case-insensitive ``vendor/package``."""
+    return name.strip().lower()
+
+
 # --------------------------------------------------------------------------- #
 # Declared dependency extraction (names only; registry ecosystems only)
 # --------------------------------------------------------------------------- #
 @dataclass
 class Declared:
-    ecosystem: str                 # "PyPI" | "npm"
+    ecosystem: str                 # "PyPI" | "npm" | "Packagist"
     name: str                      # raw declared (or alias-resolved) name
     norm: str                      # normalized name used for queries / comparison
     file: str                      # manifest path, relative to the scanned root
@@ -144,6 +156,84 @@ def extract_package_json(rel: str, raw: str) -> List[Declared]:
     return out
 
 
+_COMPOSER_DEP_KEYS = ("require", "require-dev")
+
+
+def _is_public_packagist_host(url: str) -> bool:
+    """True only for the real public Packagist hosts (exact hostname, not a
+    substring — ``wpackagist.org`` and the like are NOT public Packagist)."""
+    url = (url or "").strip()
+    if not url:
+        return False
+    try:
+        host = urlsplit(url if "://" in url else "https://" + url).hostname or ""
+    except ValueError:
+        return False
+    return host.lower() in _PUBLIC_PACKAGIST_HOSTS
+
+
+def _composer_private(data: dict) -> bool:
+    """True if a composer.json configures any source other than public Packagist,
+    so declared names may be internal and must not be queried. Conservative, like
+    the requirements private-index check: the ONLY repository entry that keeps the
+    ecosystem public is an explicit ``{"type": "composer"}`` pointing at a public
+    Packagist host; anything else (``packagist.org`` disabled, a ``package`` /
+    ``vcs`` / ``git*`` / ``path`` / ``artifact`` repo, a composer repo on another
+    host, or an unexpected shape) skips the whole ecosystem."""
+    repos = data.get("repositories")
+    if isinstance(repos, dict):
+        entries = []
+        for key, val in repos.items():
+            if val is False:                     # {"packagist.org": false}
+                return True
+            entries.append(val)
+    elif isinstance(repos, list):
+        entries = repos
+    else:
+        return False
+    for e in entries:
+        if not isinstance(e, dict):              # unexpected shape -> be safe
+            return True
+        if e.get("packagist.org") is False or e.get("packagist") is False:
+            return True
+        if str(e.get("type", "")).lower() == "composer" \
+                and _is_public_packagist_host(str(e.get("url", ""))):
+            continue                             # the public default, listed
+        return True                              # any other repo -> private
+    return False
+
+
+def extract_composer_json(rel: str, raw: str) -> List[Declared]:
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out: List[Declared] = []
+    seen: set = set()
+    used: set = set()
+    for key in _COMPOSER_DEP_KEYS:
+        deps = data.get(key)
+        if not isinstance(deps, dict):
+            continue
+        for name in deps:
+            # Packagist names are vendor/package; platform reqs (php, ext-*, lib-*)
+            # and the composer-*-api pseudo-packages have no slash -> skip. A
+            # `*-implementation` name is a virtual package (provided, not published)
+            # and 404s on Packagist, so it is skipped, never flagged as missing.
+            if not isinstance(name, str) or "/" not in name \
+                    or normalize_packagist(name).endswith("-implementation"):
+                continue
+            norm = normalize_packagist(name)
+            if not norm or norm in seen:
+                continue
+            seen.add(norm)
+            out.append(Declared("Packagist", name, norm, rel,
+                                _find_line(raw, f'"{name}"', used)))
+    return out
+
+
 def _requirements_private(raw: str) -> bool:
     """True if the file points pip at a non-public index (so names are not public)."""
     for line in raw.splitlines():
@@ -182,14 +272,12 @@ def extract_requirements(rel: str, raw: str) -> List[Declared]:
 
 
 def collect_declared(root: str) -> List[Declared]:
-    """Declared public PyPI/npm dependencies across a project's manifests."""
+    """Declared public PyPI/npm/Packagist dependencies across a project's manifests."""
     root = os.path.abspath(root)
     base = root if os.path.isdir(root) else os.path.dirname(root)
     out: List[Declared] = []
     for path in iter_manifests(root):
         fname = os.path.basename(path)
-        if fname == "composer.json":            # Packagist not handled yet
-            continue
         rel = os.path.relpath(path, base).replace("\\", "/")
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -198,6 +286,8 @@ def collect_declared(root: str) -> List[Declared]:
             continue
         if fname == "package.json":
             out.extend(extract_package_json(rel, raw))
+        elif fname == "composer.json":
+            out.extend(extract_composer_json(rel, raw))
         else:                                   # requirements*.txt
             out.extend(extract_requirements(rel, raw))
     return out
@@ -214,7 +304,7 @@ def resolved_names(root: str) -> set:
     found: set = set()
     for path in iter_lockfiles(root):
         fname = os.path.basename(path)
-        if fname not in ("package-lock.json", "poetry.lock"):
+        if fname not in ("package-lock.json", "poetry.lock", "composer.lock"):
             continue
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -224,6 +314,9 @@ def resolved_names(root: str) -> set:
         if fname == "package-lock.json":
             for d in parse_package_lock(fname, raw):
                 found.add(("npm", normalize_npm(d.name)))
+        elif fname == "composer.lock":
+            for d in parse_composer_lock(fname, raw):
+                found.add(("Packagist", normalize_packagist(d.name)))
         else:
             for d in parse_poetry_lock(fname, raw):
                 found.add(("PyPI", normalize_pypi(d.name)))
@@ -285,6 +378,22 @@ def private_ecosystems(root: str) -> set:
                         private.add("PyPI")
         except OSError:
             pass
+
+    # --- Packagist ---
+    # Composer honours `repositories` from any composer.json in the tree; if ANY
+    # configures a non-Packagist source, declared PHP names may be internal, so the
+    # whole ecosystem is skipped (not just that one file's names).
+    for path in iter_manifests(root):
+        if os.path.basename(path) != "composer.json":
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                data = json.loads(fh.read())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and _composer_private(data):
+            private.add("Packagist")
+            break
     return private
 
 
@@ -297,7 +406,8 @@ _POPULAR: Dict[str, set] = {}
 def _load_popular(ecosystem: str) -> set:
     if ecosystem in _POPULAR:
         return _POPULAR[ecosystem]
-    fname = {"PyPI": "popular_pypi.txt", "npm": "popular_npm.txt"}.get(ecosystem)
+    fname = {"PyPI": "popular_pypi.txt", "npm": "popular_npm.txt",
+             "Packagist": "popular_packagist.txt"}.get(ecosystem)
     names: set = set()
     if fname:
         try:
@@ -398,6 +508,7 @@ def _http_json(url: str, timeout: float) -> Tuple[str, Optional[dict], str]:
 
 def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0,
                     pypi_base: str = PYPI_BASE, npm_base: str = NPM_BASE,
+                    packagist_base: str = PACKAGIST_BASE,
                     ) -> RegistryStatus:
     """Live default fetch. Sends only the bare normalized name to the registry.
 
@@ -421,6 +532,25 @@ def registry_status(ecosystem: str, norm: str, *, timeout: float = 15.0,
         first = None
         if state == "exists" and isinstance(body, dict):
             first = _parse_iso(str((body.get("time") or {}).get("created", "")))
+        return RegistryStatus(state, first, detail)
+    if ecosystem == "Packagist":
+        # Packagist metadata API v2: /p2/<vendor>/<package>.json -> 404 when absent.
+        # first_release is the earliest version `time`, which is the tagged-release
+        # date, not the Packagist registration date (the latter needs a second host,
+        # packagist.org/packages/<name>.json, and a second request per package). A
+        # typosquat forked from a real repo can therefore inherit old tags and evade
+        # the recency filter; the 404 hallucination check does not depend on this.
+        state, body, detail = _http_json(
+            f"{packagist_base.rstrip('/')}/p2/{norm}.json", timeout)
+        first = None
+        if state == "exists" and isinstance(body, dict):
+            times = []
+            for versions in (body.get("packages") or {}).values():
+                for v in versions or []:
+                    dt = _parse_iso(str((v or {}).get("time", "")))
+                    if dt:
+                        times.append(dt)
+            first = min(times) if times else None
         return RegistryStatus(state, first, detail)
     return RegistryStatus("unknown", None, f"unsupported ecosystem {ecosystem}")
 
@@ -481,7 +611,7 @@ def scan_declared(root: str, *,
                     "suspicious": 0, "unknown": 0, "unknown_names": [],
                     "private_ecosystems": sorted(private)}
     if not declared:
-        step("No declared PyPI/npm dependencies found in any manifest.")
+        step("No declared PyPI/npm/Packagist dependencies found in any manifest.")
         return [], report
     if private:
         step(f"Skipping {', '.join(sorted(private))}: project is configured for a "

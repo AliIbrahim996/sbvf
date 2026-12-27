@@ -1,0 +1,54 @@
+# Curated snapshot of popular Packagist (Composer) packages, lowercase vendor/package.
+# Used only as the typosquat-neighbour reference for suspicious_dependency (a declared
+# name one edit from one of these, first published recently, is flagged medium).
+# Not exhaustive; extend as needed. See sbvf/sast/slopsquat.py.
+symfony/console
+symfony/http-foundation
+symfony/http-kernel
+symfony/routing
+symfony/finder
+symfony/process
+symfony/yaml
+symfony/translation
+symfony/event-dispatcher
+symfony/dependency-injection
+symfony/var-dumper
+symfony/polyfill-mbstring
+symfony/cache
+symfony/validator
+symfony/mailer
+laravel/framework
+laravel/sanctum
+laravel/tinker
+laravel/passport
+guzzlehttp/guzzle
+guzzlehttp/psr7
+guzzlehttp/promises
+monolog/monolog
+psr/log
+psr/http-message
+psr/container
+psr/cache
+doctrine/orm
+doctrine/dbal
+doctrine/collections
+doctrine/annotations
+phpunit/phpunit
+phpunit/php-code-coverage
+nikic/php-parser
+twig/twig
+nesbot/carbon
+ramsey/uuid
+vlucas/phpdotenv
+fakerphp/faker
+mockery/mockery
+phpstan/phpstan
+friendsofphp/php-cs-fixer
+league/flysystem
+league/csv
+sebastian/diff
+composer/composer
+predis/predis
+firebase/php-jwt
+spatie/laravel-permission
+fruitcake/laravel-cors
