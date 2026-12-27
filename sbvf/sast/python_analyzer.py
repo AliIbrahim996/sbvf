@@ -51,6 +51,22 @@ _LLM_INSTRUCTION_KW = {"system", "instructions", "prompt"}
 _LLM_PROMPT_KW = {"system", "instructions", "prompt", "input"}
 # message-dict roles that are instruction (not user-data) positions.
 _INSTRUCTION_ROLES = {"system", "developer"}
+# --- LLM05 "improper output handling": the model's OUTPUT is an untrusted source ---
+# Source description used in the LLM05 pass (never says "user input" / "request").
+_LLM_OUTPUT_SOURCE = "untrusted LLM model output"
+# Attribute names on a completion response that are METADATA, not model text, so a
+# chain ending in one is not tainted (e.g. logging `resp.usage.total_tokens` into SQL
+# is not an output-handling bug). Model-text / tool-call fields (content, text,
+# output_text, arguments, ...) are deliberately NOT here, so they stay tainted.
+_LLM_METADATA_FIELDS = frozenset({
+    "usage", "id", "model", "created", "created_at", "role", "type", "object",
+    "index", "stop_reason", "finish_reason", "system_fingerprint", "service_tier",
+    "completion_tokens", "prompt_tokens", "total_tokens", "logprobs"})
+# Sink classes for which an LLM-output->sink flow is reported as LLM05 (the injection
+# sinks this analyzer emits). Access-control / open-redirect / LLM01 / LLM02 excluded.
+_LLM05_SINKS = frozenset({
+    "sqli", "command_injection", "code_injection", "ssti", "xss", "ssrf",
+    "path_traversal"})
 # High-confidence hard-coded secret value shapes (provider key prefixes + PEM).
 # Deliberately narrow: we flag a value that is unmistakably a live credential, not
 # any long string, so a prompt that merely contains base64 data is not a finding.
@@ -267,10 +283,13 @@ class _FuncScope:
     """Taint state for a single function (or the synthetic module scope)."""
 
     def __init__(self, framework: str, func_name: str = "", http_handler: bool = False,
-                 summaries: Optional[dict] = None):
+                 summaries: Optional[dict] = None, llm_source: bool = False):
         self.framework = framework
         self.func_name = func_name
         self.http_handler = http_handler   # method of an http.server RequestHandler
+        # LLM05 pass: the ONLY taint source is an LLM completion result (model output);
+        # request/input/argv/environ are not sources here (see is_source_expr).
+        self.llm_source = llm_source
         self.guarded = False               # handler has an ownership/authz check (IDOR)
         self.tainted = {}   # var name -> human-readable source description
         self.sanitized = {} # var name -> frozenset of classes it is already safe for
@@ -315,8 +334,21 @@ class _FuncScope:
                 return self.origin[sub.id]
         return None
 
+    def _helper_source_label(self) -> str:
+        """What a source-returning helper hands back, in the current pass's terms."""
+        return _LLM_OUTPUT_SOURCE if self.llm_source else "user input"
+
     def is_source_expr(self, node) -> Optional[str]:
         """Return a source description if *node* reads untrusted input directly."""
+        if self.llm_source:
+            # LLM05 pass: the ONLY source is a completion/response create() call, so a
+            # value assigned from it (and any content chain off it) is model output.
+            # Request/input/argv/environ are NOT sources in this pass.
+            if isinstance(node, ast.Await):
+                return self.is_source_expr(node.value)
+            if isinstance(node, ast.Call) and _is_llm_create(_name_of(node.func)):
+                return _LLM_OUTPUT_SOURCE
+            return None
         # input(...) builtin
         if isinstance(node, ast.Call):
             fname = _name_of(node.func)
@@ -425,6 +457,9 @@ class _FuncScope:
         address, e.g. IDOR)."""
         if node is None:
             return None
+        if self.llm_source and isinstance(node, ast.Attribute) \
+                and node.attr in _LLM_METADATA_FIELDS:
+            return None                               # response metadata, not model text
         sc = self.sanitizer_classes(node)
         if sc is not None:
             if vuln is None or vuln in sc:
@@ -432,7 +467,7 @@ class _FuncScope:
             # Sanitized for another class only: taint still flows for *vuln*
             # through the wrapped argument(s) -> fall through to the children.
         if self._returns_source_call(node):           # 4.2: source-returning helper
-            return f"user input (returned by {_name_of(node.func)}())"
+            return f"{self._helper_source_label()} (returned by {_name_of(node.func)}())"
         direct = self.is_source_expr(node)
         if direct:
             return direct
@@ -457,6 +492,9 @@ class _FuncScope:
         treated as clean (returns (None, ...)) so it never taints the target."""
         if node is None:
             return None, frozenset()
+        if self.llm_source and isinstance(node, ast.Attribute) \
+                and node.attr in _LLM_METADATA_FIELDS:
+            return None, frozenset()               # response metadata, not model text
         sc = self.sanitizer_classes(node)
         if sc is not None:
             if INJECTION_CLASSES <= sc:
@@ -466,7 +504,7 @@ class _FuncScope:
                 return None, frozenset()
             return src, inner | sc                 # safe for this class downstream
         if self._returns_source_call(node):           # 4.2: source-returning helper
-            return f"user input (returned by {_name_of(node.func)}())", frozenset()
+            return f"{self._helper_source_label()} (returned by {_name_of(node.func)}())", frozenset()
         direct = self.is_source_expr(node)
         if direct:
             return direct, frozenset()
@@ -510,6 +548,7 @@ class PythonAnalyzer:
         self._on_source = on_source
         self._template_names = _template_class_names(tree)
         self._has_llm_sdk = bool(_LLM_IMPORT.search(source))
+        self._llm_mode = False            # pass 1 (request/input sources)
         findings: List[Finding] = []
 
         # Inter-procedural summaries (improvement 4.2): learn, for every function
@@ -551,7 +590,72 @@ class PythonAnalyzer:
                 self._seed_params(node, scope)
                 self._fixpoint(node.body, scope)
                 self._collect_sinks(node.body, scope, findings)
+
+        # LLM05 (improper output handling): a SECOND pass whose only taint source is
+        # an LLM completion result (model output). It reuses the very same sinks and
+        # sanitizers, so a model-output -> SQL/command/eval/SSTI/HTML/SSRF/path flow is
+        # caught and relabelled; request-tainted flows already reported in pass 1 are
+        # not duplicated. Only runs for files that import a supported LLM SDK.
+        if self._has_llm_sdk:
+            pass1 = list(findings)
+            self._llm_mode = True
+            self._summaries = {}
+            self._build_summaries(tree)               # summaries in LLM-source terms
+            p2: List[Finding] = []
+            mod2 = _FuncScope(self.framework, summaries=self._summaries, llm_source=True)
+            self._seed_module(tree, mod2)
+            self._fixpoint(tree.body, mod2)
+            self._collect_sinks(tree.body, mod2, p2)
+            mod2_secrets = set(mod2.secret_vars)
+            mod2_lists = dict(mod2.list_literals)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    scope = _FuncScope(self.framework, node.name,
+                                       http_handler=id(node) in handler_methods,
+                                       summaries=self._summaries, llm_source=True)
+                    scope.secret_vars |= mod2_secrets
+                    for _n, _lit in mod2_lists.items():
+                        scope.list_literals.setdefault(_n, _lit)
+                    # No _seed_params: a parameter is not model output (inter-procedural
+                    # LLM-output flow is modelled by returns_source summaries instead).
+                    self._fixpoint(node.body, scope)
+                    self._collect_sinks(node.body, scope, p2)
+            findings.extend(self._relabel_llm05(p2, pass1))
+            self._llm_mode = False
         return findings
+
+    def _relabel_llm05(self, pass2: List[Finding], pass1: List[Finding]) -> List[Finding]:
+        """Keep the pass-2 findings whose sink class is an LLM05 injection sink, relabel
+        them to ``llm_improper_output_handling``, and drop any that pass 1 already
+        reported as that same sink class on that same line (a request-tainted flow)."""
+        pass1_sink_lines = {(f.vuln, f.line) for f in pass1}
+        out: List[Finding] = []
+        seen = set()
+        for f in pass2:
+            if f.vuln not in _LLM05_SINKS:
+                continue
+            # Defensive: only relabel a flow that genuinely starts at model output.
+            # (Request/input sources are suppressed in the LLM pass, so this should
+            # always hold; the guard keeps a stray non-LLM source from being
+            # mislabelled as "model output".)
+            if not str(f.source).startswith(_LLM_OUTPUT_SOURCE):
+                continue
+            if (f.vuln, f.line) in pass1_sink_lines:
+                continue                              # already a pass-1 finding here
+            key = (f.line, f.vuln)
+            if key in seen:
+                continue
+            seen.add(key)
+            underlying = f.vuln.replace("_", " ")
+            f.vuln = "llm_improper_output_handling"
+            f.param, f.method = "", "GET"
+            # keep f.source as-is (preserves "(returned by helper())")
+            f.how = ("the model's own output (an LLM response), which the application "
+                     "does not control")
+            f.message = (f"Untrusted model output reaches {f.sink}() "
+                         f"(treated as a {underlying} sink).")
+            out.append(f)
+        return out
 
     # --- inter-procedural summaries (improvement 4.2) -----------------------
 
@@ -588,7 +692,8 @@ class PythonAnalyzer:
         """Analyze *func* with every parameter treated as tainted, and report
         (returns_source, {(param, vuln)}). Uses the current summaries for any
         helper it calls, so the enclosing fixpoint converges."""
-        scope = _FuncScope(self.framework, func.name, summaries=self._summaries)
+        scope = _FuncScope(self.framework, func.name, summaries=self._summaries,
+                           llm_source=self._llm_mode)
         for p in self._param_names(func):
             scope.tainted[p] = f"parameter '{p}'"
             scope.origin[p] = (p, "PARAM")
@@ -962,7 +1067,8 @@ class PythonAnalyzer:
         # OWASP LLM01/LLM02 — only in files that import a supported LLM SDK, and
         # only on a completion/response create() call (so `.create` does not collide
         # with ORM/other create methods). No other sink matches a create() call.
-        if getattr(self, "_has_llm_sdk", False) and _is_llm_create(fname):
+        if getattr(self, "_has_llm_sdk", False) and not scope.llm_source \
+                and _is_llm_create(fname):
             for a in _llm_instruction_args(node, scope):   # LLM01: taint in instructions
                 src = scope.taint_of(a, "llm_prompt_injection")
                 if src and not isinstance(a, ast.Constant):

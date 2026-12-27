@@ -9,6 +9,25 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **OWASP LLM05:2025 — Improper Output Handling** (`llm_improper_output_handling`,
+  CWE-1426), a new default-scan detection for **Python** apps that import `openai` /
+  `anthropic`. A second taint pass treats the model's **output**
+  (`resp.choices[0].message.content`, `resp.content[0].text`, a helper that returns
+  it, `await` forms) as an untrusted source and reuses the existing sinks and
+  sanitizers, so model output flowing into SQL, a shell / `os.system`, `eval` /
+  `exec`, a template (SSTI), rendered HTML, SSRF or a file path is reported — even
+  when the prompt is a constant (no request input). Rated **possible** (model output
+  is not a reproducibly attacker-controlled request parameter; never dynamically
+  confirmed). Response **metadata** (`usage` / `id` / `model` / `finish_reason` /
+  token counts) does not taint; a parameterized query, `int(...)`, an escaping
+  template or a re-prompt stays clean; and a request-tainted flow already reported in
+  pass 1 keeps its native class (e.g. `sqli`) and is not duplicated. Surfaced in
+  SARIF as `external/owasp-llm/llm05`. Single-file and Python-only for now (JS/TS,
+  cross-file flows, LangChain and litellm are a follow-up). No change to the default
+  scan for files that do not import a supported LLM SDK.
+
 ## [1.17.0] - 2026-12-27
 
 ### Added

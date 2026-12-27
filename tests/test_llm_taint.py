@@ -155,10 +155,185 @@ class TestSensitiveInfoInPrompt(unittest.TestCase):
             self.assertNotIn("llm_sensitive_info_in_prompt", _vulns(src), phrase)
 
 
+def _findings(src, pre=PRE):
+    return PythonAnalyzer("python-native").analyze("x.py", pre + src)
+
+
+class TestImproperOutputHandling(unittest.TestCase):
+    """LLM05: the model's OUTPUT reaching a dangerous sink (second pass)."""
+
+    def _sink(self, body):
+        # a constant prompt (no request taint) so only LLM05 could fire
+        return ('def h(cur):\n'
+                '    r = oai.chat.completions.create(model="m",'
+                ' messages=[{"role":"user","content":"hi"}])\n'
+                '    out = r.choices[0].message.content\n'
+                '    ' + body + '\n')
+
+    def test_sql_sink(self):
+        self.assertIn("llm_improper_output_handling", _vulns(self._sink("cur.execute(out)")))
+
+    def test_command_sink(self):
+        self.assertIn("llm_improper_output_handling",
+                      _vulns("import os\n" + self._sink("os.system(out)")))
+
+    def test_eval_sink(self):
+        self.assertIn("llm_improper_output_handling", _vulns(self._sink("eval(out)")))
+
+    def test_ssti_sink(self):
+        src = ('from jinja2 import Template\n' + self._sink("Template(out).render()"))
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_helper_return_is_tracked(self):
+        src = ('def make():\n'
+               '    r = anth.messages.create(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    return r.content[0].text\n'
+               'def h(cur):\n'
+               '    cur.execute(make())\n')
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_await_form(self):
+        src = ('async def h(cur):\n'
+               '    r = await oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_confidence_is_possible(self):
+        fs = [f for f in _findings(self._sink("eval(out)"))
+              if f.vuln == "llm_improper_output_handling"]
+        self.assertTrue(fs)
+        self.assertEqual(fs[0].confidence, "possible")
+
+    # --- must stay clean -----------------------------------------------------
+    def test_metadata_not_tainted(self):
+        src = self._sink('cur.execute("x %s" % r.usage.total_tokens)')
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_model_field_not_tainted(self):
+        src = self._sink('cur.execute("x %s" % r.model)')
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_parameterized_query_clean(self):
+        src = self._sink('cur.execute("INSERT INTO t VALUES (?)", (out,))')
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_int_sanitizer_clean(self):
+        src = "import os\n" + self._sink('os.system("sleep " + str(int(out)))')
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_output_into_next_prompt_clean(self):
+        src = self._sink('oai.chat.completions.create(model="m",'
+                         ' messages=[{"role":"user","content":out}])')
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_no_sdk_import_no_llm05(self):
+        src = ('import os\n'
+               'def h(resp):\n'
+               '    os.system(resp.choices[0].message.content)\n')
+        self.assertEqual(_vulns(src, pre="from flask import request\n"), [])
+
+    # --- other sinks that MUST fire -----------------------------------------
+    def test_xss_markup_sink(self):
+        src = ('from markupsafe import Markup\n' + self._sink("return Markup(out)"))
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_xss_htmlresponse_sink(self):
+        # FastAPI HTMLResponse of raw model output -> fires (twin of the clean
+        # dict/jsonify returns below)
+        src = ('from fastapi.responses import HTMLResponse\n'
+               + self._sink("return HTMLResponse(out)"))
+        self.assertIn("llm_improper_output_handling", _vulns(src, pre=PRE))
+
+    def test_xss_httpresponse_sink(self):
+        # Django HttpResponse of raw model output -> fires (twin of JsonResponse)
+        src = ('from django.http import HttpResponse\n'
+               + self._sink("return HttpResponse(out)"))
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_ssrf_sink(self):
+        src = ('import requests\n' + self._sink("requests.get(out)"))
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_path_traversal_sink(self):
+        src = self._sink("open(out).read()")
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_json_loads_then_sink(self):
+        src = ('import json\n'
+               'def h(cur):\n'
+               '    r = oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    data = json.loads(r.choices[0].message.content)\n'
+               '    cur.execute(data["q"])\n')
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_tool_call_arguments_sink(self):
+        src = ('import os, json\n'
+               'def h():\n'
+               '    r = oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":"hi"}], tools=T)\n'
+               '    for tc in r.choices[0].message.tool_calls:\n'
+               '        args = json.loads(tc.function.arguments)\n'
+               '        os.system(args["cmd"])\n')
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    def test_output_through_local_helper_param(self):
+        # model output passed into a helper whose param reaches a sink (sink_params)
+        src = ('import os\n'
+               'def run(c):\n'
+               '    os.system(c)\n'
+               'def h():\n'
+               '    r = oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":"hi"}])\n'
+               '    run(r.choices[0].message.content)\n')
+        self.assertIn("llm_improper_output_handling", _vulns(src))
+
+    # --- web responses that MUST stay clean (returning output is not a sink) --
+    def test_flask_jsonify_clean(self):
+        src = ('from flask import jsonify\n' + self._sink("return jsonify({'reply': out})"))
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_fastapi_dict_return_clean(self):
+        src = self._sink("return {'reply': out}")
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_bare_return_out_clean(self):
+        src = self._sink("return out")
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_django_jsonresponse_clean(self):
+        src = ('from django.http import JsonResponse\n'
+               + self._sink("return JsonResponse({'reply': out})"))
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_streaming_response_clean(self):
+        src = ('from starlette.responses import StreamingResponse\n'
+               + self._sink("return StreamingResponse(out)"))
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    def test_html_escape_clean(self):
+        src = ('import html\n' + self._sink("return '<p>' + html.escape(out) + '</p>'"))
+        self.assertNotIn("llm_improper_output_handling", _vulns(src))
+
+    # --- request-tainted flow unchanged, not duplicated ----------------------
+    def test_request_flow_stays_sqli_only(self):
+        src = ('def h(cur):\n'
+               '    q = request.args.get("q")\n'
+               '    r = oai.chat.completions.create(model="m",'
+               ' messages=[{"role":"user","content":q}])\n'
+               '    cur.execute(r.choices[0].message.content)\n')
+        vulns = _vulns(src)
+        self.assertIn("sqli", vulns)
+        self.assertNotIn("llm_improper_output_handling", vulns)   # no duplicate on that line
+
+
 class TestLlmVulnInfo(unittest.TestCase):
     def test_classes_registered(self):
         for name, cwe in (("llm_prompt_injection", "CWE-1427"),
-                          ("llm_sensitive_info_in_prompt", "CWE-201")):
+                          ("llm_sensitive_info_in_prompt", "CWE-201"),
+                          ("llm_improper_output_handling", "CWE-1426")):
             info = VULN_INFO[name]
             self.assertEqual(info["cwe"], cwe)
             self.assertEqual(info["severity"], "high")
