@@ -9,6 +9,18 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Dependency advisories + AI-risk profile panels on the legacy `ui/index.html`
+  dashboard**, bringing it to parity with the `frontend/` dashboard. The checkout
+  page's SAST view gains OSV / slopsquat / Maven (resolve, transitive) scan toggles
+  (with the same implication logic as the Next.js page), a **Dependency advisories**
+  panel (grouped by package, worst-severity-first, GHSA/CVE links, "Fixed in" and
+  reachability chips, built safely from untrusted OSV text), and an **AI-risk
+  profile** panel. The AI-risk tiers are computed server-side from the authoritative
+  Python catalog (`ai_risk_profile`) and sent with the scan result, so the legacy
+  page can never drift from `scan_code --ai-profile`. No change to the default scan.
+
 ## [1.15.0] - 2026-12-27
 
 ### Added

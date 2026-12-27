@@ -974,6 +974,16 @@ class UIHandler(BaseHTTPRequestHandler):
                               f"Live confirmation failed (static results kept): {exc}",
                               "data": {}})
 
+            # AI-risk profile lens (pure reporting over the final findings) so the
+            # dashboard shows the same tiers as `scan_code --ai-profile`. Computed
+            # here, server-side, from the authoritative Python catalog — no finding
+            # is added or mutated, and a failure never breaks the scan.
+            try:
+                from sbvf.sast.ai_risk import ai_risk_profile
+                result["ai_risk"] = ai_risk_profile(result)
+            except Exception:
+                pass
+
             # Persist the scan (best-effort; a DB failure must not break the stream).
             try:
                 scan_type = ("repo" if (custom and is_repo_url(custom))
