@@ -46,6 +46,33 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  mcp:
+    # Model Context Protocol endpoint: lets an MCP client (Claude Code, Claude
+    # Desktop, Cursor, the MCP Inspector) scan code through Provenra over HTTP.
+    #   docker compose up mcp            -> http://127.0.0.1:8765/
+    # Reuses the same image as the backend; runs stand-alone (no DB needed).
+    #
+    # To scan YOUR project, point PROVENRA_WORKSPACE_HOST at its absolute path on
+    # this machine and it is mounted read-only at /workspace; paths you send are
+    # translated into the mount and confined to it. Example:
+    #   PROVENRA_WORKSPACE_HOST=/home/me/myapp docker compose up mcp
+    build: .
+    image: sbvf:latest
+    command: ["python", "-m", "sbvf.mcp_server", "--http", "--host", "0.0.0.0", "--port", "8765"]
+    ports:
+      # Loopback only — the server is unauthenticated, keep it off the network.
+      - "127.0.0.1:8765:8765"
+    environment:
+      PROVENRA_WORKSPACE: "/workspace"
+      PROVENRA_WORKSPACE_HOST: "${PROVENRA_WORKSPACE_HOST:-}"
+      # The container listens on 0.0.0.0 inside its own namespace but is published
+      # only on loopback above; allow its own Host header through the guard.
+      PROVENRA_MCP_ALLOWED_ORIGINS: "${PROVENRA_MCP_ALLOWED_ORIGINS:-}"
+    volumes:
+      # Your project, read-only. Defaults to the current directory if unset.
+      - "${PROVENRA_WORKSPACE_HOST:-.}:/workspace:ro"
+    restart: unless-stopped
+
   db:
     image: postgres:16-alpine
     environment:

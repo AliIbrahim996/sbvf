@@ -58,6 +58,7 @@ sbvf-scan = "sbvf.scan_code:main"
 sbvf-scan-repo = "sbvf.scan_repo:main"
 sbvf-apiscan = "sbvf.apiscan:main"
 sbvf-review = "sbvf.review_bot:main"
+sbvf-mcp = "sbvf.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/AliIbrahim996/sbvf"

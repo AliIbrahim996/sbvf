@@ -1,0 +1,20 @@
+{
+  "name": "provenra",
+  "owner": {
+    "name": "Ali Ibrahim",
+    "url": "https://github.com/AliIbrahim996"
+  },
+  "metadata": {
+    "description": "Provenra — the SBVF search-based vulnerability scanner as a Claude Code plugin.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "provenra",
+      "source": "./",
+      "description": "Scan code for vulnerabilities (taint-traced injection, XSS, SSRF, path traversal, insecure deserialization, LLM prompt injection), check dependencies for known CVEs and slopsquatted packages, and get an exploitability-first verdict. Ships a scan skill (provenra:scan) and an MCP server. Requires Python 3.12+.",
+      "category": "security",
+      "keywords": ["security", "sast", "vulnerability", "appsec", "owasp"]
+    }
+  ]
+}

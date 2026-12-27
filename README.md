@@ -971,10 +971,56 @@ streaming route handler (so Server-Sent Events are forwarded live); point it at 
 different backend with `SBVF_API_ORIGIN`. The original single-file dashboard at
 `http://127.0.0.1:8080` remains available and needs no build step.
 
+## Use it from Claude (MCP server & plugin)
+
+Provenra ships an **MCP server** so an MCP client (Claude Code, Claude Desktop,
+Cursor, the MCP Inspector) can scan code on request, and a **Claude Code plugin**
+that bundles the server plus a `provenra:scan` skill. The server is hand-rolled
+JSON-RPC with **no third-party dependencies** (the core stays standard-library only),
+and speaks the 2025 MCP protocol line (`initialize` → `tools/list` → `tools/call`).
+
+Three tools: `scan_path` (a file or folder on disk), `scan_snippet` (a pasted
+fragment, no mount needed) and `check_dependencies` (known-CVE + slopsquat lookup,
+opt-in network). Findings are **static** — `likely` (a traced taint flow) or
+`possible` (a pattern match), never "confirmed"; only the dynamic replay path proves
+exploitability.
+
+### As a Claude Code plugin
+
+```bash
+# add this repo as a marketplace, then install the plugin
+/plugin marketplace add AliIbrahim996/sbvf
+/plugin install provenra@provenra
+```
+
+The plugin registers the MCP server (`python -m sbvf.mcp_server`) and the
+`provenra:scan` skill. It needs **Python 3.12+** with `sbvf` importable
+(`pipx install sbvf`), or use the Docker route below, which needs no local Python.
+
+### Over HTTP with Docker (no local Python)
+
+```bash
+# serve the MCP endpoint on http://127.0.0.1:8765, with your project mounted read-only
+PROVENRA_WORKSPACE_HOST="/abs/path/to/your/project" docker compose up mcp
+```
+
+Then add it to Claude Code as an HTTP MCP server at `http://127.0.0.1:8765/`. Paths
+you send are translated into the mounted `/workspace` and confined to it. The server
+binds to loopback and validates `Origin`/`Host` against DNS-rebinding; it is
+unauthenticated, so keep it on localhost.
+
+### Standalone
+
+```bash
+python -m sbvf.mcp_server          # stdio (for a local client / the plugin)
+python -m sbvf.mcp_server --http   # HTTP on 127.0.0.1:8765
+```
+
 ## Docker
 
 ```bash
 docker compose up sbvf                 # dashboard at http://localhost:8080
+docker compose up mcp                  # MCP endpoint at http://127.0.0.1:8765
 docker compose --profile labs up       # also starts DVWA at http://localhost:8081
 ```
 
