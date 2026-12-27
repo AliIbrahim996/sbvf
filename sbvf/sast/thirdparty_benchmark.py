@@ -45,7 +45,7 @@ TARGETS: List[Dict] = [
     {
         "name": "dvna",
         "repo_url": "https://github.com/appsecco/dvna",
-        "ref": None,                       # resolved HEAD sha is recorded per run
+        "ref": "9ba473add536f66ac9007966acb2a775dd31277a",   # pinned for reproducibility
         "about": "Damn Vulnerable NodeJS Application (Express + EJS)",
         # DVNA's documented OWASP-mapped flaws that SBVF's static classes cover.
         "expected": [
@@ -59,7 +59,7 @@ TARGETS: List[Dict] = [
     {
         "name": "dsvw",
         "repo_url": "https://github.com/stamparm/DSVW",
-        "ref": None,
+        "ref": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908",   # pinned for reproducibility
         "about": "Damn Small Vulnerable Web (single-file Python app)",
         "expected": [
             {"vuln": "sqli"},

@@ -2744,10 +2744,10 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         names = {t["name"] for t in TARGETS}
         self.assertIn("dvwa", names)
         self.assertIn("juiceshop", names)
-        # both are pinned for a reproducible snapshot
-        for n in ("dvwa", "juiceshop"):
-            t = next(t for t in TARGETS if t["name"] == n)
-            self.assertTrue(t["ref"], f"{n} should pin a ref")
+        # every target pins a full-SHA ref for a reproducible snapshot
+        for t in TARGETS:
+            self.assertTrue(t["ref"], f"{t['name']} should pin a ref")
+            self.assertEqual(len(t["ref"]), 40, f"{t['name']} ref should be a full SHA")
 
     def test_targets_use_known_classes(self):
         # every expected class must be a real model vulnerability class
