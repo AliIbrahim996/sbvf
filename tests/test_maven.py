@@ -324,9 +324,25 @@ class TestTransitiveBasic(_TransitiveBase):
         self.assertEqual(got["org.l:lib"].version, "2.0.0")   # root BOM wins
         self.assertEqual(fetched[("org.l", "lib")], "2.0.0")  # traversed the pinned POM
 
-    def test_unpinned_transitive_is_counted_not_guessed(self):
-        # lib is reachable with a literal version in starter's POM, but NOT pinned by
-        # the root BOM -> not emitted (mediation not relied on), counted unresolved.
+    def test_versionless_transitive_without_version_is_unresolved(self):
+        # lib is reachable but NO version is determinable anywhere (not root-pinned,
+        # not declared, not in the starter's own management): counted unresolved.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("org.s", "starter", "5.0.0")],
+            deps=[("org.s", "starter", "")]))
+        starter = _pom("org.s", "starter", "5.0.0", deps=[("org.l", "lib", "")])
+        deps, report = self._resolve({
+            ("org.s", "starter", "5.0.0"): starter})
+        self.assertNotIn("org.l:lib", self._names(deps))
+        self.assertGreaterEqual(report["unresolved"], 1)
+        self.assertTrue(report["truncated"])
+
+
+class TestTransitiveMediation(_TransitiveBase):
+    def test_unpinned_literal_transitive_is_mediated(self):
+        # lib has a literal version in the starter's POM, not root-pinned: with
+        # mediation it is now emitted (nearest-wins) and counted as mediated.
         self._write("pom.xml", _pom(
             "com.ex", "app", "1.0",
             managed=[("org.s", "starter", "5.0.0")],
@@ -335,7 +351,129 @@ class TestTransitiveBasic(_TransitiveBase):
         deps, report = self._resolve({
             ("org.s", "starter", "5.0.0"): starter,
             ("org.l", "lib", "1.2.3"): _pom("org.l", "lib", "1.2.3")})
-        self.assertNotIn("org.l:lib", self._names(deps))
+        got = self._names(deps)
+        self.assertEqual(got["org.l:lib"].version, "1.2.3")
+        self.assertEqual(report["mediated"], 1)
+        self.assertEqual(report["pinned"], 0)
+
+    def test_nearest_wins_maven_example(self):
+        # Maven's documented example: A->B->C->D 2.0 (depth 4) and A->E->D 1.0
+        # (depth 3). D 1.0 is nearer, so 1.0 wins. (None root-pinned.)
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "b", "1"), ("g", "e", "1")],   # only direct deps pinned
+            deps=[("g", "b", ""), ("g", "e", "")]))
+        b = _pom("g", "b", "1", deps=[("g", "c", "1")])
+        c = _pom("g", "c", "1", deps=[("g", "d", "2.0")])
+        e = _pom("g", "e", "1", deps=[("g", "d", "1.0")])
+        deps, _ = self._resolve({
+            ("g", "b", "1"): b, ("g", "c", "1"): c, ("g", "e", "1"): e,
+            ("g", "d", "2.0"): _pom("g", "d", "2.0"),
+            ("g", "d", "1.0"): _pom("g", "d", "1.0")})
+        self.assertEqual(self._names(deps)["g:d"].version, "1.0")   # nearest wins
+
+    def test_equal_depth_first_declared_wins(self):
+        # b (declared first) -> dup 1.0 ; c -> dup 2.0 ; both depth 2 -> 1.0 wins.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "b", "1"), ("g", "c", "1")],
+            deps=[("g", "b", ""), ("g", "c", "")]))
+        b = _pom("g", "b", "1", deps=[("g", "dup", "1.0")])
+        c = _pom("g", "c", "1", deps=[("g", "dup", "2.0")])
+        deps, _ = self._resolve({
+            ("g", "b", "1"): b, ("g", "c", "1"): c,
+            ("g", "dup", "1.0"): _pom("g", "dup", "1.0"),
+            ("g", "dup", "2.0"): _pom("g", "dup", "2.0")})
+        self.assertEqual(self._names(deps)["g:dup"].version, "1.0")   # first declared
+
+    def test_root_pin_beats_nearer_declaration(self):
+        # root BOM pins lib 9.9.9; a nearer declaration says 1.0 -> pin wins.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "b", "1"), ("g", "lib", "9.9.9")],
+            deps=[("g", "b", "")]))
+        b = _pom("g", "b", "1", deps=[("g", "lib", "1.0")])
+        deps, report = self._resolve({
+            ("g", "b", "1"): b,
+            ("g", "lib", "9.9.9"): _pom("g", "lib", "9.9.9"),
+            ("g", "lib", "1.0"): _pom("g", "lib", "1.0")})
+        self.assertEqual(self._names(deps)["g:lib"].version, "9.9.9")
+        self.assertEqual(report["pinned"], 1)
+
+    def test_pruning_loser_subtree_not_emitted(self):
+        # b@1 (nearest) brings x; a deeper b@2 (under c) brings y. Only b@1's POM is
+        # traversed, so y is never seen.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "b", "1"), ("g", "c", "1")],
+            deps=[("g", "b", ""), ("g", "c", "")]))
+        b1 = _pom("g", "b", "1", deps=[("g", "x", "1.0")])
+        c = _pom("g", "c", "1", deps=[("g", "b", "2")])      # deeper b@2
+        b2 = _pom("g", "b", "2", deps=[("g", "y", "1.0")])
+        deps, _ = self._resolve({
+            ("g", "b", "1"): b1, ("g", "c", "1"): c, ("g", "b", "2"): b2,
+            ("g", "x", "1.0"): _pom("g", "x", "1.0"),
+            ("g", "y", "1.0"): _pom("g", "y", "1.0")})
+        got = self._names(deps)
+        self.assertIn("g:x", got)                 # from the winning b@1
+        self.assertNotIn("g:y", got)              # pruned: b@2 not traversed
+
+    def test_node_own_management_fills_versionless_child(self):
+        # mid declares lib with no version; mid's OWN parent manages lib 4.5.6.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "mid", "1")], deps=[("g", "mid", "")]))
+        mid = _pom("g", "mid", "1", parent=("g", "mid-parent", "1"),
+                   deps=[("g", "lib", "")])
+        midp = _pom("g", "mid-parent", "1", managed=[("g", "lib", "4.5.6")])
+        deps, report = self._resolve({
+            ("g", "mid", "1"): mid, ("g", "mid-parent", "1"): midp,
+            ("g", "lib", "4.5.6"): _pom("g", "lib", "4.5.6")})
+        self.assertEqual(self._names(deps)["g:lib"].version, "4.5.6")
+        self.assertEqual(report["mediated"], 1)
+
+    def test_mediated_trusted_only_up_to_truncation_depth(self):
+        # A depth-2 fetch failure (bad -> ghost, ghost POM absent) sets d_min = 2.
+        # A mediated winner AT depth 2 (m2lib, via good) is kept; one at depth 3
+        # (m3lib, via good -> chain) is dropped, since an unresolved sibling subtree
+        # could have declared it nearer.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "good", "1"), ("g", "bad", "1"), ("g", "chain", "1")],
+            deps=[("g", "good", ""), ("g", "bad", "")]))
+        good = _pom("g", "good", "1",
+                    deps=[("g", "m2lib", "1.0"), ("g", "chain", "")])
+        chain = _pom("g", "chain", "1", deps=[("g", "m3lib", "1.0")])
+        bad = _pom("g", "bad", "1", deps=[("g", "ghost", "1.0")])   # ghost POM absent
+        deps, report = self._resolve({
+            ("g", "good", "1"): good, ("g", "chain", "1"): chain, ("g", "bad", "1"): bad,
+            ("g", "m2lib", "1.0"): _pom("g", "m2lib", "1.0"),
+            ("g", "m3lib", "1.0"): _pom("g", "m3lib", "1.0")})
+        got = self._names(deps)
+        self.assertTrue(report["truncated"])
+        self.assertIn("g:m2lib", got)             # depth 2 <= d_min(2): kept
+        self.assertEqual(got["g:m2lib"].version, "1.0")
+        self.assertNotIn("g:m3lib", got)          # depth 3 > d_min(2): dropped
+        self.assertIn("g:chain", got)             # depth 2, root-pinned: kept
+
+    def test_cross_scope_version_conflict_is_not_guessed(self):
+        # test path (declared first) -> lib 1.0 at depth 2; compile path -> mid ->
+        # lib 2.0 at depth 3. lib is production-reachable but the nearest (winning)
+        # occurrence is on a test path AND versions conflict -> ambiguous -> not
+        # emitted (counted unresolved), never guessed.
+        self._write("pom.xml", _pom(
+            "com.ex", "app", "1.0",
+            managed=[("g", "t", "1"), ("g", "c", "1"), ("g", "mid", "1")],
+            deps=[{"group": "g", "artifact": "t", "scope": "test"},
+                  ("g", "c", "")]))
+        t = _pom("g", "t", "1", deps=[("g", "lib", "1.0")])
+        c = _pom("g", "c", "1", deps=[("g", "mid", "")])
+        mid = _pom("g", "mid", "1", deps=[("g", "lib", "2.0")])
+        deps, report = self._resolve({
+            ("g", "t", "1"): t, ("g", "c", "1"): c, ("g", "mid", "1"): mid,
+            ("g", "lib", "1.0"): _pom("g", "lib", "1.0"),
+            ("g", "lib", "2.0"): _pom("g", "lib", "2.0")})
+        self.assertNotIn("g:lib", self._names(deps))     # ambiguous -> not guessed
         self.assertGreaterEqual(report["unresolved"], 1)
 
     def test_literal_direct_dep_not_re_emitted_as_transitive(self):

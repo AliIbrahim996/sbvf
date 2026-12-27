@@ -9,6 +9,28 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Nearest-wins mediation for Maven transitive dependencies** (`--maven-transitive`):
+  transitive dependencies whose version is **not** pinned by the root BOM are now
+  resolved by Maven's dependency mediation (nearest definition wins; first-declared
+  breaks ties), so plain-library projects with no BOM get transitive coverage too — not
+  only Spring-Boot-BOM projects. Version selection uses a single scope-agnostic
+  breadth-first pass (first visit = nearest; only the winner's POM is traversed, matching
+  Maven's pruning), and a node's own effective `dependencyManagement` now fills in the
+  versions of its version-less children. A mediated version is trusted only when it can't
+  have been beaten by an unresolved part of the tree (its depth must not exceed the
+  shallowest truncation depth) and never in the ambiguous cross-scope version-conflict
+  case (Maven's docs leave it unspecified); such versions are counted unresolved, never
+  guessed — the "never mis-version into a false CVE" guarantee is preserved. `dev`/`via`
+  are computed from production reachability over the traversed edges, so an artifact
+  reachable from any production path is attributed to a production dependency even when
+  its nearest occurrence is on a test path. `report['maven']` now reports `pinned` and
+  `mediated` counts separately. Verified on a BOM-less graph (httpclient + commons-text):
+  the mediated httpcore / commons-codec / commons-logging / commons-lang3 versions match
+  the published POMs exactly; `spring-petclinic` output is unchanged (100 transitives,
+  all root-pinned). New offline mediation tests in `tests/test_maven.py`.
+
 ## [1.11.0] - 2026-12-27
 
 ### Added

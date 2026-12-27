@@ -22,15 +22,17 @@ Scope and stance:
 Transitive stance (conservative by design):
 
 * The tree walk discovers which transitive artifacts are **reachable** (applying
-  Maven scope propagation, ``<optional>`` suppression and ``<exclusions>``), but a
-  transitive artifact is **emitted only when its version is pinned by the effective
-  root ``dependencyManagement``** (including imported BOMs). That version is exact
-  no matter the tree shape, so an incomplete tree can only under-report, never
-  mis-version. This covers the whole Spring-Boot-BOM case; a transitive whose
-  version is not root-pinned (e.g. a plain library with no BOM) is counted
-  unresolved rather than guessed, and ``report['truncated']`` is set if any POM
-  fetch failed or a budget/depth cap was hit. Version *mediation* (nearest-wins
-  among competing non-managed transitives) is intentionally not relied on.
+  Maven scope propagation, ``<optional>`` suppression and ``<exclusions>``) and picks
+  each one's version in two tiers. **Root-pinned**: the version comes from the
+  effective root ``dependencyManagement`` (incl. imported BOMs) — exact no matter the
+  tree shape, so always trusted (the whole Spring-Boot-BOM case). **Mediated**: not
+  root-pinned, the version is chosen by Maven's *nearest-wins* mediation (first
+  declaration at equal depth) so plain-library projects with no BOM are covered too —
+  but a mediated version is trusted only when it can't have been beaten by a part of
+  the tree we couldn't resolve (its depth must not exceed the shallowest truncation
+  depth) and never in the ambiguous cross-scope version-conflict case; otherwise it is
+  counted unresolved, never guessed. ``report['truncated']`` is set whenever the tree
+  could not be fully walked, and the walk only ever under-reports.
 
 Maven semantics encoded here (verified against Maven's *Introduction to the
 Dependency Mechanism* and the POM reference, not from memory):
@@ -462,94 +464,166 @@ def _effective_deps(model: PomModel, get_pom) -> List[_DepDecl]:
     return out
 
 
+def _litver(v: Optional[str]) -> str:
+    """A version string if it is a usable literal (not empty, ``${...}`` or a range),
+    else ``""``."""
+    if v and "${" not in v and not v.startswith(_RANGE_START):
+        return v
+    return ""
+
+
 def _walk_transitive(rel: str, raw: str, model: PomModel,
-                     root_mm: Dict[Tuple[str, str], str], get_pom,
+                     root_mm: Dict[Tuple[str, str], str], get_pom, budget: "_Budget",
                      local_groups: Tuple[str, ...], direct_names: set,
                      dep_lines: Dict[Tuple[str, str], int],
                      out: List[Dep], out_names: set, report: dict) -> None:
-    """Breadth-first walk of *model*'s dependency tree. Emits a :class:`Dep` for each
-    reachable TRANSITIVE artifact whose version is pinned by the effective root
-    dependencyManagement (``root_mm``) — exact regardless of tree shape — attributed
-    to the direct dependency that pulls it in. Versions not root-pinned are counted
-    unresolved, never guessed; anything that leaves the tree only partly walked (a
-    failed fetch, a node whose version can't be determined, a depth/budget cap) sets
-    ``report['truncated']`` and only ever under-reports.
+    """Walk *model*'s dependency tree and emit a :class:`Dep` for each reachable
+    TRANSITIVE artifact, attributed (``via``) to the direct dependency that pulls it in.
 
-    Production (compile/runtime) seeds are walked to completion BEFORE test/provided
-    seeds, sharing one ``visited`` set: an artifact reachable from any production path
-    is emitted as production (``dev=False``) and attributed to a production direct
-    dependency, even if a test path reaches it at a shallower depth. Emitted versions
-    come only from ``root_mm``, so this ordering never changes any version — only
-    ``dev``, ``via`` and the reported line."""
-    def pin(g: str, a: str) -> Optional[str]:
-        v = root_mm.get((g, a))
-        if v and "${" not in v and not v.startswith(_RANGE_START):
-            return v
-        return None
+    Versions follow Maven's rules in two tiers:
 
-    def seed(scopes) -> deque:
-        q = deque()
-        for d in _effective_deps(model, get_pom):
-            if d.optional or (d.scope or "compile") not in scopes:
-                continue
-            line = dep_lines.get((d.group, d.artifact), 1)
-            fetch_ver = pin(d.group, d.artifact) or (
-                d.version if d.version and "${" not in d.version
-                and not d.version.startswith(_RANGE_START) else None)
-            q.append((d.group, d.artifact, fetch_ver, d.scope or "compile", 1,
-                      frozenset(d.exclusions), f"{d.group}:{d.artifact}", line))
-        return q
+    * **Root-pinned** — the version is pinned by the effective root
+      ``dependencyManagement`` (incl. imported BOMs). Exact regardless of tree shape,
+      so always trusted.
+    * **Mediated** — not root-pinned: the version is chosen by *nearest-wins*
+      (first declaration at equal depth), Maven's dependency mediation. A single
+      scope-agnostic breadth-first pass makes the first visit of an artifact its
+      nearest occurrence, and only the winner's POM is traversed (Maven's pruning).
+      A mediated version is emitted only when it can't have been beaten by a part of
+      the tree we couldn't resolve — its depth must not exceed the shallowest
+      truncation depth ``d_min`` — and never when a cross-scope version conflict makes
+      the production-classpath version genuinely ambiguous (Maven's docs don't pin that
+      case down); such a version is counted unresolved, never guessed.
 
-    visited: set = set()                     # (g,a): nearest wins within a phase
+    ``dev`` and ``via`` come from a separate labeling pass over the edges actually
+    traversed: an artifact reachable from any production (compile/runtime) direct
+    dependency is ``dev=False`` and attributed to a production dependency, even if its
+    nearest occurrence was on a test path. ``report['truncated']`` is set whenever the
+    tree could not be fully walked, and the walk only ever under-reports."""
+    def pin(g: str, a: str) -> str:
+        return _litver(root_mm.get((g, a)))
 
-    def drain(queue: deque) -> None:
-        while queue:
-            g, a, fetch_ver, scope, depth, excl, via_name, via_line = queue.popleft()
-            if (g, a) in visited:
-                continue
-            visited.add((g, a))
-            # Emit a transitive finding (depth >= 2), root-pinned versions only.
-            if depth >= 2 and f"{g}:{a}" not in direct_names \
-                    and not _is_local(g, local_groups):
-                name = f"{g}:{a}"
-                pv = pin(g, a)
-                if (rel, name) not in out_names:
-                    if pv:
-                        out_names.add((rel, name))
-                        out.append(Dep("Maven", name, pv, rel, via_line,
-                                       scope in ("test", "provided"), via=via_name))
-                        report["transitive"] += 1
-                    else:
-                        report["unresolved"] += 1
-            if depth >= _MAX_TREE_DEPTH:
-                report["truncated"] = True
-                continue
-            if fetch_ver is None:            # cannot fetch this node -> subtree unknown
-                report["truncated"] = True
-                continue
-            node = get_pom(g, a, fetch_ver)
-            if node is None:
-                report["truncated"] = True
-                continue
-            from_props = _merged_props(_chain(node, get_pom, set()) or [node])
-            for d in _effective_deps(node, get_pom):
-                if d.optional:
-                    continue
-                cg, ca = d.group, d.artifact
-                if _excluded(cg, ca, excl):
-                    continue
-                csc = _propagate(scope, d.scope)
-                if csc is None:
-                    continue
-                cver = pin(cg, ca) or (
-                    _expand(d.version, from_props) if d.version else "")
-                if cver and ("${" in cver or cver.startswith(_RANGE_START)):
-                    cver = ""
-                queue.append((cg, ca, cver or None, csc, depth + 1,
-                              excl | frozenset(d.exclusions), via_name, via_line))
+    mm_cache: Dict[Tuple[str, str, str], Dict[Tuple[str, str], str]] = {}
 
-    drain(seed(("compile", "runtime")))      # production paths first ...
-    drain(seed(("provided", "test")))        # ... then dev paths (shared visited)
+    def node_mm(node: PomModel) -> Dict[Tuple[str, str], str]:
+        key = (node.group, node.artifact, node.version)
+        if key not in mm_cache:
+            mm_cache[key] = _effective_management(node, get_pom, budget, set())
+        return mm_cache[key]
+
+    # ----- single scope-agnostic BFS: winners, edges, version conflicts -----------
+    seeds: List[Tuple[str, str, str, str, int]] = []   # g, a, scope, name, line
+    queue = deque()
+    for d in _effective_deps(model, get_pom):
+        if d.optional:
+            continue
+        scope = d.scope or "compile"
+        name = f"{d.group}:{d.artifact}"
+        line = dep_lines.get((d.group, d.artifact), 1)
+        seeds.append((d.group, d.artifact, scope, name, line))
+        ver = pin(d.group, d.artifact) or _litver(d.version)
+        queue.append((d.group, d.artifact, ver or None, 1,
+                      frozenset(d.exclusions), scope in ("test", "provided")))
+
+    visited: set = set()
+    winners: Dict[Tuple[str, str], dict] = {}          # (g,a) -> {ver, depth, path_dev}
+    edges: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
+    versions_seen: Dict[Tuple[str, str], set] = {}
+    d_min = [10 ** 9]                                  # shallowest truncation depth
+
+    def truncate(depth: int) -> None:
+        report["truncated"] = True
+        if depth < d_min[0]:
+            d_min[0] = depth
+
+    while queue:
+        g, a, ver, depth, excl, path_dev = queue.popleft()
+        versions_seen.setdefault((g, a), set())
+        if ver:
+            versions_seen[(g, a)].add(ver)
+        if (g, a) in visited:
+            continue
+        visited.add((g, a))
+        winners[(g, a)] = {"ver": ver, "depth": depth, "path_dev": path_dev}
+        if depth >= _MAX_TREE_DEPTH:
+            truncate(depth)
+            continue
+        if ver is None:                     # version unknown -> subtree unknown
+            truncate(depth)
+            continue
+        node = get_pom(g, a, ver)
+        if node is None:
+            truncate(depth)
+            continue
+        from_props = _merged_props(_chain(node, get_pom, set()) or [node])
+        nm = node_mm(node)
+        for d in _effective_deps(node, get_pom):
+            if d.optional:
+                continue
+            cg, ca = d.group, d.artifact
+            if _excluded(cg, ca, excl):
+                continue
+            if _propagate("compile", d.scope) is None:   # dropped on child's own scope
+                continue
+            edges.setdefault((g, a), []).append((cg, ca))
+            cver = pin(cg, ca) or _litver(_expand(d.version, from_props)) \
+                or _litver(nm.get((cg, ca)))
+            queue.append((cg, ca, cver or None, depth + 1,
+                          excl | frozenset(d.exclusions), path_dev))
+
+    # ----- labeling pass: dev / via from production reachability over edges -------
+    via_map: Dict[Tuple[str, str], Tuple[str, int]] = {}
+    dev_map: Dict[Tuple[str, str], bool] = {}
+
+    def label(seed_subset, is_dev: bool) -> None:
+        dq = deque((g, a, name, line) for (g, a, name, line) in seed_subset)
+        local_seen: set = set()
+        while dq:
+            g, a, name, line = dq.popleft()
+            if (g, a) in local_seen:
+                continue
+            local_seen.add((g, a))
+            if (g, a) not in via_map:
+                via_map[(g, a)] = (name, line)
+                dev_map[(g, a)] = is_dev
+            for (cg, ca) in edges.get((g, a), []):
+                dq.append((cg, ca, name, line))
+
+    label([(g, a, n, ln) for (g, a, sc, n, ln) in seeds
+           if sc not in ("test", "provided")], False)     # production first
+    label([(g, a, n, ln) for (g, a, sc, n, ln) in seeds
+           if sc in ("test", "provided")], True)          # then dev
+
+    # ----- emit -------------------------------------------------------------------
+    for (g, a), w in winners.items():
+        if w["depth"] < 2:
+            continue                        # direct dep (handled by the direct pass)
+        name = f"{g}:{a}"
+        if name in direct_names or _is_local(g, local_groups):
+            continue
+        if (rel, name) in out_names:
+            continue
+        dev = dev_map.get((g, a), True)
+        via_name, via_line = via_map.get((g, a), ("", dep_lines.get((g, a), 1)))
+        pv = pin(g, a)
+        if pv:                              # root-pinned: always trusted
+            out_names.add((rel, name))
+            out.append(Dep("Maven", name, pv, rel, via_line, dev, via=via_name))
+            report["transitive"] += 1
+            report["pinned"] += 1
+            continue
+        # mediated: nearest-wins, trusted only if it can't have been beaten by an
+        # unresolved part of the tree, and not in the ambiguous cross-scope conflict.
+        mv = _litver(w["ver"])
+        conflict = len({v for v in versions_seen.get((g, a), set()) if _litver(v)}) > 1
+        ambiguous = conflict and w["path_dev"] and not dev
+        if mv and w["depth"] <= d_min[0] and not ambiguous:
+            out_names.add((rel, name))
+            out.append(Dep("Maven", name, mv, rel, via_line, dev, via=via_name))
+            report["transitive"] += 1
+            report["mediated"] += 1
+        else:
+            report["unresolved"] += 1
 
 
 def resolve_managed(root: str, *, fetch: Optional[FetchFn] = None,
@@ -568,7 +642,9 @@ def resolve_managed(root: str, *, fetch: Optional[FetchFn] = None,
     base = root if os.path.isdir(root) else os.path.dirname(root)
     report = {"resolved": 0, "unresolved": 0, "fetched": 0, "private": False}
     if transitive:
-        report["transitive"] = 0
+        report["transitive"] = 0          # total emitted transitive deps
+        report["pinned"] = 0              # of those, root-BOM-pinned (always exact)
+        report["mediated"] = 0           # of those, nearest-wins mediated
         report["truncated"] = False
 
     poms: List[Tuple[str, str, PomModel]] = []
@@ -655,7 +731,7 @@ def resolve_managed(root: str, *, fetch: Optional[FetchFn] = None,
                 report["unresolved"] += 1
         # --- transitive walk (opt-in) -----------------------------------------
         if transitive:
-            _walk_transitive(rel, raw, model, mm, get_pom, local_groups,
+            _walk_transitive(rel, raw, model, mm, get_pom, budget, local_groups,
                              direct_names, dep_lines, out, out_names, report)
 
     report["fetched"] = budget.fetched
