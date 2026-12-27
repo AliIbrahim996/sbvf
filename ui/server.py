@@ -409,6 +409,10 @@ class UIHandler(BaseHTTPRequestHandler):
             "confirm": str(body.get("confirm", "") or "").strip(),
             "osv": bool(body.get("osv")),        # opt-in known-CVE dependency lookup
             "slopsquat": bool(body.get("slopsquat")),  # opt-in dependency-hallucination check
+            # opt-in Maven version resolution for the OSV lookup (network): resolve
+            # BOM/parent-managed versions, and optionally walk the transitive tree.
+            "maven_resolve": bool(body.get("maven_resolve")),
+            "maven_transitive": bool(body.get("maven_transitive")),
             "branch_select": bool(body.get("branch_select")),
             "branch": str(body.get("branch", "") or "").strip(),
             "created": time.monotonic(),
@@ -792,6 +796,12 @@ class UIHandler(BaseHTTPRequestHandler):
         confirm = (params.get("confirm", "") or "").strip()  # optional live-confirm URL
         want_osv = bool(params.get("osv"))       # optional known-CVE dependency lookup
         want_slopsquat = bool(params.get("slopsquat"))  # optional dependency-hallucination check
+        # Maven version resolution only feeds the OSV lookup, so selecting it implies
+        # the OSV scan; transitive implies resolution of the versions it fills in.
+        want_maven_transitive = bool(params.get("maven_transitive"))
+        want_maven_resolve = bool(params.get("maven_resolve")) or want_maven_transitive
+        if want_maven_resolve:
+            want_osv = True
         # Branch selection for a cloned repo: `branch_select` makes the stream
         # pause and prompt; `branch=<name>` checks that branch out directly.
         want_select = bool(params.get("branch_select"))
@@ -872,14 +882,19 @@ class UIHandler(BaseHTTPRequestHandler):
             if want_osv:
                 from sbvf.sast.osv import scan_lockfiles
                 from sbvf.sast.engine import counts_of_dicts
+                maven_note = (" with Maven transitive-tree walk" if want_maven_transitive
+                              else " with Maven version resolution" if want_maven_resolve
+                              else "")
                 self._sse("scan_step", {"kind": "osv", "text":
-                          "Looking up pinned dependencies against OSV.dev (network) ...",
-                          "data": {}})
+                          f"Looking up pinned dependencies against OSV.dev (network)"
+                          f"{maven_note} ...", "data": {}})
                 # scan_lockfiles records network failures in report["error"], but a
                 # malformed lockfile could still raise; like the confirm block below,
                 # never lose the static result over the advisory lookup.
                 try:
-                    osv_findings, osv_report = scan_lockfiles(target, on_step=on_step)
+                    osv_findings, osv_report = scan_lockfiles(
+                        target, maven_resolve=want_maven_resolve,
+                        maven_transitive=want_maven_transitive, on_step=on_step)
                 except Exception as exc:
                     osv_findings, osv_report = [], {"error": str(exc)}
                 result["osv"] = osv_report
@@ -890,6 +905,23 @@ class UIHandler(BaseHTTPRequestHandler):
                 else:
                     result["findings"].extend(osv_findings)
                     result["counts"] = counts_of_dicts(result["findings"])
+                    # Surface what the Maven resolver added, when it ran.
+                    mvn = osv_report.get("maven") if want_maven_resolve else None
+                    if isinstance(mvn, dict):
+                        bits = []
+                        if mvn.get("resolved"):
+                            bits.append(f"{mvn['resolved']} direct version(s) resolved")
+                        if mvn.get("transitive"):
+                            bits.append(
+                                f"{mvn['transitive']} transitive "
+                                f"({mvn.get('pinned', 0)} pinned, "
+                                f"{mvn.get('mediated', 0)} mediated)")
+                        if bits:
+                            tail = (" (tree partly walked)" if mvn.get("truncated")
+                                    else "")
+                            self._sse("scan_step", {"kind": "osv", "text":
+                                      "Maven: " + "; ".join(bits) + tail + ".",
+                                      "data": {}})
 
             # Optional dependency-hallucination check (opt-in network, off by
             # default). Mirrors scan_code's --slopsquat: declared dependency names

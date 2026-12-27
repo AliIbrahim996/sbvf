@@ -9,6 +9,16 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Dashboard toggles for Maven version resolution** on the web **Scan** page:
+  *Resolve Maven versions (BOM/parent)* and *…including transitive dependencies
+  (tree walk)*, matching the `--maven-resolve` / `--maven-transitive` CLI flags.
+  Either implies the OSV lookup they feed, and the transitive option implies
+  resolution; the scan step log reports the resolved count and the pinned/mediated
+  transitive split. Server wires the flags through `scan_lockfiles`; new
+  `tests/test_ui_server.py` cases cover the implication rules and forwarding.
+
 ## [1.12.0] - 2026-12-27
 
 ### Added

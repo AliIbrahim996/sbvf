@@ -28,6 +28,8 @@ export default function ScanPage() {
   const [confirmUrl, setConfirmUrl] = useState("");
   const [osv, setOsv] = useState(false);
   const [slopsquat, setSlopsquat] = useState(false);
+  const [mavenResolve, setMavenResolve] = useState(false);
+  const [mavenTransitive, setMavenTransitive] = useState(false);
   const [steps, setSteps] = useState<{ kind: string; text: string }[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -88,6 +90,8 @@ export default function ScanPage() {
     if (confirmUrl.trim()) payload.confirm = confirmUrl.trim();
     if (osv) payload.osv = true;
     if (slopsquat) payload.slopsquat = true;
+    if (mavenResolve) payload.maven_resolve = true;
+    if (mavenTransitive) payload.maven_transitive = true;
 
     let eventsUrl: string;
     try {
@@ -266,6 +270,16 @@ export default function ScanPage() {
           <label className="osv-toggle" title="Check declared dependency names against PyPI / npm for hallucinated (nonexistent) or typo-squatted packages — the 'slopsquatting' AI-coding risk. Opt-in network request; only the package names are sent. Populates the AI-risk panel's AI-specific tier.">
             <input type="checkbox" checked={slopsquat} disabled={scanning} onChange={(e) => setSlopsquat(e.target.checked)} />
             Dependency-hallucination check (slopsquat, network)
+          </label>
+          <label className="osv-toggle" title="For Maven (pom.xml): resolve the real versions of dependencies managed by a parent POM or imported BOM (e.g. Spring Boot starters) so the OSV scan can check them. Turns on the OSV scan. Only {group, artifact, version} is sent to Maven Central; nothing is fetched when a private registry is configured.">
+            <input type="checkbox" checked={mavenResolve} disabled={scanning}
+              onChange={(e) => { const v = e.target.checked; setMavenResolve(v); if (v) setOsv(true); else setMavenTransitive(false); }} />
+            Resolve Maven versions (BOM/parent, network)
+          </label>
+          <label className="osv-toggle" title="Walk the Maven dependency tree and check reachable transitive dependencies too (nearest-wins version mediation). Turns on Maven version resolution and the OSV scan. Never fetches coordinates under the project's own groupId.">
+            <input type="checkbox" checked={mavenTransitive} disabled={scanning}
+              onChange={(e) => { const v = e.target.checked; setMavenTransitive(v); if (v) { setMavenResolve(true); setOsv(true); } }} />
+            …including transitive dependencies (tree walk, network)
           </label>
         </div>
         <button className="btn btn-primary" onClick={scan} disabled={scanning}>
