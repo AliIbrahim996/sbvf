@@ -663,10 +663,14 @@ Two limits, stated honestly:
 For apps that call an LLM, the Python taint engine detects three OWASP-LLM risks
 (the first two in Python and JS/TS; the third, output handling, in Python only).
 This is part of the default static scan (no flag). It runs in **Python** files that
-`import openai` / `anthropic`, and in **JavaScript / TypeScript** files that import a
-known LLM SDK — `openai`, `@anthropic-ai/sdk`, or the Vercel AI SDK (`ai`) — so an
-ordinary `.create()` call (e.g. Twilio `messages.create`) is never mistaken for an
-LLM call.
+`import openai` / `anthropic` / `litellm`, and in **JavaScript / TypeScript** files
+that import a known LLM SDK — `openai`, `@anthropic-ai/sdk`, or the Vercel AI SDK
+(`ai`) — so an ordinary `.create()` call (e.g. Twilio `messages.create`) is never
+mistaken for an LLM call. **litellm** (OpenAI-format) is matched only through its
+actual imports — `litellm.completion` / `acompletion` / `text_completion`,
+`import litellm as x`, `from litellm import completion` — so a local `completion()`
+or an unrelated `.completion` is never mistaken for it; its `messages` positional
+argument and OpenAI-shaped output (`resp.choices[0].message.content`) are handled.
 
 - **`llm_prompt_injection`** (CWE-1427, OWASP **LLM01:2025**): untrusted request
   input reaches an **instruction** slot of an LLM call — an Anthropic `system`, an
@@ -704,7 +708,8 @@ secret check matches an inline secret literal in a prompt slot (unlike Python, i
 does not yet follow a secret assigned to a variable first). The output-handling pass
 is **Python-only** and single-file (a model call and a sink in different modules —
 as in many text-to-SQL apps — are not linked); JS/TS output handling, cross-file
-flows, LangChain and litellm are a planned follow-up.
+flows and LangChain are a planned follow-up. A `.stream(...)` call site is not yet
+recognised as a model-output source (only `completion`/`create` results are).
 
 #### Pull/merge request review bot (GitHub and GitLab)
 

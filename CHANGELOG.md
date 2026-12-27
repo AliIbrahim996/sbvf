@@ -9,6 +9,26 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **litellm coverage for the OWASP-LLM taint rules** (Python). The prompt-injection
+  (LLM01), secret-in-prompt (LLM02) and improper-output-handling (LLM05) detections
+  now recognise `litellm` calls, which use the OpenAI format. litellm is resolved
+  only through its actual imports — `litellm.completion` / `acompletion` /
+  `text_completion` (and `atext_completion`), `import litellm as x`,
+  `from litellm import completion` — never by bare name, and a local function that
+  shadows the imported name is not matched. The `messages` positional argument of
+  `completion(model, messages)` and the `prompt` of `text_completion(model, prompt)`
+  are handled, and the OpenAI-shaped output (`resp.choices[0].message.content`) feeds
+  LLM05. The LLM-call predicate is now node-based and per-SDK gated, so adding litellm
+  does not widen the openai/anthropic `.create` match (a Twilio `messages.create` in a
+  litellm-only file is still not an LLM call). Subscript response-metadata access
+  (`resp["usage"]`, `resp["...tokens"]`, `resp["finish_reason"]`,
+  `resp["system_fingerprint"]`) does not taint, while parsed model JSON such as
+  `json.loads(out)["id"]` stays model text. No change to the default scan for files
+  that do not import a supported LLM SDK. LangChain remains a follow-up; a
+  `.stream(...)` source is not yet recognised.
+
 ## [1.18.0] - 2026-12-27
 
 ### Added
