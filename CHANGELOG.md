@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-27
+
 ### Added
 
 - **OWASP LLM05:2025 — Improper Output Handling** (`llm_improper_output_handling`,
@@ -536,7 +538,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.17.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.18.0...HEAD
+[1.18.0]: https://github.com/AliIbrahim996/sbvf/compare/1.17.0...1.18.0
 [1.17.0]: https://github.com/AliIbrahim996/sbvf/compare/1.16.0...1.17.0
 [1.16.0]: https://github.com/AliIbrahim996/sbvf/compare/1.15.0...1.16.0
 [1.15.0]: https://github.com/AliIbrahim996/sbvf/compare/1.14.0...1.15.0
