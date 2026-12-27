@@ -671,15 +671,25 @@ actual imports — `litellm.completion` / `acompletion` / `text_completion`,
 `import litellm as x`, `from litellm import completion` — so a local `completion()`
 or an unrelated `.completion` is never mistaken for it; its `messages` positional
 argument and OpenAI-shaped output (`resp.choices[0].message.content`) are handled.
+**LangChain** (Python) is also recognised in a file that imports `langchain` or a
+`langchain_*` package: a chat model is an allowlist of constructors (`ChatOpenAI`,
+`ChatAnthropic`, `init_chat_model`, …) — **not** a `Chat*` prefix, so
+`ChatPromptTemplate` is not treated as a model — and a model-bearing value propagates
+through wrappers (`.bind_tools`, `.with_structured_output`, `.bind`, …) and a
+`prompt | model | parser` pipe. A name (or `self.<attr>`) is tracked only when every
+binding of it qualifies.
 
 - **`llm_prompt_injection`** (CWE-1427, OWASP **LLM01:2025**): untrusted request
   input reaches an **instruction** slot of an LLM call — an Anthropic `system`, an
   OpenAI Responses `instructions`, a `role: system` / `developer` message, a
-  role-less OpenAI legacy `prompt`, or a Vercel AI `system` / `instructions`.
-  Putting user input in a normal `user`-role message is the correct pattern and is
-  **not** flagged — this includes the Vercel AI `prompt` argument, which the SDK
-  sends as a *user* message. If the role cannot be determined statically (a
-  `messages` list built with `.append`, or passed as a variable), it is not flagged.
+  role-less OpenAI legacy `prompt`, or a Vercel AI `system` / `instructions`. For
+  LangChain the instruction slot is a `SystemMessage(...)`, a `("system", X)` tuple,
+  or a `{"role": "system"}` dict in a `from_messages` / `.invoke` list. Putting user
+  input in a normal `user`-role message — or passing a plain string to `.invoke()`,
+  which LangChain sends as a *human* message — is the correct pattern and is **not**
+  flagged; this also covers the Vercel AI `prompt` argument. If the role cannot be
+  determined statically (a `messages` list built with `.append`, or passed as a
+  variable), it is not flagged.
 - **`llm_sensitive_info_in_prompt`** (CWE-201, OWASP **LLM02:2025**): a hard-coded
   secret literal (a provider key prefix such as `sk-…`/`ghp_…`, or a PEM key) flows
   into prompt content sent to the provider. The client-constructor `api_key=` is
@@ -689,12 +699,14 @@ argument and OpenAI-shaped output (`resp.choices[0].message.content`) are handle
   the text an LLM **returns** flows, unvalidated, into a dangerous sink — SQL, a
   shell / `os.system`, `eval` / `exec`, a template (SSTI), rendered HTML, an
   outbound URL (SSRF) or a file path. A second taint pass treats the model's output
-  (`resp.choices[0].message.content`, `resp.content[0].text`, a helper that returns
-  it, `await` forms) as an untrusted source and reuses the same sinks and
+  (`resp.choices[0].message.content`, `resp.content[0].text`, a LangChain model
+  `.invoke()` / `.ainvoke()` result's `.content`, a helper that returns it, `await`
+  forms) as an untrusted source and reuses the same sinks and
   sanitizers, so a constant-prompt flow is caught even with no request input. It is
   rated **possible** (model output is not a reproducibly attacker-controlled request
   parameter, so it is never dynamically confirmed). Response **metadata**
-  (`usage`, `id`, `model`, `finish_reason`, token counts, …) is not model text and
+  (`usage`, `id`, `model`, `finish_reason`, token counts, LangChain
+  `usage_metadata` / `response_metadata`, …) is not model text and
   does not taint; a parameterized query, `int(...)`, an escaping template or a
   re-prompt is clean; a flow already reported in pass 1 (request → prompt → output →
   sink) stays its native class (e.g. `sqli`) and is **not** duplicated.
@@ -708,8 +720,13 @@ secret check matches an inline secret literal in a prompt slot (unlike Python, i
 does not yet follow a secret assigned to a variable first). The output-handling pass
 is **Python-only** and single-file (a model call and a sink in different modules —
 as in many text-to-SQL apps — are not linked); JS/TS output handling, cross-file
-flows and LangChain are a planned follow-up. A `.stream(...)` call site is not yet
-recognised as a model-output source (only `completion`/`create` results are).
+flows and LangChain **JS** are a planned follow-up. A `.stream(...)` call site is not
+yet recognised as a model-output source (only `completion` / `create` / LangChain
+`.invoke` results are), and a LangChain constant system template filled at `.invoke`
+time (`.invoke({"role": user_value})`) is not flagged. A LangChain model that reaches
+a call only through a helper return (`llm = get_llm()`) or a function parameter is not
+tracked (the model-bearing set is built from in-file assignments to a constructor,
+wrapper or pipe).
 
 #### Pull/merge request review bot (GitHub and GitLab)
 
