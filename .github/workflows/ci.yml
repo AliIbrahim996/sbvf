@@ -46,6 +46,7 @@ jobs:
           - test_ai_risk
           - test_maven
           - test_scanner_compare
+          - test_mcp
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12
