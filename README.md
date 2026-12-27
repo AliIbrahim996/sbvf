@@ -491,13 +491,33 @@ published advisory, reporting the advisory id, the CVE alias, the fixed version
 and the severity (OWASP A03, CWE-1395). This covers npm, PyPI, Packagist (PHP)
 and Maven (Java). For Maven, pinned `gradle.lockfile` entries and explicit
 `pom.xml` versions are read; versions managed by a parent/BOM (common in Spring
-Boot starters, where the pom omits the version) need a resolved dependency tree
-and are a follow-up.
+Boot starters, where the pom omits the version) are resolved with the opt-in
+`--maven-resolve` flag described below.
 
 ```bash
 python -m sbvf.scan_code . --osv                 # offline scan + online CVE lookup
 python -m sbvf.scan_code . --osv --sarif out.sarif
+python -m sbvf.scan_code . --osv --maven-resolve # also resolve Spring-Boot-managed versions
 ```
+
+**Maven managed-version resolution (`--maven-resolve`, opt-in, use with `--osv`).**
+Spring-Boot-style projects declare their dependencies with **no** `<version>` — it
+comes from a parent POM (`spring-boot-starter-parent`) or an imported BOM
+(`spring-boot-dependencies`) that is not in the repo, so `--osv` alone cannot check
+them. `--maven-resolve` fills in the versions for those **direct** dependencies by
+resolving the parent chain and imported BOMs (child `<properties>` override the
+parent; an imported BOM resolves in its own context; the first declaration wins).
+Parents/BOMs already in the repo are used **without any fetch**; otherwise the POM
+is fetched from Maven Central (`repo1.maven.org`) and only `{group, artifact,
+version}` coordinates leave the machine. **No external fetch is made** when the
+project configures a non-Central `<repositories>` or `~/.m2/settings.xml` defines a
+mirror (a private coordinate must never leak to Central). Anything uncertain — a
+leftover `${property}`, a version range, a failed fetch — is skipped and counted,
+never guessed. **Transitive** dependencies (those a starter pulls in, where many
+Spring Boot CVEs live) still need a resolved dependency tree and remain out of
+scope. On `spring-petclinic` this takes the known-CVE coverage from 4 pinned
+dependencies to 23. CLI + `scan_lockfiles` only for now; a dashboard toggle is a
+follow-up.
 
 It is **off by default** because it is the only SAST step that leaves the host.
 The sole data sent to OSV.dev is the public coordinate of each pinned

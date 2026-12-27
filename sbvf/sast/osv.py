@@ -587,7 +587,8 @@ def _finding_dict(dep: Dep, primary: str, cve: str, tier: str, label: str,
 
 
 def scan_lockfiles(root: str, *, base_api: str = OSV_API, timeout: float = 20.0,
-                   reachability: bool = True,
+                   reachability: bool = True, maven_resolve: bool = False,
+                   maven_fetch=None,
                    on_step: Optional[Callable[[Step], None]] = None,
                    ) -> Tuple[List[dict], dict]:
     """Look up pinned dependencies under *root* against OSV.dev.
@@ -603,10 +604,30 @@ def scan_lockfiles(root: str, *, base_api: str = OSV_API, timeout: float = 20.0,
             on_step(Step(kind="osv", text=text, data=data))
 
     deps = collect_deps(root)
+    if maven_resolve:
+        # Opt-in: fill in versions for direct Maven dependencies that are managed by
+        # a parent POM / imported BOM (e.g. Spring Boot starters). Resolves parents
+        # in the repo without a fetch; reaches Maven Central only otherwise, and not
+        # at all when a private registry is configured. Never raises.
+        try:
+            from .maven import resolve_managed
+            existing = {(d.ecosystem, d.name, d.file) for d in deps}
+            mvn_deps, mvn_report = resolve_managed(root, fetch=maven_fetch, timeout=timeout)
+            deps.extend(d for d in mvn_deps
+                        if (d.ecosystem, d.name, d.file) not in existing)
+            report_maven = mvn_report
+        except Exception as exc:                 # resolution must never break the scan
+            report_maven = {"error": str(exc)}
+        step(f"Maven resolve: {report_maven.get('resolved', 0)} managed version(s) "
+             f"resolved, {report_maven.get('unresolved', 0)} skipped"
+             + (" (private registry: external fetch disabled)"
+                if report_maven.get('private') else "") + ".")
     lockfiles = sorted({d.file for d in deps})
     report: dict = {"queried": 0, "lockfiles": lockfiles,
                     "dependencies": len(deps), "advisories": 0,
                     "truncated": False}
+    if maven_resolve:
+        report["maven"] = report_maven
     if not deps:
         step("No pinned dependencies found in any lockfile.")
         return [], report

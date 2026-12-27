@@ -9,6 +9,24 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Maven managed-version resolution** (`scan_code --maven-resolve`, opt-in, used
+  with `--osv`): fills in versions for **direct** Maven dependencies declared without
+  one — managed by a parent POM or an imported BOM, as in Spring Boot starters — so
+  the known-CVE lookup can check them. Resolves the parent chain and imported BOMs
+  with correct Maven semantics (child properties override the parent; an imported BOM
+  resolves in its own context; first declaration wins), using repo-local parents
+  without a fetch and otherwise fetching the POM from Maven Central (only
+  `{group, artifact, version}` leaves the host). Skips and counts anything uncertain
+  (unresolved property, version range, failed fetch) rather than guessing; makes no
+  external fetch when a private `<repositories>` or `~/.m2/settings.xml` mirror is
+  configured. Fetched POMs get the same XXE refusal + size cap as the pom.xml parser,
+  plus depth/cycle caps. Transitive dependencies remain out of scope. On
+  `spring-petclinic` this raises coverage from 4 pinned dependencies to 23. New
+  module `sbvf/sast/maven.py` with offline tests; `parse_pom` is unchanged, so the
+  default scan and `--osv` output are byte-identical without the flag.
+
 ## [1.9.0] - 2026-12-27
 
 ### Added
