@@ -9,6 +9,25 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Bandit and njsscan added to the scanner-comparison benchmark.**
+  `benchmarks/semgrep_compare.py` grew from SBVF-vs-Semgrep to an adapter-per-tool
+  harness also covering **Bandit** (Python) and **njsscan** (JavaScript), each pinned
+  by Docker image digest and scored by the same `match()` over the same clone as SBVF.
+  A single-language tool is scored only on apps in its language (`n/a`, never a miss;
+  njsscan does not scan `.ts`, so Juice Shop is `n/a`), and each tool is compared with
+  SBVF on the same app subset so the recalls share a denominator. One CWE→class map for
+  every tool, plus a declared Bandit `exec`/`eval` (B102/B307) override; one shared
+  file-scope post-filter mirroring the engine's own selection, applied to every tool
+  including SBVF; and one ground-truth alias, declared before the run — on DVNA only,
+  the `node-serialize` RCE (CWE-502) also satisfies the documented `code_injection`,
+  applied to every tool. DVNA and DSVW are now pinned to full SHAs. On the committed
+  snapshot (`benchmarks/thirdparty-results.md`): SBVF 14/17 vs Semgrep 10/17 over four
+  apps; 6/6 vs Bandit 4/6 on DSVW; 5/5 vs njsscan 3/5 on DVNA. 14 offline normalizer
+  unit tests (`tests/test_scanner_compare.py`), wired into CI; no change to the engine
+  or the default scan.
+
 ## [1.20.0] - 2026-12-27
 
 ### Added

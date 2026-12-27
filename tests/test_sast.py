@@ -2744,10 +2744,10 @@ class TestThirdPartyBenchmark(unittest.TestCase):
         names = {t["name"] for t in TARGETS}
         self.assertIn("dvwa", names)
         self.assertIn("juiceshop", names)
-        # both are pinned for a reproducible snapshot
-        for n in ("dvwa", "juiceshop"):
-            t = next(t for t in TARGETS if t["name"] == n)
-            self.assertTrue(t["ref"], f"{n} should pin a ref")
+        # every target pins a full-SHA ref for a reproducible snapshot
+        for t in TARGETS:
+            self.assertTrue(t["ref"], f"{t['name']} should pin a ref")
+            self.assertEqual(len(t["ref"]), 40, f"{t['name']} ref should be a full SHA")
 
     def test_targets_use_known_classes(self):
         # every expected class must be a real model vulnerability class
@@ -2812,7 +2812,7 @@ class TestSemgrepCompare(unittest.TestCase):
         self.assertEqual(findings[2], {"vuln": "command_injection", "file": "b.php", "line": 1})
         self.assertEqual(info["raw_results"], 3)
         self.assertEqual(info["dropped_unmapped"], 0)   # result 3 had a mapped CWE
-        self.assertEqual(info["semgrep_version"], "9.9.9")
+        self.assertEqual(info["version"], "9.9.9")
 
     def test_normalize_drops_unmapped_and_counts_errors(self):
         from benchmarks.semgrep_compare import normalize_semgrep
