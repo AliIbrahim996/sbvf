@@ -3,8 +3,8 @@ requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sbvf"
-description = "Search-Based Vulnerability Framework: static taint analysis plus search-based dynamic confirmation for web applications."
+name = "provenra"
+description = "Provenra (SBVF): static taint analysis plus search-based dynamic confirmation for web application vulnerabilities."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -54,6 +54,9 @@ all = [
 ]
 
 [project.scripts]
+# `provenra` runs the MCP server, so `uvx provenra` (the registry's launch
+# convention) starts it directly; `sbvf-mcp` stays as an alias.
+provenra = "sbvf.mcp_server:main"
 sbvf-scan = "sbvf.scan_code:main"
 sbvf-scan-repo = "sbvf.scan_repo:main"
 sbvf-apiscan = "sbvf.apiscan:main"

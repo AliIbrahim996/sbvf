@@ -18,6 +18,10 @@ How releases are cut is described in [Releasing](README.md#releasing).
   `PUBLISHING.md` documents every channel (Claude Code plugin, MCP registry, the
   remote-only connector directory, MCPB bundles, OpenAI/ChatGPT) with what is ready
   and what each needs. A test keeps `server.json`'s version in sync with the package.
+- **PyPI distribution name is `provenra`** (the import package stays `sbvf`). A new
+  `provenra` console script runs the MCP server, so `uvx provenra` launches it —
+  the convention the registry's `uvx` runtime hint expects. `server.json`'s
+  `identifier` points at `provenra`.
 
 ## [1.22.0] - 2026-12-28
 

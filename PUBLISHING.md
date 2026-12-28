@@ -44,16 +44,22 @@ The registry is **metadata only**: the package must exist on a public registry
 (valid against the 2025-12-11 schema) and the PyPI ownership marker is already in the
 README (`<!-- mcp-name: io.github.AliIbrahim996/provenra -->`).
 
-**Prerequisites (a decision, not a code change):**
-1. **Publish the package to PyPI.** It is not on PyPI yet. Decide the distribution
-   name — keeping `sbvf`, or publishing under `provenra` — and make the MCP server
-   runnable via `uvx`: the cleanest is a console script whose name matches the
-   package so `uvx <package>` starts the server (today the entry point is
-   `sbvf-mcp`; `uvx --from sbvf sbvf-mcp` works but a default script is tidier).
-   Update `server.json`'s `identifier`/`version` to match the published package.
-2. Keep the `mcp-name:` marker in the README exactly equal to `server.json`'s `name`.
+The distribution name is **`provenra`** (the import package stays `sbvf`, like
+`Pillow` → `PIL`). The `provenra` console script runs the MCP server, so
+`uvx provenra` launches it directly — the convention the registry's `uvx`
+runtime hint expects. `server.json` already points `identifier` at `provenra`.
 
-**Then publish:**
+**Step 1 — publish the package to PyPI (your account/token):**
+
+```
+python -m build                     # builds dist/provenra-<version>.tar.gz + .whl
+python -m twine upload dist/*       # uploads with your PyPI API token
+```
+
+The README (the PyPI description) already carries the `mcp-name:` marker that
+proves ownership; keep it exactly equal to `server.json`'s `name`.
+
+**Step 2 — register with the MCP registry (your GitHub, device-flow):**
 
 ```
 brew install mcp-publisher          # or download the binary
