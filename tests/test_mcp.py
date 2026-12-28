@@ -56,6 +56,10 @@ class TestProtocol(unittest.TestCase):
             schema = t["inputSchema"]
             self.assertEqual(schema["type"], "object")
             self.assertFalse(schema.get("additionalProperties", True))
+            # Directory listings require a title + a read-only/destructive hint.
+            self.assertIn("title", t)
+            self.assertIn("readOnlyHint", t["annotations"])
+            self.assertTrue(t["annotations"]["readOnlyHint"])
 
     def test_unknown_method_is_method_not_found(self):
         resp = m.handle_message({"jsonrpc": "2.0", "id": 3, "method": "no/such"})
@@ -196,6 +200,21 @@ class TestPluginManifest(unittest.TestCase):
     def test_skill_present(self):
         path = os.path.join(self._root(), "skills", "scan", "SKILL.md")
         self.assertTrue(os.path.exists(path))
+
+    def test_registry_server_json_in_sync(self):
+        import json
+        path = os.path.join(self._root(), "server.json")
+        with open(path, encoding="utf-8") as fh:
+            server = json.load(fh)
+        self.assertEqual(server["version"], __version__,
+                         "bump server.json version with sbvf.__version__")
+        self.assertEqual(server["packages"][0]["version"], __version__)
+        # The PyPI ownership marker in the README must equal server.json's name.
+        self.assertLessEqual(len(server["description"]), 100)
+        readme = os.path.join(self._root(), "README.md")
+        with open(readme, encoding="utf-8") as fh:
+            head = fh.read(400)
+        self.assertIn(f"mcp-name: {server['name']}", head)
 
 
 class TestOriginGuard(unittest.TestCase):

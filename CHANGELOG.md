@@ -9,6 +9,16 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Distribution prep for the public directories.** The MCP tools now carry
+  `readOnlyHint` annotations and titles (a listing requirement); a ready
+  `server.json` (valid against the MCP registry 2025-12-11 schema) and the PyPI
+  `mcp-name:` ownership marker are in place for the official MCP registry; and
+  `PUBLISHING.md` documents every channel (Claude Code plugin, MCP registry, the
+  remote-only connector directory, MCPB bundles, OpenAI/ChatGPT) with what is ready
+  and what each needs. A test keeps `server.json`'s version in sync with the package.
+
 ## [1.22.0] - 2026-12-28
 
 ### Added

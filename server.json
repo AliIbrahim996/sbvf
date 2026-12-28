@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.AliIbrahim996/provenra",
+  "title": "Provenra (SBVF)",
+  "description": "Scan code for vulnerabilities — taint-traced detection, dependency CVE and slopsquat checks.",
+  "version": "1.22.0",
+  "websiteUrl": "https://aliibrahim996.github.io/sbvf/",
+  "repository": {
+    "url": "https://github.com/AliIbrahim996/sbvf",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "sbvf",
+      "version": "1.22.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}
