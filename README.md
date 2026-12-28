@@ -1069,19 +1069,28 @@ line under **`## [Unreleased]`**, so the next release's notes accrue as work mer
 
 1. Move the **`## [Unreleased]`** entries into a new **`## [X.Y.Z] - YYYY-MM-DD`**
    section (leave a fresh empty `Unreleased`) and update the links at the bottom.
-2. Bump `__version__` in [`sbvf/__init__.py`](sbvf/__init__.py) to `X.Y.Z`
-   (`pyproject.toml` reads it, so the package version follows).
+2. Bump the version to `X.Y.Z` everywhere it is pinned (a sync test enforces this):
+   `__version__` in [`sbvf/__init__.py`](sbvf/__init__.py) (`pyproject.toml` reads it),
+   `version` in [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), and both
+   `version` and `packages[0].version` in [`server.json`](server.json).
 3. Open a `Release X.Y.Z` PR into `main` from a `release/X.Y.Z` branch and merge it.
 
 On merge, `.github/workflows/release-on-merge.yml` sees the new `__version__` has no
-tag yet, then **creates the `X.Y.Z` tag at the merge commit and publishes the GitHub
-Release** with that version's `CHANGELOG.md` section as the notes. An ordinary merge
-does not bump `__version__`, so the workflow is a no-op on it. It fails loudly if
-`CHANGELOG.md` has no matching section, so a release never goes out with empty notes.
+tag yet and then, for that commit: builds and smoke-tests the sdist/wheel, **creates
+the `X.Y.Z` tag and publishes the GitHub Release** (notes = that version's
+`CHANGELOG.md` section) with the attested artifacts attached, and **publishes to PyPI
+via Trusted Publishing** (OIDC, no token) with [PEP 740](https://peps.python.org/pep-0740/)
+attestations. An ordinary merge does not bump `__version__`, so the workflow is a
+no-op. It fails loudly if `CHANGELOG.md` has no matching section, so a release never
+goes out with empty notes. If a run fails *after* the tag is created, use **Re-run
+failed jobs** (not "Re-run all jobs", which would find the tag and skip publishing).
 
-**Manual fallback.** `.github/workflows/release.yml` does the same publishing when a
-tag is pushed by hand (`git tag X.Y.Z && git push origin X.Y.Z`; a leading `v` is
-accepted) — use it only if the on-merge job cannot tag.
+**Manual fallback.** `.github/workflows/release.yml` writes the Release notes for a
+hand-pushed tag (`git tag X.Y.Z && git push origin X.Y.Z`) but does **not** publish to
+PyPI — upload by hand with `py -3.12 -m build && py -3.12 -m twine upload dist/*`.
+
+Automated PyPI publishing requires a one-time Trusted Publisher setup on PyPI — see
+[`PUBLISHING.md`](PUBLISHING.md).
 
 ## Layout
 

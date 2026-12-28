@@ -1,30 +1,49 @@
 name: Release on merge
 
-# The normal release path: when a "Release X.Y.Z" PR merges to main, the version in
-# sbvf/__init__.py changes to a value that has no tag yet. This job notices that, and
-# creates the tag AND the GitHub Release (notes = that version's CHANGELOG.md section)
-# in a single `gh release create` call.
+# The normal release path. When a "Release X.Y.Z" PR merges to main, the version in
+# sbvf/__init__.py changes to a value that has no tag yet. This workflow notices that
+# and, for that one commit:
+#   1. decide  — is this a release commit (a new __version__ with no tag)?
+#   2. build   — build + check the sdist/wheel and smoke-test them BEFORE anything is
+#                tagged, so a broken build never leaves a dangling tag or Release.
+#   3. release — attest the artifacts, then create the tag + GitHub Release with the
+#                CHANGELOG notes and the attested sdist/wheel attached.
+#   4. publish — publish the same artifacts to PyPI via Trusted Publishing (OIDC, no
+#                token) with PEP 740 attestations.
 #
-# Why one call instead of letting release.yml do the publishing: a tag created by a
-# workflow using the default GITHUB_TOKEN does NOT trigger other workflows (GitHub's
-# anti-recursion rule), so release.yml's tag-push trigger would never fire here. This
-# job therefore tags and publishes itself. release.yml stays as the manual fallback
-# for a tag pushed by hand.
+# A tag/Release created here with the default GITHUB_TOKEN does not trigger other
+# workflows (GitHub's anti-recursion rule), so this workflow does the whole release
+# itself rather than handing off to a release:published workflow. release.yml stays as
+# the manual fallback for a hand-pushed tag — it only writes Release notes and does
+# NOT publish to PyPI (publish by hand with `py -3.12 -m build` + twine in that case).
 #
-# Ordinary merges don't bump __version__, so the tag already exists and this job is a
-# no-op — the version bump is what makes a merge a release.
+# Ordinary merges don't bump __version__, so the tag already exists, `decide` says
+# go=no, and build/release/publish are skipped — the version bump is what makes a
+# merge a release.
 on:
   push:
     branches: [main]
+  workflow_dispatch: {}   # allow a manual re-run of the release for the current __version__
 
+# Building before tagging widens the window in which a second merge also sees "no tag",
+# so serialise this workflow. Never cancel a release mid-flight.
+concurrency:
+  group: release-on-merge
+  cancel-in-progress: false
+
+# Least privilege by default; jobs that need more declare it (a job-level block
+# REPLACES this one, so each such job restates contents: read where it still needs it).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: tag and publish if the version is new
+  decide:
+    name: is this a release commit?
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      version: ${{ steps.decide.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,11 +69,80 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "go=yes" >> "$GITHUB_OUTPUT"
 
-      - name: Extract this version's CHANGELOG section
-        if: steps.decide.outputs.go == 'yes'
+  build:
+    name: build and verify the distribution
+    needs: decide
+    if: needs.decide.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist + wheel
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade build twine
+          python -m build
+
+      - name: Check metadata and version
         env:
-          # Read as data via env, never interpolated into the shell command.
-          VERSION: ${{ steps.decide.outputs.version }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l dist/
+          python -m twine check --strict dist/*
+          # The built artifacts must carry the version we are about to tag.
+          test -f "dist/provenra-${VERSION}-py3-none-any.whl"
+          test -f "dist/provenra-${VERSION}.tar.gz"
+
+      - name: Smoke-test the wheel in a clean environment
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet dist/*.whl
+          # The `provenra` console script must launch the MCP server CLI.
+          "$RUNNER_TEMP/venv/bin/provenra" --help > /dev/null
+          "$RUNNER_TEMP/venv/bin/python" -c "import sbvf, sbvf.mcp_server"
+
+      - name: Upload the distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: tag and publish the GitHub Release
+    needs: [decide, build]
+    if: needs.decide.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # create the tag + Release
+      id-token: write        # mint the OIDC token for build-provenance attestation
+      attestations: write    # record the attestation
+    steps:
+      - uses: actions/checkout@v4   # for CHANGELOG.md
+
+      - name: Download the built distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Attest build provenance for the release assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*"
+
+      - name: Extract this version's CHANGELOG section
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
         run: |
           set -euo pipefail
           python3 - "$VERSION" <<'PY' > RELEASE_NOTES.md
@@ -77,15 +165,41 @@ jobs:
           fi
           echo "Release notes:"; cat RELEASE_NOTES.md
 
-      - name: Create the tag and GitHub Release
-        if: steps.decide.outputs.go == 'yes'
+      - name: Create the tag and GitHub Release with the attested assets
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.decide.outputs.version }}
+          VERSION: ${{ needs.decide.outputs.version }}
         run: |
           set -euo pipefail
-          # Creates the tag at this merge commit and the Release with the notes, in one
-          # call. (A GITHUB_TOKEN-created tag won't re-trigger release.yml.)
+          # Creates the tag at this merge commit and the Release with the notes and the
+          # built sdist/wheel attached. (A GITHUB_TOKEN-created tag won't re-trigger a
+          # tag-push workflow — that is why publishing lives in this workflow.)
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "$VERSION" --notes-file RELEASE_NOTES.md
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file RELEASE_NOTES.md \
+            "dist/provenra-${VERSION}-py3-none-any.whl" \
+            "dist/provenra-${VERSION}.tar.gz"
           echo "Published release $VERSION."
+
+  publish:
+    name: publish to PyPI (Trusted Publishing)
+    needs: [decide, release]
+    if: needs.decide.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write        # OIDC for Trusted Publishing + PEP 740 attestations
+    steps:
+      - name: Download the built distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish to PyPI
+        # Pinned to the v1.14.3 commit: this job holds the OIDC identity.
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          # No password: Trusted Publishing authenticates via the OIDC token.
+          # PEP 740 attestations are generated by default under Trusted Publishing.
+          skip-existing: true

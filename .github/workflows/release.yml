@@ -7,6 +7,11 @@ name: Release notes
 # source of truth.
 #
 # Tags are bare semantic versions (e.g. 1.2.0); a leading "v" (v1.2.0) is tolerated.
+#
+# This fallback only writes the GitHub Release notes. It does NOT publish to PyPI — the
+# automated PyPI Trusted Publishing lives in release-on-merge.yml (the normal path). If
+# you release by hand-pushing a tag, also publish the distribution by hand:
+#   py -3.12 -m build && py -3.12 -m twine upload dist/*
 on:
   push:
     tags:
