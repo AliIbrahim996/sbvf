@@ -23,6 +23,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
   the convention the registry's `uvx` runtime hint expects. `server.json`'s
   `identifier` points at `provenra`.
 
+### Security
+
+- **Signed, automated PyPI releases.** Releases now publish to PyPI from CI via
+  Trusted Publishing (OIDC, no stored token) with [PEP 740](https://peps.python.org/pep-0740/)
+  attestations, and the sdist/wheel attached to each GitHub Release carry build-provenance
+  attestations verifiable with `gh attestation verify <file> --repo AliIbrahim996/sbvf`.
+
 ## [1.22.0] - 2026-12-28
 
 ### Added

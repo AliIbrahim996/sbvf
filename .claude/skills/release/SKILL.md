@@ -129,8 +129,13 @@ Sections, in order and only when they have entries: Breaking, Added, Changed, De
 Removed, Fixed, Security. One line per change, for the people who use SBVF; every Breaking
 line says what the user must do. Leave out tests, CI and internal-only tooling.
 
-Bump `__version__` in `sbvf/__init__.py` to `X.Y.Z` (`pyproject.toml` reads it, so the
-package version follows). Show the `## [X.Y.Z]` section to the user, then commit both files
+Bump the version to `X.Y.Z` in EVERY place it is pinned — a sync test fails CI if any
+drift from `__version__`:
+- `sbvf/__init__.py` `__version__` (`pyproject.toml` reads it, so the package version follows)
+- `.claude-plugin/plugin.json` `version`
+- `server.json` `version` AND `packages[0].version` (both fields)
+
+Show the `## [X.Y.Z]` section to the user, then commit the changelog and all version files
 alone as `Release X.Y.Z`.
 
 ### 6. Open the release pull request into main

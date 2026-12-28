@@ -49,28 +49,50 @@ The distribution name is **`provenra`** (the import package stays `sbvf`, like
 `uvx provenra` launches it directly — the convention the registry's `uvx`
 runtime hint expects. `server.json` already points `identifier` at `provenra`.
 
-**Step 1 — publish the package to PyPI (your account/token):**
+**Step 1 — publish the package to PyPI.**
+
+Automated (the normal path): a release built with the `/release` flow (see the README
+"Releasing" section) is published to PyPI by `release-on-merge.yml` via **Trusted
+Publishing** — OIDC, no token — with [PEP 740](https://peps.python.org/pep-0740/)
+attestations, and the sdist/wheel are attached to the GitHub Release with build-provenance
+attestations. This needs a **one-time Trusted Publisher** on PyPI (see below); it is
+already configured once that is done.
+
+One-time PyPI Trusted Publisher setup (owner, on pypi.org): `provenra` already exists, so
+go to the project's **Settings → Publishing → Add a new publisher (GitHub)** and enter —
+all must match exactly:
+
+| Field | Value |
+| --- | --- |
+| Owner | `AliIbrahim996` |
+| Repository | `sbvf` |
+| Workflow name | `release-on-merge.yml` |
+| Environment | `pypi` |
+
+Manual fallback (hand-pushed tag, or if the automated run can't publish), from the repo
+root with **Python 3.12**:
 
 ```
-python -m build                     # builds dist/provenra-<version>.tar.gz + .whl
-python -m twine upload dist/*       # uploads with your PyPI API token
+py -3.12 -m build                   # builds dist/provenra-<version>.tar.gz + .whl
+py -3.12 -m twine upload dist/*      # username __token__, password = your PyPI token
 ```
 
 The README (the PyPI description) already carries the `mcp-name:` marker that
 proves ownership; keep it exactly equal to `server.json`'s `name`.
 
-**Step 2 — register with the MCP registry (your GitHub, device-flow):**
+**Step 2 — register with the MCP registry (your GitHub, device-flow).** This step is
+still manual each release (automating it via the registry's OIDC flow is a follow-up):
 
 ```
-brew install mcp-publisher          # or download the binary
+# Windows: download mcp-publisher.exe from github.com/modelcontextprotocol/registry/releases
+# macOS:   brew install mcp-publisher
 mcp-publisher login github          # device-flow auth; namespace must be io.github.AliIbrahim996/*
 mcp-publisher validate              # checks server.json (name pattern, description <= 100 chars)
 mcp-publisher publish               # sends server.json to the registry
 ```
 
-This can also run from CI on a version tag (the registry publishes a GitHub Actions
-guide). Because the registry mirrors the version, bump `server.json`'s `version` with
-each release (the sync test covers it).
+Because the registry mirrors the version, `server.json`'s `version` is bumped with each
+release (a sync test enforces it).
 
 ---
 
