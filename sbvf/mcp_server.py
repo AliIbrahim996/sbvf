@@ -230,6 +230,8 @@ TOOLS = [
     {
         "name": "scan_path",
         "title": "Scan a file or folder",
+        "annotations": {"title": "Scan a file or folder",
+                        "readOnlyHint": True, "openWorldHint": False},
         "description": (
             "Run the Provenra/SBVF static engine on a file or directory already on "
             "disk and return the vulnerability findings (taint-traced injection, "
@@ -259,6 +261,8 @@ TOOLS = [
     {
         "name": "scan_snippet",
         "title": "Scan a code snippet",
+        "annotations": {"title": "Scan a code snippet",
+                        "readOnlyHint": True, "openWorldHint": False},
         "description": (
             "Scan a pasted snippet of source code (no file on disk needed) and "
             "return any vulnerabilities Provenra finds. Good for checking a bit of "
@@ -279,6 +283,8 @@ TOOLS = [
     {
         "name": "check_dependencies",
         "title": "Check dependencies for advisories",
+        "annotations": {"title": "Check dependencies for advisories",
+                        "readOnlyHint": True, "openWorldHint": True},
         "description": (
             "Read a project's lockfiles/manifests (requirements.txt, package-lock.json, "
             "composer.lock, pom.xml, …) and report dependencies with known published "
