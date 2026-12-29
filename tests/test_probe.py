@@ -121,6 +121,37 @@ class TestProbeControls(unittest.TestCase):
             "$res = mysqli_query($conn, \"SELECT * FROM t WHERE id=\" . $id);\n")})
         self.assertNotIn("sqli", _vulns(found))
 
+    # --- Yii false positives the reviewer flagged as High (status check 1.3 C) ---
+
+    def test_chtml_encode_is_not_xss(self):
+        # CHtml::encode() is Yii 1's htmlspecialchars — echoing its result is safe.
+        found = _scan({"view.php": (
+            "<?php\n"
+            "echo CHtml::encode($_GET['a']);\n")})
+        self.assertNotIn("xss", _vulns(found))
+
+    def test_chtml_hiddenfield_is_not_xss(self):
+        # CHtml::hiddenField() HTML-encodes its value attribute.
+        found = _scan({"view.php": (
+            "<?php\n"
+            "echo CHtml::hiddenField('a', $_GET['a']);\n")})
+        self.assertNotIn("xss", _vulns(found))
+
+    def test_cactiveform_validate_is_not_xss(self):
+        # CActiveForm::validate() returns a JSON string, safe to echo.
+        found = _scan({"view.php": (
+            "<?php\n"
+            "echo CActiveForm::validate($_POST['x']);\n")})
+        self.assertNotIn("xss", _vulns(found))
+
+    def test_include_word_inside_a_string_is_not_file_inclusion(self):
+        # The word "include" in a log message must not be read as an include sink.
+        found = _scan({"log.php": (
+            "<?php\n"
+            "$x = $_GET['v'];\n"
+            "Yii::log(\"request does not include any changes \" . $x);\n")})
+        self.assertNotIn("file_inclusion", _vulns(found))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

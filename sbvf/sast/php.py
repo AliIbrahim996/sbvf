@@ -58,7 +58,8 @@ LARAVEL_SOURCES = [
 SANITIZER_FUNCS = re.compile(
     r"\b(htmlspecialchars|htmlentities|intval|floatval|mysqli_real_escape_string|"
     r"real_escape_string|escapeshellarg|escapeshellcmd|basename|filter_var|"
-    r"Html::encode|urlencode|ctype_digit|preg_quote|e)\s*\(")
+    r"Html::encode|CHtml::encode|CHtml::hiddenField|CActiveForm::validate|"
+    r"urlencode|ctype_digit|preg_quote|e)\s*\(")
 # ... while a cast neutralises the value without parentheses: (int) $x
 CAST_SAN = re.compile(r"\((?:int|integer|float|double|bool|boolean)\)")
 
@@ -70,6 +71,11 @@ SANITIZER_CLASSES = {
     "htmlspecialchars": frozenset({"xss"}),
     "htmlentities": frozenset({"xss"}),
     "html::encode": frozenset({"xss"}),
+    # Yii 1 (CHtml): encode() is htmlspecialchars; hiddenField() HTML-encodes its
+    # value attribute. CActiveForm::validate() returns a JSON string (safe to echo).
+    "chtml::encode": frozenset({"xss"}),
+    "chtml::hiddenfield": frozenset({"xss"}),
+    "cactiveform::validate": frozenset({"xss"}),
     "e": frozenset({"xss"}),                       # Blade/Laravel e() escaper
     "mysqli_real_escape_string": frozenset({"sqli"}),
     "real_escape_string": frozenset({"sqli"}),
@@ -95,7 +101,10 @@ SQLI_SINKS = re.compile(
 )
 CMD_SINKS = re.compile(
     r"\b(system|exec|shell_exec|passthru|popen|proc_open)\s*\(")
-INCLUDE_SINKS = re.compile(r"\b(include|require)(_once)?\b")
+# include/require only in statement position: not as part of a longer identifier
+# ($included), a method/static call (->include, ::include), or (via _blank_strings)
+# the bare word inside a string literal (a log message that contains "include").
+INCLUDE_SINKS = re.compile(r"(?<![\w$>:])(include|require)(_once)?\b")
 CODE_SINKS = re.compile(r"\b(eval|assert|create_function)\s*\(")
 # Server-side template injection (4.6): calls that compile their argument as
 # template SOURCE. A generic ->render('view', $data) is not here on purpose: its
@@ -670,9 +679,43 @@ class PhpAnalyzer:
                     break
         return "".join(out)
 
+    @staticmethod
+    def _blank_strings(s: str) -> str:
+        """A same-length copy of ``s`` with the CONTENTS of '...'/"..." string
+        literals replaced by spaces (quotes kept). Sink KEYWORDS are matched against
+        this copy so a keyword inside a string literal — the word "include" in a log
+        message, say — is not mistaken for a real sink; because the length is
+        preserved, a match's offsets still index into the original statement, from
+        which the argument region (and its tainted variables) is sliced."""
+        out = list(s)
+        i, n = 0, len(s)
+        while i < n:
+            c = s[i]
+            if c in ("'", '"'):
+                q = c
+                i += 1
+                while i < n and s[i] != q:
+                    if s[i] == "\\":                 # skip an escaped char
+                        out[i] = " "
+                        if i + 1 < n:
+                            out[i + 1] = " "
+                        i += 2
+                        continue
+                    out[i] = " "
+                    i += 1
+                i += 1                               # past the closing quote
+            else:
+                i += 1
+        return "".join(out)
+
     def _check_stmt(self, line, stmt, tainted, findings):
+        # Match sink KEYWORDS against a copy with string contents blanked, so a
+        # keyword inside a literal is never a sink; regions are still sliced from the
+        # original stmt (same length -> same offsets). SSTI keeps the raw stmt: it
+        # matches resource prefixes (string:/eval:) that live inside a literal.
+        blanked = self._blank_strings(stmt)
         # SQL injection
-        m = SQLI_SINKS.search(stmt)
+        m = SQLI_SINKS.search(blanked)
         if m:
             region = self._sink_arg(self._region_after(stmt, m), m.group(0).strip("( "))
             src = self._taint_in(region, tainted, "sqli")
@@ -681,7 +724,7 @@ class PhpAnalyzer:
                                   src, region)
 
         # Command injection
-        m = CMD_SINKS.search(stmt)
+        m = CMD_SINKS.search(blanked)
         if m:
             region = self._sink_arg(self._region_after(stmt, m), m.group(1))
             src = self._taint_in(region, tainted, "command_injection")
@@ -690,7 +733,7 @@ class PhpAnalyzer:
                                   m.group(1), src, region)
 
         # Code injection
-        m = CODE_SINKS.search(stmt)
+        m = CODE_SINKS.search(blanked)
         if m:
             region = self._sink_arg(self._region_after(stmt, m), m.group(1))
             src = self._taint_in(region, tainted, "code_injection")
@@ -709,7 +752,7 @@ class PhpAnalyzer:
                 return self._emit(findings, "ssti", line, name, src, region)
 
         # File inclusion
-        m = INCLUDE_SINKS.search(stmt)
+        m = INCLUDE_SINKS.search(blanked)
         if m:
             region = stmt[m.end():]
             src = self._taint_in(region, tainted, "file_inclusion")
@@ -722,7 +765,7 @@ class PhpAnalyzer:
         # content sanitizer (even an int cast) does not make an id non-IDOR, so
         # this sink keeps the pre-4.1 "any sanitizer suppresses" semantics.
         if not self._line_guarded(line):
-            m = IDOR_SINKS.search(stmt)
+            m = IDOR_SINKS.search(blanked)
             if m:
                 region = self._region_after(stmt, m)
                 src = self._taint_in(region, tainted, None)
@@ -731,7 +774,7 @@ class PhpAnalyzer:
                                       (m.group(1) or m.group(2)), src, region)
 
         # XSS (echo/print of tainted output)
-        m = ECHO_SINKS.search(stmt)
+        m = ECHO_SINKS.search(blanked)
         if m:
             region = stmt[m.end():]
             src = self._taint_in(region, tainted, "xss")
