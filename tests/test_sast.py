@@ -622,9 +622,67 @@ class TestYii1SqlSources(unittest.TestCase):
         src = ("<?php\n$id = $_GET['id'];\n$row = collect($rows)->find($id);\n")
         self.assertEqual(self._sqli(src), [])
 
+    def test_non_model_find_and_exists_not_flagged(self):
+        # ->find()/->exists() on a non-model receiver are not AR queries.
+        self.assertEqual(self._sqli("<?php $x = $repo->find($_GET['id']);"), [])
+        self.assertEqual(
+            self._sqli("<?php $x = $disk->exists(\"avatars/\" . $_GET['f']);"), [])
+
     def test_findBySql_tainted_variable(self):
         src = ("<?php\n$q = \"select \" . $_GET['x'];\nCar::model()->findAllBySql($q);\n")
         self.assertTrue(self._sqli(src))
+
+    def test_prebuilt_condition_variable(self):
+        src = ("<?php\n$cond = \"n=\" . $_GET['n'];\nCar::model()->findAll($cond);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_model_variable_receiver(self):
+        src = ("<?php\n$m = Car::model();\n$m->findAll(\"n=\" . $_GET['n']);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_updateAll_condition_is_second_arg(self):
+        src = ("<?php\nCar::model()->updateAll(array('a' => 1), \"id=\" . $_GET['id']);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_array_condition_is_injectable(self):
+        # In Yii 1 an array condition initialises a CDbCriteria; the 'condition' key
+        # is raw SQL (unlike the bound 'params').
+        src = ("<?php\nCar::model()->findAll(array('condition' => \"n=\" . $_GET['n']));\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_criteria_constructor_array_is_injectable(self):
+        src = ("<?php\n$c = new CDbCriteria(array('condition' => \"n=\" . $_GET['n']));\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_criteria_constructor_params_only_is_clean(self):
+        src = ("<?php\n$c = new CDbCriteria(array('condition' => \"n=:n\", "
+               "'params' => array(':n' => $_GET['n'])));\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_criteria_var_still_registered_after_comment_apostrophe(self):
+        # An apostrophe in a comment must not blank the CDbCriteria registration.
+        src = ("<?php\n// don't drop this\n$c = new CDbCriteria;\n"
+               "$c->condition = \"n=\" . $_GET['n'];\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_criteria_property_in_braceless_if(self):
+        src = ("<?php\n$c = new CDbCriteria;\n"
+               "if (isset($_GET['n'])) $c->condition = \"n=\" . $_GET['n'];\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_foreach_array_map_intval_is_clean(self):
+        src = ("<?php\nforeach (array_map('intval', $_POST['ids']) as $i) "
+               "{ mysqli_query($c, \"id=\" . $i); }\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_foreach_loop_var_reused_in_clean_loop(self):
+        # A loop variable reused by a later foreach over a CLEAN array must not stay
+        # tainted (flow-sensitive kill in pass 2).
+        src = ("<?php\n"
+               "foreach ($_POST['x'] as $v) { mysqli_query($c, \"a=\" . $v); }\n"
+               "foreach ($rows as $v) { echo htmlspecialchars($v); }\n")
+        got = [(f.line, f.vuln) for f in PhpAnalyzer("yii").analyze("x.php", src)]
+        self.assertNotIn((3, "xss"), got)      # the second loop is clean
 
     def test_foreach_taints_loop_variable(self):
         src = ("<?php\n"

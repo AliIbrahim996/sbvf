@@ -22,20 +22,19 @@ How releases are cut is described in [Releasing](README.md#releasing).
   `provenra` console script runs the MCP server, so `uvx provenra` launches it —
   the convention the registry's `uvx` runtime hint expects. `server.json`'s
   `identifier` points at `provenra`.
-
-### Added
-
 - **Yii 1 SQL-injection coverage (PHP depth).** The analyzer now recognises Yii 1
   request sources — `Yii::app()->request->getParam()` / `getQuery()` / `getPost()`,
   also through `->getRequest()` — with the parameter and method recovered for live
   confirmation (a bare `->getParam(` is not treated as a source). New SQL sinks:
   a tainted, dynamically-built string in a `CDbCriteria` raw-SQL property
-  (`condition`/`order`/`group`/`having`/`join`/`select`) or `addCondition()` on a
-  `new CDbCriteria`, and an ActiveRecord finder on a dynamic string condition
-  (`Model::model()->findAll("n=" . $input)`, plus the `*BySql` raw-SQL finders).
-  Taint now flows through `foreach ($input as $v)` to the loop variable. Bound forms
-  stay clean — a parameterised condition with a `params` array, `compare()`,
-  `findByPk()`, and an in-memory `collect($x)->find()` are not flagged.
+  (`condition`/`order`/`group`/`having`/`join`/`select`), `addCondition()`, or the
+  `new CDbCriteria(array('condition' => …))` constructor; and an ActiveRecord finder
+  on an AR model receiver (`Model::model()->findAll("n=" . $input)`, a tainted
+  array condition, or a pre-built condition variable; the `*BySql` finders are raw
+  SQL). Taint now flows through `foreach ($input as $v)` to the loop variable. Bound
+  forms stay clean — a parameterised condition with a `params` array, `compare()`,
+  `findByPk()`, an in-memory `collect($x)->find()`, a non-model `$repo->find()`, and
+  `foreach (array_map('intval', …) as $i)` are not flagged.
 
 ### Fixed
 

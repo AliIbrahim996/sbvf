@@ -117,6 +117,23 @@ class TestDetectionProbe(unittest.TestCase):
             "}\n")})
         self.assertIn("sqli", _vulns(found))
 
+    def test_9_yii1_getQuery_inline(self):
+        # Row 2: the source is inline in the sink argument (status check 1.3 A).
+        found = _scan({"q.php": (
+            "<?php\n"
+            "Yii::app()->db->createCommand("
+            "\"select * from t where id=\" . Yii::app()->request->getQuery('id'));\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_10_cdbcriteria_condition_and_addcondition(self):
+        # Row 3: both CDbCriteria forms (status check 1.3 A).
+        prop = _scan({"c1.php": (
+            "<?php\n$c = new CDbCriteria;\n$c->condition = \"n=\" . $_GET['n'];\n")})
+        self.assertIn("sqli", _vulns(prop))
+        add = _scan({"c2.php": (
+            "<?php\n$c = new CDbCriteria;\n$c->addCondition(\"n=\" . $_GET['n']);\n")})
+        self.assertIn("sqli", _vulns(add))
+
 
 class TestProbeControls(unittest.TestCase):
     """The safe twins: the probe must not pass by reporting everything."""
@@ -189,6 +206,13 @@ class TestProbeControls(unittest.TestCase):
         # collect($rows)->find($id) is an in-memory lookup, not a DB query.
         found = _scan({"c.php": (
             "<?php\n$id = $_GET['id'];\n$row = collect($rows)->find($id);\n")})
+        self.assertNotIn("sqli", _vulns(found))
+
+    def test_non_model_repository_find_is_clean(self):
+        # ->find()/->exists() on a non-model receiver is not an ActiveRecord query.
+        found = _scan({"r.php": (
+            "<?php\n$x = $repo->find($_GET['id']);\n"
+            "$y = $disk->exists(\"a/\" . $_GET['f']);\n")})
         self.assertNotIn("sqli", _vulns(found))
 
 
