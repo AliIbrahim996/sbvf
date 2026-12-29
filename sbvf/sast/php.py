@@ -181,9 +181,9 @@ class PhpAnalyzer:
         # Structural facts from tree-sitter when available (4.3); None -> lexer.
         self._tree = None if rel_path.endswith(".blade.php") else php_ast.parse(source)
         self.parser_used = "treesitter" if self._tree is not None else "lexer"
-        tainted = {}            # "$var" -> source description
         self._sanitized = {}    # "$var" -> frozenset of classes it is already safe for
         self._origin = {}       # "$var" -> (param, method) of its originating input
+        self._sourced = set()   # (var, line) already reported to on_source (dedupe)
         findings: List[Finding] = []
         if not hasattr(self, "_summaries"):
             self._summaries = {}
@@ -195,24 +195,133 @@ class PhpAnalyzer:
             # (improvement 4.2) so call sites below can use them.
             self._summaries = {}
             self._build_summaries(source)
-        else:
-            # Summary sub-analysis: treat every parameter as a symbolic source so
-            # we can see which ones reach a sink / flow to the return value.
-            for p in seed_params:
-                tainted[p] = f"parameter '{p}'"
-                self._sanitized[p] = frozenset()
-                self._origin[p] = (p, "PARAM")
 
-        # Pass 1: propagate taint through assignments (fixpoint over statements).
-        # Flow-insensitive over-approximation: it records every variable that is
-        # ever tainted, independent of statement order, which pass 2 then refines.
+        # Per-function taint scoping. A local variable tainted inside one function
+        # must not leak into a sibling function (that produced cross-method false
+        # positives — e.g. a ``$id`` tainted in one controller action flagged a
+        # clean ``$id`` in another). Statements are split into the file scope and
+        # one scope per NAMED function body; closures / ``fn`` stay with the
+        # enclosing scope so ``use``/arrow capture keep working. Each scope carries
+        # its own taint/sanitized/origin, and only variables declared ``global``
+        # cross between a function and the file scope.
+        scopes = self._split_scopes(statements)        # [(sid, [stmts], [globals])]
+        all_globals = set()
+        for _sid, _st, gns in scopes:
+            all_globals |= set(gns)
+        # Summary sub-analysis seeds every parameter as a symbolic source so we can
+        # see which ones reach a sink / flow to the return value; seeds go into the
+        # file scope (sid 0 = the analysed body's top level).
+        param_seed = {p: (f"parameter '{p}'", frozenset(), (p, "PARAM"))
+                      for p in (seed_params or [])}
+
+        self._guard_ranges = self._compute_guard_ranges(source)
+        self._file_guarded = bool(_PHP_IDOR_GUARD.search(source))
+        # Enclosing function/method name per line, so a finding can be tied to the
+        # controller method that holds it (needed for Laravel route recovery, 4.5).
+        self._func_ranges = self._compute_func_ranges(source)
+
+        # Phase 1 (discovery): per-scope flow-insensitive taint, iterated so values
+        # a function declares ``global`` propagate to and from the file scope.
+        state = {}                 # sid -> (tainted, sanitized, origin)
+        file_globals = {}          # global-declared var -> (src, sanitized, origin)
+        for _ in range(6):
+            grew = False
+            for sid, stmts, gnames in scopes:
+                scope_seed = dict(param_seed) if sid == 0 else {}
+                imports = all_globals if sid == 0 else set(gnames)
+                for g in imports:
+                    if g in file_globals:
+                        scope_seed[g] = file_globals[g]
+                t, s, o = self._discover_scope(stmts, scope_seed)
+                state[sid] = (t, s, o)
+                exports = all_globals if sid == 0 else set(gnames)
+                for g in exports:
+                    if g in t and g not in file_globals:
+                        file_globals[g] = (t[g], s.get(g, frozenset()),
+                                           o.get(g, (g, "GET")))
+                        grew = True
+            if not grew:
+                break
+
+        # Phase 2 (sink check): flow-sensitive (improvement 4.4), per scope, each
+        # with its own live taint seeded from phase 1. A clean reassignment kills
+        # taint for the statements that follow; a block is entered with a copy and
+        # unioned back on exit, so a kill buried in a conditional does not leak out.
+        for sid, stmts, _g in scopes:
+            tainted, self._sanitized, self._origin = state[sid]
+            self._flow_check(stmts, tainted, findings)
+
+        # Restore the file scope for the two file-wide passes below.
+        _file_tainted, self._sanitized, self._origin = state[0]
+
+        # For a summary sub-analysis, record whether the function returns a value
+        # tainted by a real input source (not merely one of its parameters). Read
+        # only the file scope (its own body statements and taint).
+        if seed_params is not None:
+            file_stmts = next(st for sid, st, _g in scopes if sid == 0)
+            self._returns_source = self._compute_returns_source(
+                file_stmts, _file_tainted)
+
+        # Blade raw-echo ({!! $x !!}) for Laravel template files (file scope).
+        if rel_path.endswith(".blade.php"):
+            self._check_blade(source, _file_tainted, findings)
+
+        findings.sort(key=lambda f: (f.line, f.vuln, f.sink))
+        return findings
+
+    def _split_scopes(self, statements):
+        """Split the statement stream into the file scope (sid 0) and one scope per
+        NAMED function/method body, using the ``(line, depth, stmt)`` structure
+        rather than a source-line regex (which would mis-scope inline ``<script>``
+        in a view, a ``}`` inside a string, or two scopes sharing a line). A named
+        function header at depth d opens a scope whose body is every statement at
+        depth > d, until depth returns to <= d. Anonymous ``function``/``fn``
+        closures do not open a scope, so their ``use``/arrow captures stay in the
+        enclosing scope. Returns ``[(sid, [stmts], [global_var_names])]``, file
+        scope first, each function's ``global $x`` declarations collected."""
+        header = re.compile(
+            r"^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*"
+            r"function\s*&?\s*\w+\s*\(")
+        gdecl = re.compile(r"\bglobal\s+(\$\w+(?:\s*,\s*\$\w+)*)")
+        scopes = {0: []}
+        gnames = {0: []}
+        stack = []                 # (sid, open_depth)
+        counter = 0
+        for line, depth, stmt in statements:
+            while stack and depth <= stack[-1][1]:
+                stack.pop()
+            cur = stack[-1][0] if stack else 0
+            scopes[cur].append((line, depth, stmt))
+            blanked = self._blank_strings(stmt)
+            gm = gdecl.search(blanked)
+            if gm:
+                for v in re.findall(r"\$\w+", gm.group(1)):
+                    if v not in gnames[cur]:
+                        gnames[cur].append(v)
+            if header.match(blanked):
+                counter += 1
+                scopes[counter] = []
+                gnames[counter] = []
+                stack.append((counter, depth))
+        return [(sid, scopes[sid], gnames[sid]) for sid in sorted(scopes)]
+
+    def _discover_scope(self, stmts, seed):
+        """Phase-1 flow-insensitive taint for one scope. ``seed`` maps a variable to
+        ``(src, sanitized_classes, origin)`` for parameters (summary analysis) and
+        imported globals. Returns ``(tainted, sanitized, origin)`` for the scope;
+        emits no findings."""
+        tainted, sanitized, origin = {}, {}, {}
+        for v, (src, san, org) in seed.items():
+            tainted[v], sanitized[v], origin[v] = src, san, org
+        self._sanitized = sanitized      # _taint_rhs reads self._sanitized
+        self._origin = origin            # _remember_origin writes self._origin
         changed, guard = True, 0
         while changed and guard < 20:
             changed, guard = False, guard + 1
-            for line, _depth, stmt in statements:
-                # Match a real assignment ($var = ... or $var .= ...), but NOT a
-                # comparison: the (?!=) lookahead rejects == / === / etc. so a
-                # statement like `$x == $_GET['y'];` is not mistaken for `$x = ...`.
+            for line, _depth, stmt in stmts:
+                # A real assignment ($var = ... or $var .= ...), not a comparison:
+                # the (?!=) lookahead rejects == / === so `$x == $_GET['y'];` is
+                # not mistaken for `$x = ...`.
                 m = re.match(r"\s*(\$\w+)\s*\.?=(?!=)\s*(.+)", stmt)
                 if not m:
                     continue
@@ -220,39 +329,14 @@ class PhpAnalyzer:
                 src, san = self._taint_rhs(rhs, tainted)
                 if src and var not in tainted:
                     tainted[var] = src
-                    self._sanitized[var] = san
+                    sanitized[var] = san
                     self._remember_origin(var, rhs)
                     changed = True
-                    if on_source:
-                        on_source(src, line)
-
-        # Ownership/authorization signal scoped per function (so one guarded
-        # method does not suppress IDOR in a sibling method of the same file).
-        self._guard_ranges = self._compute_guard_ranges(source)
-        self._file_guarded = bool(_PHP_IDOR_GUARD.search(source))
-        # Enclosing function/method name per line, so a finding can be tied to the
-        # controller method that holds it (needed for Laravel route recovery, 4.5).
-        self._func_ranges = self._compute_func_ranges(source)
-
-        # Pass 2: flow-sensitive sink check (improvement 4.4). Walk the statements
-        # in order with a *live* taint set seeded from pass 1; when a variable is
-        # reassigned a clean value it is killed for the statements that follow, so
-        # ``$x = $_GET['id']; $x = 5; mysqli_query($x);`` is no longer reported.
-        # A block ({ ... }) is entered with a copy and its taint is unioned back on
-        # exit, so a kill buried in a conditional/loop body does not leak out (no
-        # false negatives) while an unconditional reassignment does.
-        self._flow_check(statements, tainted, findings)
-
-        # For a summary sub-analysis, record whether the function returns a value
-        # tainted by a real input source (not merely one of its parameters).
-        if seed_params is not None:
-            self._returns_source = self._compute_returns_source(statements, tainted)
-
-        # Blade raw-echo ({!! $x !!}) for Laravel template files.
-        if rel_path.endswith(".blade.php"):
-            self._check_blade(source, tainted, findings)
-
-        return findings
+                    key = (var, line)
+                    if self._on_source and key not in self._sourced:
+                        self._sourced.add(key)
+                        self._on_source(src, line)
+        return tainted, sanitized, origin
 
     # --- inter-procedural summaries (improvement 4.2) -----------------------
 
@@ -338,6 +422,10 @@ class PhpAnalyzer:
             s = getattr(self, "_summaries", {}).get(m.group(1))
             if s and s["returns_source"]:
                 return f"user input (returned by {m.group(1)}())"
+        for m in self._METHOD_WRAP.finditer(text):
+            s = getattr(self, "_summaries", {}).get(m.group(1))
+            if s and s["returns_source"]:
+                return f"user input (returned by {m.group(1)}())"
         return None
 
     @staticmethod
@@ -387,15 +475,16 @@ class PhpAnalyzer:
         return args[idx] if idx < len(args) else region
 
     def _check_helper_sinks(self, line, stmt, live, findings):
-        """4.2: a call to a local helper that funnels a parameter into a sink."""
+        """4.2: a call to a local helper that funnels a parameter into a sink. Bare
+        calls ``f(...)`` and same-file method wrappers ``$this->f(...)`` /
+        ``self::f(...)`` / ``static::f(...)`` both resolve to the summary keyed by
+        the bare name (a method wrapper would otherwise only be caught through the
+        old cross-function taint leak, so per-function scoping must resolve it)."""
         if stmt.lstrip().startswith("function"):
             return
-        for m in re.finditer(r"(?<![\w>$:])(\w+)\s*\(", stmt):
-            s = getattr(self, "_summaries", {}).get(m.group(1))
-            if not s or not s["sink_params"]:
-                continue
-            open_idx = stmt.find("(", m.start())
-            if open_idx == -1:
+        for name, open_idx in self._helper_calls(stmt):
+            s = getattr(self, "_summaries", {}).get(name)
+            if not s or not s["sink_params"] or open_idx == -1:
                 continue
             args = self._call_args(self._arg_region(stmt, open_idx))
             for pname, vuln in s["sink_params"]:
@@ -407,8 +496,22 @@ class PhpAnalyzer:
                     src = self._taint_in(args[idx], live, vuln)
                     if src:
                         self._emit(findings, vuln, line,
-                                   f"{m.group(1)}() -> {vuln} sink", src, args[idx])
+                                   f"{name}() -> {vuln} sink", src, args[idx])
                         return
+
+    # A same-file method wrapper on $this/self/static resolves to its bare-name
+    # summary; arbitrary ``$obj->`` and ``Class::`` calls are deferred (PR for 1.3 A).
+    _METHOD_WRAP = re.compile(r"(?:\$this\s*->|self\s*::|static\s*::)\s*(\w+)\s*\(")
+
+    def _helper_calls(self, stmt):
+        """(name, '('-index) for each resolvable helper call in *stmt*: bare
+        ``f(`` calls and ``$this->``/``self::``/``static::`` method wrappers."""
+        calls = []
+        for m in re.finditer(r"(?<![\w>$:])(\w+)\s*\(", stmt):
+            calls.append((m.group(1), stmt.find("(", m.start())))
+        for m in self._METHOD_WRAP.finditer(stmt):
+            calls.append((m.group(1), stmt.find("(", m.start())))
+        return calls
 
     def _flow_check(self, statements, tainted, findings):
         """Ordered, block-scoped sink pass that kills taint on clean reassignment."""
