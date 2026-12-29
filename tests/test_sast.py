@@ -487,6 +487,67 @@ class TestInterproceduralPhp(unittest.TestCase):
                "q($conn, 5);\n")
         self.assertEqual([f for f in self._php(src) if f.vuln == "sqli"], [])
 
+    # --- per-function taint scoping (locals do not leak across methods) ---------
+
+    def test_local_taint_does_not_leak_into_sibling_method(self):
+        # A $id tainted in one method must NOT flag a clean $id in another method
+        # (the cross-method false positive the reviewer's status check found).
+        src = ("<?php\n"
+               "class C {\n"
+               "  public function a() { $id = $_GET['id']; echo $id; }\n"
+               "  public function b() { mysqli_query($c, \"id=\" . $id); }\n"
+               "}\n")
+        self.assertEqual([f for f in self._php(src) if f.vuln == "sqli"], [])
+
+    def test_intra_method_taint_still_reported(self):
+        src = ("<?php\n"
+               "class C {\n"
+               "  public function a() { $id = $_GET['id']; mysqli_query($c, \"id=\" . $id); }\n"
+               "}\n")
+        self.assertTrue(any(f.vuln == "sqli" for f in self._php(src)))
+
+    def test_this_method_wrapper_resolves_at_call_site(self):
+        # $this->load($id) funnels a tainted argument into a sink in load(); it must
+        # be found by summary resolution (not the old cross-function leak), so it
+        # fires even when the callee's parameter has a different name.
+        src = ("<?php\n"
+               "class C {\n"
+               "  public function run() { $id = $_GET['id']; $this->load($id); }\n"
+               "  public function load($p) { mysqli_query($c, \"id=\" . $p); }\n"
+               "}\n")
+        got = [f for f in self._php(src) if f.vuln == "sqli"]
+        self.assertTrue(got, "method-wrapper sink through $this-> must be found")
+        self.assertEqual(got[0].line, 3)          # reported at the call site
+
+    def test_two_classes_same_method_name_stay_separate(self):
+        # A clean $id in A::run() must not inherit taint from B::run()'s $id.
+        src = ("<?php\n"
+               "class A { public function run() { $id = 5; mysqli_query($c, \"a=\" . $id); } }\n"
+               "class B { public function run() { $id = $_GET['id']; mysqli_query($c, \"b=\" . $id); } }\n")
+        got = sorted(f.line for f in self._php(src) if f.vuln == "sqli")
+        self.assertEqual(got, [3])                # only B::run()
+
+    def test_global_declaration_carries_taint_both_ways(self):
+        into = ("<?php\n"
+                "$db = $_GET['q'];\n"
+                "function run() { global $db; mysqli_query($c, \"q=\" . $db); }\n")
+        self.assertTrue(any(f.vuln == "sqli" for f in self._php(into)),
+                        "global imports file-scope taint into a function")
+        out = ("<?php\n"
+               "function set() { global $db; $db = $_GET['q']; }\n"
+               "echo $db;\n")
+        self.assertTrue(any(f.vuln == "xss" for f in self._php(out)),
+                        "global exports a function's taint to the file scope")
+
+    def test_closure_use_capture_still_reported(self):
+        src = ("<?php\n"
+               "function run() {\n"
+               "  $id = $_GET['id'];\n"
+               "  $f = function () use ($id) { mysqli_query($c, \"id=\" . $id); };\n"
+               "  $f();\n"
+               "}\n")
+        self.assertTrue(any(f.vuln == "sqli" for f in self._php(src)))
+
 
 from unittest import mock                                    # noqa: E402
 from sbvf.sast import php_ast                                 # noqa: E402

@@ -30,6 +30,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
   result is no longer reported as XSS; and the `include`/`require` sink no longer
   matches the bare word inside a string literal (e.g. the word "include" in a log
   message), which was reported as a high-severity file inclusion.
+- **Per-function taint scoping (PHP).** A local variable tainted in one function no
+  longer leaks into a sibling function, so a tainted `$id` in one controller action
+  stops producing a false positive on a clean `$id` in another. Each function body
+  is its own taint scope (closures and `fn` stay with the enclosing scope); only
+  variables declared `global` cross between a function and the file scope. Calls
+  through `$this->`, `self::` and `static::` to a same-file method now resolve to
+  that method's summary, so a sink reached through such a wrapper is still found.
 
 ### Security
 
