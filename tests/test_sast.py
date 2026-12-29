@@ -549,6 +549,104 @@ class TestInterproceduralPhp(unittest.TestCase):
         self.assertTrue(any(f.vuln == "sqli" for f in self._php(src)))
 
 
+class TestYii1SqlSources(unittest.TestCase):
+    """Status check 1.3 A: Yii 1 request sources + ActiveRecord/CDbCriteria SQL
+    sinks + foreach taint that the reviewer found were missed."""
+
+    def _sqli(self, src):
+        return [(f.line, f.param, f.method)
+                for f in PhpAnalyzer("yii").analyze("x.php", src) if f.vuln == "sqli"]
+
+    def test_yii1_getParam_into_createCommand(self):
+        src = ("<?php\n"
+               "$id = Yii::app()->request->getParam('id');\n"
+               "Yii::app()->db->createCommand(\"select * from t where id=\" . $id);\n")
+        got = self._sqli(src)
+        self.assertTrue(got)
+        self.assertEqual(got[0][1], "id")              # param recovered for live proof
+
+    def test_yii1_getQuery_inline(self):
+        src = ("<?php\n"
+               "Yii::app()->db->createCommand("
+               "\"select * from t where id=\" . Yii::app()->request->getQuery('id'));\n")
+        self.assertEqual([(l, p, m) for l, p, m in self._sqli(src)], [(2, "id", "GET")])
+
+    def test_yii1_getRequest_variant(self):
+        src = ("<?php\n"
+               "$id = Yii::app()->getRequest()->getPost('id');\n"
+               "Yii::app()->db->createCommand(\"... \" . $id);\n")
+        self.assertEqual([m for _l, _p, m in self._sqli(src)], ["POST"])
+
+    def test_bare_getParam_is_not_a_source(self):
+        # a getParam on some unrelated object must not be a Yii request source
+        src = ("<?php\n"
+               "$x = $service->getParam('id');\n"
+               "mysqli_query($c, \"... \" . $x);\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_cdbcriteria_condition_property(self):
+        src = ("<?php\n$c = new CDbCriteria;\n$c->condition = \"n=\" . $_GET['n'];\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_cdbcriteria_add_condition(self):
+        src = ("<?php\n$c = new CDbCriteria;\n$c->addCondition(\"n=\" . $_GET['n']);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_cdbcriteria_parameterized_is_clean(self):
+        src = ("<?php\n$c = new CDbCriteria;\n"
+               "$c->condition = \"n=:n\";\n$c->params = array(':n' => $_GET['n']);\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_cdbcriteria_compare_is_clean(self):
+        src = ("<?php\n$c = new CDbCriteria;\n$c->compare('n', $_GET['n']);\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_property_assignment_on_non_criteria_is_clean(self):
+        # $x->condition = tainted must not fire unless $x is a CDbCriteria
+        src = ("<?php\n$x = new Thing;\n$x->condition = \"n=\" . $_GET['n'];\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_activerecord_findAll_dynamic_string(self):
+        src = ("<?php\nCar::model()->findAll(\"n=\" . $_GET['n']);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_activerecord_findAll_parameterized_is_clean(self):
+        src = ("<?php\nCar::model()->findAll(\"n=:n\", array(':n' => $_GET['n']));\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_activerecord_findByPk_bound_is_clean(self):
+        src = ("<?php\nCar::model()->findByPk($_GET['id']);\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_collection_find_not_flagged(self):
+        src = ("<?php\n$id = $_GET['id'];\n$row = collect($rows)->find($id);\n")
+        self.assertEqual(self._sqli(src), [])
+
+    def test_findBySql_tainted_variable(self):
+        src = ("<?php\n$q = \"select \" . $_GET['x'];\nCar::model()->findAllBySql($q);\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_foreach_taints_loop_variable(self):
+        src = ("<?php\n"
+               "foreach ($_POST['ids'] as $i) {\n"
+               "  mysqli_query($c, \"select * from t where id=\" . $i);\n}\n")
+        got = self._sqli(src)
+        self.assertTrue(got)
+        self.assertEqual(got[0][2], "POST")            # method recovered from $_POST
+
+    def test_foreach_key_value_form(self):
+        src = ("<?php\n"
+               "foreach ($_GET['f'] as $k => $v) {\n"
+               "  mysqli_query($c, \"select \" . $v);\n}\n")
+        self.assertTrue(self._sqli(src))
+
+    def test_foreach_clean_array_is_not_tainted(self):
+        src = ("<?php\n"
+               "foreach (array(1, 2, 3) as $i) {\n"
+               "  mysqli_query($c, \"select * from t where id=\" . $i);\n}\n")
+        self.assertEqual(self._sqli(src), [])
+
+
 from unittest import mock                                    # noqa: E402
 from sbvf.sast import php_ast                                 # noqa: E402
 

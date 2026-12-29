@@ -90,6 +90,33 @@ class TestDetectionProbe(unittest.TestCase):
             "}\n")})
         self.assertIn("sqli", _vulns(found))
 
+    def test_6_yii1_request_source(self):
+        # Yii 1 Yii::app()->request->getParam() into a query (status check 1.3 A).
+        found = _scan({"controllers/SiteController.php": (
+            "<?php\n"
+            "class SiteController extends CController {\n"
+            "  public function actionView() {\n"
+            "    $id = Yii::app()->request->getParam('id');\n"
+            "    Yii::app()->db->createCommand(\"select * from t where id=\" . $id);\n"
+            "  }\n"
+            "}\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_7_yii1_activerecord_dynamic_condition(self):
+        # Car::model()->findAll("n=" . $_GET['n']) (status check 1.3 A).
+        found = _scan({"model.php": (
+            "<?php\nCar::model()->findAll(\"n=\" . $_GET['n']);\n")})
+        self.assertIn("sqli", _vulns(found))
+
+    def test_8_foreach_over_request_array(self):
+        # foreach ($_POST['ids'] as $i) { ... $i ... } (status check 1.3 A).
+        found = _scan({"loop.php": (
+            "<?php\n"
+            "foreach ($_POST['ids'] as $i) {\n"
+            "  mysqli_query($c, \"select * from t where id=\" . $i);\n"
+            "}\n")})
+        self.assertIn("sqli", _vulns(found))
+
 
 class TestProbeControls(unittest.TestCase):
     """The safe twins: the probe must not pass by reporting everything."""
@@ -151,6 +178,18 @@ class TestProbeControls(unittest.TestCase):
             "$x = $_GET['v'];\n"
             "Yii::log(\"request does not include any changes \" . $x);\n")})
         self.assertNotIn("file_inclusion", _vulns(found))
+
+    def test_yii_parameterized_activerecord_is_clean(self):
+        # A bound condition (static string + params array) is not SQL injection.
+        found = _scan({"model.php": (
+            "<?php\nCar::model()->findAll(\"n=:n\", array(':n' => $_GET['n']));\n")})
+        self.assertNotIn("sqli", _vulns(found))
+
+    def test_in_memory_collection_find_is_clean(self):
+        # collect($rows)->find($id) is an in-memory lookup, not a DB query.
+        found = _scan({"c.php": (
+            "<?php\n$id = $_GET['id'];\n$row = collect($rows)->find($id);\n")})
+        self.assertNotIn("sqli", _vulns(found))
 
 
 if __name__ == "__main__":

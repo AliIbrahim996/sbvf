@@ -40,6 +40,14 @@ YII_SOURCES = [
     (re.compile(r"\$this->request->(get|post|getQueryParam|getBodyParam)"), "Yii request"),
     (re.compile(r"->getQueryParam\b|->getBodyParam\b"), "Yii request param"),
 ]
+# Yii 1 request helpers: Yii::app()->request->getParam('id') / getQuery / getPost,
+# and the same through ->getRequest(). A bare ``->getParam(`` is deliberately NOT a
+# source (too generic — many unrelated APIs have a getParam): it must follow the Yii
+# request object.
+_YII1_REQ = r"Yii::app\(\)\s*->\s*(?:request|getRequest\(\))\s*->\s*(getParam|getQuery|getPost)"
+YII1_SOURCES = [
+    (re.compile(_YII1_REQ), "Yii 1 request"),
+]
 # Laravel request helpers.
 LARAVEL_SOURCES = [
     (re.compile(r"\$request->(input|get|query|all|post|json|only|except|string|integer|boolean)\b"),
@@ -141,6 +149,10 @@ SINK_ARG = {
     "system": 0, "shell_exec": 0, "passthru": 0, "popen": 0, "proc_open": 0,
     "eval": 0, "assert": 0,
     "createtemplate": 0, "render": 0, "fetch": 0, "display": 0,   # SSTI sinks only
+    # Yii 1 ActiveRecord finders: the raw condition/SQL is the first argument.
+    "find": 0, "findall": 0, "findbysql": 0, "findallbysql": 0,
+    "count": 0, "countbysql": 0, "deleteall": 0, "updateall": 0, "exists": 0,
+    "addcondition": 0,                               # CDbCriteria->addCondition(cond)
 }
 
 
@@ -157,6 +169,28 @@ LARAVEL_METHOD_KEY = re.compile(
 LARAVEL_FACADE_KEY = re.compile(
     r"Input::\s*(get|input|post|query)\s*\(\s*['\"]([\w\-]+)['\"]")
 LARAVEL_ARRAY_KEY = re.compile(r"\$request\s*\[\s*['\"]([\w\-]+)['\"]")
+# Yii 1 request accessor naming a parameter, for the same (param, method) recovery:
+#   Yii::app()->request->getQuery('id') -> ("id", "GET")
+YII1_METHOD_KEY = re.compile(_YII1_REQ + r"\s*\(\s*['\"]([\w\-]+)['\"]")
+
+# --- Yii 1 ActiveRecord / CDbCriteria SQL sinks (status check 1.3 A) ----------
+# A variable assigned ``new CDbCriteria`` whose raw-SQL property or addCondition()
+# receives a tainted, dynamically-built string is a SQL injection. Parameterised
+# use ($c->condition = "n=:n"; $c->params = ...) stays safe (not dynamic).
+CRITERIA_NEW = re.compile(r"(\$\w+)\s*=\s*new\s+CDbCriteria\b")
+CRITERIA_PROP = re.compile(
+    r"(\$\w+)\s*->\s*(condition|order|group|having|join|select)\s*\.?=(?!=)\s*(.+)")
+CRITERIA_ADD = re.compile(r"(\$\w+)\s*->\s*addCondition\s*\(")
+# Yii 1 ActiveRecord finders that take a raw string condition (or raw SQL) as their
+# first argument. ``findByPk`` / ``*ByAttributes`` bind their input and are excluded;
+# an array condition (keys are column names, values are bound) is skipped at the sink.
+YII_AR_SINK = re.compile(
+    r"->\s*(find|findAll|findBySql|findAllBySql|count|countBySql|deleteAll|updateAll|exists)\s*\(")
+
+# foreach ($expr as [$k =>] $v): the loop variables inherit the taint of $expr, so
+# ``foreach ($_POST['ids'] as $i) { ... $i ... }`` taints $i (never a taint kill).
+FOREACH_HEAD = re.compile(
+    r"foreach\s*\(\s*(.+?)\s+as\s+(?:(\$\w+)\s*=>\s*)?(\$\w+)\s*\)")
 
 
 class PhpAnalyzer:
@@ -164,11 +198,11 @@ class PhpAnalyzer:
         self.framework = framework
         self.sources = list(NATIVE_SOURCES)
         if framework == "yii":
-            self.sources += YII_SOURCES
+            self.sources += YII_SOURCES + YII1_SOURCES
         elif framework == "laravel":
             self.sources += LARAVEL_SOURCES
         else:  # native: still allow Yii/Laravel helpers to be recognised if present
-            self.sources += YII_SOURCES + LARAVEL_SOURCES
+            self.sources += YII_SOURCES + YII1_SOURCES + LARAVEL_SOURCES
 
     # --- public -------------------------------------------------------------
 
@@ -219,6 +253,9 @@ class PhpAnalyzer:
         # Enclosing function/method name per line, so a finding can be tied to the
         # controller method that holds it (needed for Laravel route recovery, 4.5).
         self._func_ranges = self._compute_func_ranges(source)
+        # Variables assigned ``new CDbCriteria`` anywhere in the file: a raw-SQL
+        # property/addCondition on one of these is a Yii 1 SQL-injection sink.
+        self._criteria_vars = set(CRITERIA_NEW.findall(self._blank_strings(source)))
 
         # Phase 1 (discovery): per-scope flow-insensitive taint, iterated so values
         # a function declares ``global`` propagate to and from the file scope.
@@ -319,6 +356,9 @@ class PhpAnalyzer:
         while changed and guard < 20:
             changed, guard = False, guard + 1
             for line, _depth, stmt in stmts:
+                if self._foreach_taint(stmt, tainted, sanitized, record_origin=True):
+                    changed = True
+                    continue
                 # A real assignment ($var = ... or $var .= ...), not a comparison:
                 # the (?!=) lookahead rejects == / === so `$x == $_GET['y'];` is
                 # not mistaken for `$x = ...`.
@@ -474,6 +514,30 @@ class PhpAnalyzer:
         idx = pick(len(args)) if callable(pick) else pick
         return args[idx] if idx < len(args) else region
 
+    def _check_criteria_sink(self, line, stmt, blanked, tainted, findings) -> bool:
+        """Yii 1 CDbCriteria SQL injection: a tainted, dynamically-built string
+        assigned to a raw-SQL property (condition/order/group/having/join/select) or
+        passed to addCondition() on a ``new CDbCriteria`` variable. Returns True when
+        a finding is emitted. Parameterised use (static ``condition`` + ``params``)
+        is not dynamic, so it is not flagged."""
+        pm = CRITERIA_PROP.match(stmt)
+        if pm and pm.group(1) in self._criteria_vars:
+            region = pm.group(3)
+            src = self._taint_in(region, tainted, "sqli")
+            if src and self._is_dynamic(region):
+                self._emit(findings, "sqli", line,
+                           "CDbCriteria->" + pm.group(2), src, region)
+                return True
+        am = CRITERIA_ADD.search(blanked)
+        if am and am.group(1) in self._criteria_vars:
+            region = self._sink_arg(self._region_after(stmt, am), "addcondition")
+            src = self._taint_in(region, tainted, "sqli")
+            if src and self._is_dynamic(region):
+                self._emit(findings, "sqli", line,
+                           "CDbCriteria->addCondition", src, region)
+                return True
+        return False
+
     def _check_helper_sinks(self, line, stmt, live, findings):
         """4.2: a call to a local helper that funnels a parameter into a sink. Bare
         calls ``f(...)`` and same-file method wrappers ``$this->f(...)`` /
@@ -544,9 +608,37 @@ class PhpAnalyzer:
         finally:
             self._sanitized = saved_san
 
+    def _foreach_taint(self, stmt, tainted, san, record_origin):
+        """``foreach ($expr as [$k =>] $v)``: if ``$expr`` is tainted, taint the loop
+        variable(s) with its source (never a kill). Returns True when it newly taints
+        a loop variable. Matched on the original statement so the request parameter
+        in ``$expr`` is still recoverable for live confirmation."""
+        fm = FOREACH_HEAD.search(stmt)
+        if not fm:
+            return False
+        itexpr, kvar, vvar = fm.group(1), fm.group(2), fm.group(3)
+        src, s = self._taint_rhs(itexpr, tainted)
+        if not src:
+            return False
+        changed = False
+        for lv in (kvar, vvar):
+            if not lv:
+                continue
+            if tainted.get(lv) != src:
+                tainted[lv] = src
+                san[lv] = s
+                if record_origin:
+                    self._remember_origin(lv, itexpr)
+                changed = True
+            else:
+                san.setdefault(lv, s)
+        return changed
+
     def _apply_assign_live(self, stmt, live, live_san):
         """Update the live taint set for an assignment statement: (re)taint the
         target from a tainted RHS, or kill it on a clean plain assignment."""
+        if self._foreach_taint(stmt, live, live_san, record_origin=False):
+            return
         m = re.match(r"\s*(\$\w+)\s*(\.)?=(?!=)\s*(.+)", stmt)
         if not m:
             return
@@ -657,6 +749,10 @@ class PhpAnalyzer:
         m = LARAVEL_ARRAY_KEY.search(text)
         if m:
             return (m.group(1), "REQUEST")
+        m = YII1_METHOD_KEY.search(text)
+        if m:
+            return (m.group(2),
+                    {"getQuery": "GET", "getPost": "POST"}.get(m.group(1), "REQUEST"))
         return None
 
     def _endpoint_for(self, region: str):
@@ -825,6 +921,31 @@ class PhpAnalyzer:
             if src and self._is_dynamic(region):
                 return self._emit(findings, "sqli", line, m.group(0).strip("("),
                                   src, region)
+
+        # Yii 1 ActiveRecord finder with a raw, dynamically-built string condition
+        # (Car::model()->findAll("n=" . $_GET['n'])). The condition is the first
+        # argument; an array condition (keys static, values bound) is skipped. The
+        # explicit raw-SQL finders (*BySql) fire on any dynamic tainted argument;
+        # the ambiguous names (find/findAll/count/deleteAll/updateAll/exists) require
+        # a dynamic STRING condition, so an in-memory ``collect($x)->find($id)`` or a
+        # bound ``findByPk`` is not mistaken for a query.
+        m = YII_AR_SINK.search(blanked)
+        if m:
+            method = m.group(1)
+            region = self._sink_arg(self._region_after(stmt, m), method)
+            raw_sql = method.lower() in ("findbysql", "findallbysql", "countbysql")
+            is_string = "'" in region or '"' in region
+            if (not region.lstrip().startswith(("array(", "["))
+                    and self._is_dynamic(region) and (raw_sql or is_string)):
+                src = self._taint_in(region, tainted, "sqli")
+                if src:
+                    return self._emit(findings, "sqli", line,
+                                      method + "() condition", src, region)
+
+        # Yii 1 CDbCriteria: a tainted, dynamic string into a raw-SQL property or
+        # addCondition() of a `new CDbCriteria` object is a SQL injection.
+        if self._check_criteria_sink(line, stmt, blanked, tainted, findings):
+            return
 
         # Command injection
         m = CMD_SINKS.search(blanked)
