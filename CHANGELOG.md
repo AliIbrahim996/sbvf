@@ -23,6 +23,14 @@ How releases are cut is described in [Releasing](README.md#releasing).
   the convention the registry's `uvx` runtime hint expects. `server.json`'s
   `identifier` points at `provenra`.
 
+### Fixed
+
+- **Fewer false positives on Yii code.** `CHtml::encode()`, `CHtml::hiddenField()`
+  and `CActiveForm::validate()` are now recognised as output-safe, so echoing their
+  result is no longer reported as XSS; and the `include`/`require` sink no longer
+  matches the bare word inside a string literal (e.g. the word "include" in a log
+  message), which was reported as a high-severity file inclusion.
+
 ### Security
 
 - **Signed, automated PyPI releases.** Releases now publish to PyPI from CI via
