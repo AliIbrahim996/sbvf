@@ -4278,5 +4278,37 @@ class TestReport(unittest.TestCase):
         self.assertNotIn("PROOF-BODY-MARKER-XYZ", to_html(res))
 
 
+class TestScanCodeEncoding(unittest.TestCase):
+    """scan_code's progress output must not crash when stdout cannot encode a
+    non-ASCII path/finding. The MCP server shells out to `scan_code ... --json`
+    and captures stdout, so on Windows the stream falls back to cp1252 and a CJK
+    path used to raise UnicodeEncodeError and abort the scan."""
+
+    def test_non_encodable_output_does_not_crash(self):
+        import io
+        from sbvf import scan_code
+        with tempfile.TemporaryDirectory() as d:
+            # a CJK directory + filename and a finding, so on_step prints the path
+            sub = os.path.join(d, "\u6a21\u5757")      # 模块
+            os.makedirs(sub)
+            with open(os.path.join(sub, "\u65e5\u672c\u8a9e.py"), "w", encoding="utf-8") as fh:
+                fh.write("import os\nos.system(input())\n")
+            # a cp1252 stream (errors=strict) is exactly the Windows-pipe case
+            cp1252_out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+            cp1252_err = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+            old_out, old_err = sys.stdout, sys.stderr
+            sys.stdout, sys.stderr = cp1252_out, cp1252_err
+            try:
+                try:
+                    scan_code.main([d])                # must reconfigure the streams
+                except SystemExit:
+                    pass                               # exits non-zero when findings exist
+            finally:
+                sys.stdout, sys.stderr = old_out, old_err
+            # the finding line (with the CJK path) was written, not dropped
+            cp1252_out.seek(0)
+            self.assertIn("\u6a21\u5757", cp1252_out.buffer.getvalue().decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

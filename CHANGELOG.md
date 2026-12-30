@@ -11,6 +11,14 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Fixed
 
+- **`scan_code` no longer crashes on non-ASCII output under a legacy console.**
+  The progress/finding lines are printed to stdout; when stdout is a pipe (the MCP
+  server shells out to `scan_code … --json` and captures it) Python falls back to the
+  locale encoding — cp1252 on a default Windows install — and a scanned path or
+  finding containing characters it can't represent (CJK, Cyrillic, …) raised
+  `UnicodeEncodeError` and aborted the whole scan. `scan_code` now reconfigures
+  stdout/stderr to UTF-8 (`errors="replace"`) on start, so a scan runs to completion
+  regardless of the console encoding.
 - **Documentation files are no longer misread as pip manifests.** A file whose name
   merely ends in `requirements.txt` (e.g. Yii's `docs/blog/.../start.requirements.txt`,
   a prose "Requirements Analysis" document) was parsed as a `requirements.txt` manifest,
