@@ -11,6 +11,12 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Fixed
 
+- **MCP server reads the scan subprocess as UTF-8.** The companion to the
+  `scan_code` fix below: the MCP server captures the child scan's stdout with
+  `subprocess.run(text=True)`, which on a default Windows console decoded the
+  child's (UTF-8) output as cp1252 and crashed the reader thread on a CJK/Cyrillic
+  path. The call now decodes as UTF-8 (`errors="replace"`), so `scan_path` on a
+  non-ASCII path completes end to end.
 - **`scan_code` no longer crashes on non-ASCII output under a legacy console.**
   The progress/finding lines are printed to stdout; when stdout is a pipe (the MCP
   server shells out to `scan_code … --json` and captures it) Python falls back to the

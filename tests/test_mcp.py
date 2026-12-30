@@ -243,5 +243,35 @@ class TestOriginGuard(unittest.TestCase):
         self.assertTrue(m._origin_allowed("https://app.example"))
 
 
+class TestRunScanEncoding(unittest.TestCase):
+    """The scan subprocess must be read as UTF-8. scan_code emits UTF-8 progress
+    output; without an explicit encoding the parent falls back to the locale
+    codec (cp1252 on Windows) and a CJK/Cyrillic path crashes the reader thread.
+    Linux CI can't reach the crash, so assert the decode kwargs directly."""
+
+    def test_subprocess_decoded_as_utf8_replace(self):
+        import json
+        captured = {}
+
+        def fake_run(cmd, **kw):
+            captured.update(kw)
+            out = cmd[cmd.index("--json") + 1]
+            with open(out, "w", encoding="utf-8") as fh:
+                json.dump({"findings": [], "counts": {}}, fh)
+
+            class _P:
+                returncode, stdout, stderr = 0, "", ""
+            return _P()
+
+        orig = m.subprocess.run
+        m.subprocess.run = fake_run
+        try:
+            m._run_scan(os.getcwd(), [])
+        finally:
+            m.subprocess.run = orig
+        self.assertEqual(captured.get("encoding"), "utf-8")
+        self.assertEqual(captured.get("errors"), "replace")
+
+
 if __name__ == "__main__":
     unittest.main()
