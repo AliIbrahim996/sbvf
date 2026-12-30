@@ -1,6 +1,6 @@
 {
   "name": "provenra",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "description": "Provenra (SBVF) — scan code for vulnerabilities with taint-traced detection across Python, JavaScript/TypeScript and PHP, dependency CVE and slopsquat checks, and an exploitability-first verdict. The static engine is Python standard-library only.",
   "author": { "name": "Ali Ibrahim" },
   "homepage": "https://aliibrahim996.github.io/sbvf/",

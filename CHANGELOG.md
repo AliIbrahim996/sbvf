@@ -9,6 +9,8 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-30
+
 ### Added
 
 - **Automated MCP Registry publishing on each release.** After a release is published
@@ -699,7 +701,8 @@ and CI/CD integrations.
   secret redaction in findings, git-credential scrubbing, and a clone size cap for
   remote-repository scans.
 
-[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.22.0...HEAD
+[Unreleased]: https://github.com/AliIbrahim996/sbvf/compare/1.23.0...HEAD
+[1.23.0]: https://github.com/AliIbrahim996/sbvf/compare/1.22.0...1.23.0
 [1.22.0]: https://github.com/AliIbrahim996/sbvf/compare/1.21.0...1.22.0
 [1.21.0]: https://github.com/AliIbrahim996/sbvf/compare/1.20.0...1.21.0
 [1.20.0]: https://github.com/AliIbrahim996/sbvf/compare/1.19.0...1.20.0
