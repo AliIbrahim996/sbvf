@@ -43,6 +43,23 @@ from .sast.model import Step
 from .sast.repo import RepoURLError, clone_repo, is_repo_url, normalize_repo_url, remove_tree
 
 
+def _force_utf8_streams():
+    """Make stdout/stderr encode as UTF-8 so progress output never crashes.
+
+    scan_code prints finding/progress lines to stdout. When stdout is a pipe
+    (e.g. the MCP server shells out to ``scan_code ... --json`` and captures it),
+    Python falls back to the locale encoding -- cp1252 on a default Windows
+    install -- and ``print`` raises ``UnicodeEncodeError`` on any character that
+    encoding can't represent (a CJK/Cyrillic path or finding text). Reconfiguring
+    to UTF-8 with ``errors="replace"`` keeps the scan alive regardless of console.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):   # already-wrapped / non-reconfigurable stream
+            pass
+
+
 def _printer(verbose: bool):
     def on_step(step: Step):
         if step.kind in ("detect", "summary", "osv", "slopsquat"):
@@ -55,6 +72,7 @@ def _printer(verbose: bool):
 
 
 def main(argv=None):
+    _force_utf8_streams()
     ap = argparse.ArgumentParser(
         description="SBVF static source-code vulnerability analyzer (SAST).")
     ap.add_argument("path", nargs="?",
