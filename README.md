@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/AliIbrahim996/sbvf/actions/workflows/ci.yml/badge.svg)](https://github.com/AliIbrahim996/sbvf/actions/workflows/ci.yml)
 
+[![Provenra (SBVF) MCP server](https://mcprush.com/badge/provenra-sbvf-mcp/card.svg)](https://mcprush.com/to/provenra-sbvf-mcp?ref=badge)
+
 A **search-based** application-security framework that compares a Genetic
 Algorithm (GA), Cuckoo Search (CS) and Random Search (RS) for detecting **XSS**,
 **SQL Injection** and **Clickjacking** vulnerabilities in local web applications.
@@ -1078,19 +1080,27 @@ line under **`## [Unreleased]`**, so the next release's notes accrue as work mer
 On merge, `.github/workflows/release-on-merge.yml` sees the new `__version__` has no
 tag yet and then, for that commit: builds and smoke-tests the sdist/wheel, **creates
 the `X.Y.Z` tag and publishes the GitHub Release** (notes = that version's
-`CHANGELOG.md` section) with the attested artifacts attached, and **publishes to PyPI
+`CHANGELOG.md` section) with the attested artifacts attached, **publishes to PyPI
 via Trusted Publishing** (OIDC, no token) with [PEP 740](https://peps.python.org/pep-0740/)
-attestations. An ordinary merge does not bump `__version__`, so the workflow is a
-no-op. It fails loudly if `CHANGELOG.md` has no matching section, so a release never
-goes out with empty notes. If a run fails *after* the tag is created, use **Re-run
-failed jobs** (not "Re-run all jobs", which would find the tag and skip publishing).
+attestations, and finally **publishes `server.json` to the official MCP Registry**
+(`.github/workflows/publish-mcp.yml` — it waits for the new version to go live on PyPI,
+then authenticates with GitHub Actions OIDC, no secret). A pre-tag guard
+(`tests/test_release_manifests.py`) fails the release if the manifest versions disagree
+or the README's `mcp-name:` marker is missing. An ordinary merge does not bump
+`__version__`, so the workflow is a no-op. It fails loudly if `CHANGELOG.md` has no
+matching section, so a release never goes out with empty notes. If a run fails *after*
+the tag is created, use **Re-run failed jobs** (not "Re-run all jobs", which would find
+the tag and skip publishing); a registry-only failure can instead be retried on its own
+via **Actions → Publish to MCP Registry → Run workflow**.
 
 **Manual fallback.** `.github/workflows/release.yml` writes the Release notes for a
 hand-pushed tag (`git tag X.Y.Z && git push origin X.Y.Z`) but does **not** publish to
-PyPI — upload by hand with `py -3.12 -m build && py -3.12 -m twine upload dist/*`.
+PyPI or the MCP Registry — upload by hand with `py -3.12 -m build && py -3.12 -m twine
+upload dist/*`, then dispatch `publish-mcp.yml` (or run `mcp-publisher publish`).
 
 Automated PyPI publishing requires a one-time Trusted Publisher setup on PyPI — see
-[`PUBLISHING.md`](PUBLISHING.md).
+[`PUBLISHING.md`](PUBLISHING.md). The MCP Registry publish needs no setup (OIDC, and the
+`io.github.AliIbrahim996/*` namespace is granted to this repo's workflows).
 
 ## Layout
 

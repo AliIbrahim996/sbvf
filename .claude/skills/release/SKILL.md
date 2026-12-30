@@ -11,12 +11,15 @@ A release is one pull request into `main` from `release/X.Y.Z`: a branch cut fro
 `## [X.Y.Z]` section of `CHANGELOG.md` and bumps `__version__` in `sbvf/__init__.py`. Its
 title is exactly `Release X.Y.Z`.
 
-Tagging and the GitHub Release are automated (`.github/workflows/release-on-merge.yml`):
-when the PR merges, `main`'s `__version__` is a value with no tag yet, so the workflow
-creates the `X.Y.Z` tag at the merge commit and a GitHub Release whose notes are the
-`## [X.Y.Z]` CHANGELOG section. `.github/workflows/release.yml` (tag-push trigger) is the
-manual fallback for a tag pushed by hand. An ordinary merge never bumps `__version__`, so
-the workflow is a no-op on it — the version bump is what makes a merge a release.
+Tagging and publishing are automated (`.github/workflows/release-on-merge.yml`): when the
+PR merges, `main`'s `__version__` is a value with no tag yet, so the workflow creates the
+`X.Y.Z` tag at the merge commit, a GitHub Release whose notes are the `## [X.Y.Z]`
+CHANGELOG section, publishes the sdist/wheel to PyPI (Trusted Publishing), and then
+publishes `server.json` to the MCP Registry (`publish-mcp.yml`, after the version is live
+on PyPI). `.github/workflows/release.yml` (tag-push trigger) is the manual fallback for a
+tag pushed by hand (notes only — PyPI and the registry stay manual there). An ordinary
+merge never bumps `__version__`, so the workflow is a no-op on it — the version bump is
+what makes a merge a release.
 
 Arguments, all optional: a version (`/release 1.1.0`), or `publish` to run only the
 after-merge confirmation stage.
@@ -129,8 +132,8 @@ Sections, in order and only when they have entries: Breaking, Added, Changed, De
 Removed, Fixed, Security. One line per change, for the people who use SBVF; every Breaking
 line says what the user must do. Leave out tests, CI and internal-only tooling.
 
-Bump the version to `X.Y.Z` in EVERY place it is pinned — a sync test fails CI if any
-drift from `__version__`:
+Bump the version to `X.Y.Z` in EVERY place it is pinned — `tests/test_release_manifests.py`
+fails CI (and gates the release before tagging) on any drift from `__version__`:
 - `sbvf/__init__.py` `__version__` (`pyproject.toml` reads it, so the package version follows)
 - `.claude-plugin/plugin.json` `version`
 - `server.json` `version` AND `packages[0].version` (both fields)

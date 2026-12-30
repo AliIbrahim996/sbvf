@@ -11,6 +11,13 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Added
 
+- **Automated MCP Registry publishing on each release.** After a release is published
+  to PyPI, CI now publishes `server.json` to the official MCP Registry
+  (`registry.modelcontextprotocol.io`) via a new reusable workflow — authenticated with
+  GitHub Actions OIDC (no secret), after waiting for the new version to be live on PyPI.
+  A pre-tag guard fails the release if the `server.json`, `.claude-plugin/plugin.json`
+  and `__version__` versions disagree or the README's `mcp-name:` ownership marker is
+  missing. Added the mcprush.com MCP-server badge to the README.
 - **Distribution prep for the public directories.** The MCP tools now carry
   `readOnlyHint` annotations and titles (a listing requirement); a ready
   `server.json` (valid against the MCP registry 2025-12-11 schema) and the PyPI
