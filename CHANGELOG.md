@@ -35,6 +35,20 @@ How releases are cut is described in [Releasing](README.md#releasing).
   forms stay clean — a parameterised condition with a `params` array, `compare()`,
   `findByPk()`, an in-memory `collect($x)->find()`, a non-model `$repo->find()`, and
   `foreach (array_map('intval', …) as $i)` are not flagged.
+- **Path traversal and open redirect for PHP.** The analyzer now reports request-
+  controlled filesystem paths into `file_get_contents`/`file_put_contents`/`fopen`/
+  `readfile`/`unlink`/`copy`/`rename`/`move_uploaded_file` and friends as path
+  traversal (CWE-22), and `header('Location: ' . <request>)` as an open redirect
+  (CWE-601) — both already emitted for JavaScript and Python, now at parity for PHP,
+  with the finding reaching a tainted path through a same-file helper. Request taint
+  flows through a one-hop variable and a variable's reassignments. Safe twins stay
+  clean: a fixed on-site redirect prefix (`view.php?id=…`) or a constant host before
+  the taint; `urlencode()`; a `$_SERVER` self-link ("go back") redirect; reading the
+  request body with `file_get_contents('php://input')`; a URL fetch (`http(s)://` /
+  `ftp://`); an upload temp path (`$_FILES[…]['tmp_name']`) or an upload-derived
+  name alone; a constant-table lookup keyed by user input; and a `realpath()` result
+  checked against a base directory. A path mixing an excluded source with a real
+  request source (`$_FILES` name plus `$_GET`) still fires.
 
 ### Fixed
 
