@@ -8,10 +8,13 @@ name: Release notes
 #
 # Tags are bare semantic versions (e.g. 1.2.0); a leading "v" (v1.2.0) is tolerated.
 #
-# This fallback only writes the GitHub Release notes. It does NOT publish to PyPI — the
-# automated PyPI Trusted Publishing lives in release-on-merge.yml (the normal path). If
-# you release by hand-pushing a tag, also publish the distribution by hand:
+# This fallback only writes the GitHub Release notes. It does NOT publish to PyPI or the
+# MCP Registry — the automated PyPI Trusted Publishing and MCP Registry publish live in
+# release-on-merge.yml (the normal path). If you release by hand-pushing a tag, also
+# publish by hand:
 #   py -3.12 -m build && py -3.12 -m twine upload dist/*
+#   # then, once the version is live on PyPI, dispatch publish-mcp.yml (or run
+#   # `mcp-publisher login github && mcp-publisher publish`).
 on:
   push:
     tags:

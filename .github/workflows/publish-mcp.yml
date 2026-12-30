@@ -1,0 +1,113 @@
+name: Publish to MCP Registry
+
+# Publish server.json to the official MCP Registry
+# (registry.modelcontextprotocol.io) for the io.github.AliIbrahim996/provenra
+# namespace. Authentication is GitHub Actions OIDC with NO secret — the registry
+# grants the io.github.<owner>/* namespace to workflows running in <owner>'s repos,
+# and this repository's owner is AliIbrahim996.
+#
+# The registry validates that the referenced PyPI package exists at server.json's
+# version and that its README carries the `mcp-name: <server name>` ownership marker
+# (README.md, line 1). So this workflow waits until that exact version is live on
+# PyPI (polling the very URL the registry's validator fetches) BEFORE it publishes,
+# and must run AFTER the PyPI publish.
+#
+# It is reusable (workflow_call) so release-on-merge.yml drives it as the last step
+# of a release, and dispatchable (workflow_dispatch) so a failed registry publish can
+# be retried on its own — once the tag exists, release-on-merge's `decide` job returns
+# go=no and would skip everything, so a standalone retry has to live here.
+
+on:
+  workflow_call: {}
+  workflow_dispatch: {}
+
+# Its own concurrency group — must NOT reuse release-on-merge's, or a called run would
+# serialise against (and deadlock with) its caller.
+concurrency:
+  group: publish-mcp
+  cancel-in-progress: false
+
+permissions:
+  id-token: write   # OIDC token for the MCP Registry login
+  contents: read    # checkout server.json / README
+
+env:
+  # Pin the publisher; bump deliberately. The binary must match the live registry
+  # deployment (an "invalid audience" error means it is too old). v1.8.62 = 2026-12-30.
+  MCP_PUBLISHER_VERSION: v1.8.62
+
+jobs:
+  publish-mcp:
+    name: publish server.json to the MCP Registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read server.json
+        id: server
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          s = json.load(open("server.json", encoding="utf-8"))
+          print("version=" + s["version"])
+          print("identifier=" + s["packages"][0]["identifier"])
+          PY
+          cat "$GITHUB_OUTPUT"
+
+      - name: Wait for the version to be live on PyPI
+        env:
+          IDENT: ${{ steps.server.outputs.identifier }}
+          VERSION: ${{ steps.server.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The registry's PyPI validator fetches
+          #   https://pypi.org/pypi/<name>/<version>/json
+          # (internal/validators/registries/pypi.go) and requires the "urls" array to
+          # be populated. Poll that exact endpoint so we never publish to the registry
+          # before PyPI has surfaced the release the validator will look for.
+          url="https://pypi.org/pypi/${IDENT}/${VERSION}/json"
+          for i in $(seq 1 60); do
+            code="$(curl -s -o body.json -w '%{http_code}' "$url" || echo 000)"
+            if [ "$code" = "200" ] && \
+               python3 -c "import json,sys; sys.exit(0 if json.load(open('body.json')).get('urls') else 1)"; then
+              echo "PyPI has ${IDENT} ${VERSION}."
+              exit 0
+            fi
+            echo "waiting for ${IDENT} ${VERSION} on PyPI (attempt ${i}/60, http ${code})..."
+            sleep 10
+          done
+          echo "::error::${IDENT} ${VERSION} did not appear on PyPI within ~10 minutes." >&2
+          exit 1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          # The publisher releases are signed with Sigstore keyless signing; verify the
+          # binary against the registry's own release workflow identity before running it.
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Authenticate to the MCP Registry (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish server.json
+        # --skip-existing makes a re-run a no-op when this exact version is already the
+        # active registry entry (so a dispatch retry is safe); it still fails loudly if
+        # the version is new but the published content differs.
+        run: ./mcp-publisher publish --skip-existing

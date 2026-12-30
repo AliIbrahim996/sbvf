@@ -6,7 +6,7 @@ How to get Provenra (SBVF) in front of people across the channels that fit a
 | Channel | Fit | Status |
 | --- | --- | --- |
 | Claude Code plugin marketplace | ✅ installable from this repo today | **Done** |
-| Official MCP registry (`registry.modelcontextprotocol.io`) | ✅ right home for a local/installable server | **Artifacts ready** — needs a PyPI release first |
+| Official MCP registry (`registry.modelcontextprotocol.io`) | ✅ right home for a local/installable server | **Automated** — published by CI on each release (after PyPI) |
 | Anthropic connector directory (`claude.ai/directory`) | ⚠️ remote-only | **Needs hosting** — a public, authenticated HTTPS endpoint |
 | MCPB desktop bundle (Claude Desktop one-click) | ℹ️ distribution only | **Optional** — directory listing is deprecated |
 | OpenAI / ChatGPT | ⚠️ remote-only | **Needs hosting** — MCP connector or an OpenAPI Action |
@@ -80,8 +80,22 @@ py -3.12 -m twine upload dist/*      # username __token__, password = your PyPI 
 The README (the PyPI description) already carries the `mcp-name:` marker that
 proves ownership; keep it exactly equal to `server.json`'s `name`.
 
-**Step 2 — register with the MCP registry (your GitHub, device-flow).** This step is
-still manual each release (automating it via the registry's OIDC flow is a follow-up):
+**Step 2 — register with the MCP registry (automated).** `release-on-merge.yml` runs
+`.github/workflows/publish-mcp.yml` as the last release job: once the new version is
+live on PyPI (it polls the same `pypi.org/pypi/<name>/<version>/json` endpoint the
+registry's validator reads), it authenticates with **GitHub Actions OIDC** — no secret,
+because the `io.github.AliIbrahim996/*` namespace is granted to workflows in this owner's
+repos — and runs `mcp-publisher publish`. Nothing to do per release.
+
+Because the registry mirrors the version, `server.json`'s `version` and its
+`packages[0].version` are bumped with each release; the pre-tag guard
+(`tests/test_release_manifests.py`, also run in CI) fails the release if `server.json`,
+`.claude-plugin/plugin.json` and `sbvf.__version__` disagree or the README loses the
+`mcp-name:` marker.
+
+If a release's registry step fails after PyPI already published (a transient outage,
+say), re-run it on its own — **Actions → Publish to MCP Registry → Run workflow** — it
+does not need the whole release to re-run. Manual fallback, from the repo root:
 
 ```
 # Windows: download mcp-publisher.exe from github.com/modelcontextprotocol/registry/releases
@@ -91,8 +105,8 @@ mcp-publisher validate              # checks server.json (name pattern, descript
 mcp-publisher publish               # sends server.json to the registry
 ```
 
-Because the registry mirrors the version, `server.json`'s `version` is bumped with each
-release (a sync test enforces it).
+> Third-party directories such as **mcprush.com** mirror the public registry/GitHub on
+> their own schedule; there is nothing to publish to them directly.
 
 ---
 
