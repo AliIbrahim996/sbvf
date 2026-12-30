@@ -134,6 +134,19 @@ class TestDetectionProbe(unittest.TestCase):
             "<?php\n$c = new CDbCriteria;\n$c->addCondition(\"n=\" . $_GET['n']);\n")})
         self.assertIn("sqli", _vulns(add))
 
+    def test_11_php_file_read_path_traversal(self):
+        # 1.3 B: a tainted path into a file read.
+        found = _scan({"dl.php": "<?php readfile('files/' . $_GET['name']);\n"})
+        self.assertIn("path_traversal", _vulns(found))
+
+    def test_12_php_file_write_path_traversal(self):
+        found = _scan({"w.php": "<?php file_put_contents($_POST['dest'], 'data');\n"})
+        self.assertIn("path_traversal", _vulns(found))
+
+    def test_13_php_open_redirect_location_header(self):
+        found = _scan({"go.php": "<?php header('Location: ' . $_GET['next']);\n"})
+        self.assertIn("open_redirect", _vulns(found))
+
 
 class TestProbeControls(unittest.TestCase):
     """The safe twins: the probe must not pass by reporting everything."""
@@ -214,6 +227,18 @@ class TestProbeControls(unittest.TestCase):
             "<?php\n$x = $repo->find($_GET['id']);\n"
             "$y = $disk->exists(\"a/\" . $_GET['f']);\n")})
         self.assertNotIn("sqli", _vulns(found))
+
+    def test_upload_tmp_name_read_is_clean(self):
+        # fopen($_FILES[..]['tmp_name']) is every CSV/upload import, not a traversal.
+        found = _scan({"imp.php": (
+            "<?php\n$h = fopen($_FILES['csv']['tmp_name'], 'r');\n")})
+        self.assertNotIn("path_traversal", _vulns(found))
+
+    def test_onsite_redirect_is_clean(self):
+        # a fixed on-site prefix leaves the host/path root fixed -> not an open redirect.
+        found = _scan({"go.php": (
+            "<?php\nheader('Location: view.php?id=' . $_GET['id']);\n")})
+        self.assertNotIn("open_redirect", _vulns(found))
 
 
 if __name__ == "__main__":

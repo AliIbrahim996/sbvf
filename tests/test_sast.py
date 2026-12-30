@@ -705,6 +705,360 @@ class TestYii1SqlSources(unittest.TestCase):
         self.assertEqual(self._sqli(src), [])
 
 
+class TestPhpFileSinks(unittest.TestCase):
+    """Status check 1.3 B: filesystem-path sinks (path traversal) and open redirect
+    that the reviewer found the PHP analyzer missed, with their safe twins."""
+
+    def _v(self, src, vuln):
+        return [f.line for f in PhpAnalyzer("native").analyze("x.php", src) if f.vuln == vuln]
+
+    # --- path traversal: positives ---
+    def test_readfile_tainted(self):
+        self.assertTrue(self._v("<?php readfile($_GET['f']);", "path_traversal"))
+
+    def test_file_put_contents_path_arg(self):
+        self.assertTrue(self._v("<?php file_put_contents($_GET['f'], 'x');", "path_traversal"))
+
+    def test_fopen_tainted(self):
+        self.assertTrue(self._v("<?php $h = fopen($_GET['f'], 'r');", "path_traversal"))
+
+    def test_unlink_tainted(self):
+        self.assertTrue(self._v("<?php unlink($_POST['f']);", "path_traversal"))
+
+    def test_dir_prefix_still_traversal(self):
+        # a fixed base dir does not confine: ../ escapes it.
+        self.assertTrue(self._v('<?php readfile("/var/www/" . $_GET["f"]);', "path_traversal"))
+
+    def test_sink_nested_in_argument(self):
+        self.assertTrue(self._v(
+            "<?php file_put_contents('a', file_get_contents($_GET['f']));", "path_traversal"))
+
+    def test_echo_read_is_traversal_not_xss(self):
+        # placed before echo so the read path is reported.
+        self.assertTrue(self._v("<?php echo file_get_contents($_GET['f']);", "path_traversal"))
+
+    def test_move_uploaded_file_tainted_dest(self):
+        self.assertTrue(self._v(
+            "<?php move_uploaded_file($_FILES['x']['tmp_name'], 'up/' . $_GET['n']);",
+            "path_traversal"))
+
+    def test_copy_tainted_source(self):
+        self.assertTrue(self._v("<?php copy($_GET['s'], '/tmp/x');", "path_traversal"))
+
+    def test_rename_tainted_dest(self):
+        self.assertTrue(self._v("<?php rename('/tmp/x', $_GET['d']);", "path_traversal"))
+
+    # --- path traversal: negatives ---
+    def test_file_put_contents_data_arg_clean(self):
+        self.assertEqual(self._v("<?php file_put_contents('log.txt', $_POST['x']);",
+                                 "path_traversal"), [])
+
+    def test_tmp_name_import_clean(self):
+        self.assertEqual(self._v("<?php $h = fopen($_FILES['csv']['tmp_name'], 'r');",
+                                 "path_traversal"), [])
+
+    def test_basename_clean(self):
+        self.assertEqual(self._v("<?php readfile(basename($_GET['f']));", "path_traversal"), [])
+
+    def test_int_cast_clean(self):
+        self.assertEqual(self._v("<?php readfile((int)$_GET['f']);", "path_traversal"), [])
+
+    def test_url_fetch_not_traversal(self):
+        self.assertEqual(self._v('<?php echo file_get_contents("https://api/?q=" . $_GET["q"]);',
+                                 "path_traversal"), [])
+
+    def test_constant_path_clean(self):
+        self.assertEqual(self._v("<?php readfile('config.ini');", "path_traversal"), [])
+
+    def test_new_File_not_a_sink(self):
+        self.assertEqual(self._v("<?php $x = new File($_GET['f']);", "path_traversal"), [])
+
+    # --- open redirect: positives ---
+    def test_redirect_concat(self):
+        got = [(f.line, f.param, f.method)
+               for f in PhpAnalyzer("native").analyze("x.php",
+               "<?php header('Location: ' . $_GET['url']);") if f.vuln == "open_redirect"]
+        self.assertTrue(got)
+        self.assertEqual((got[0][1], got[0][2]), ("url", "GET"))   # param+method for live proof
+
+    def test_redirect_interpolated(self):
+        self.assertTrue(self._v('<?php header("Location: $_GET[url]");', "open_redirect"))
+
+    def test_redirect_slash_prefix(self):
+        self.assertTrue(self._v("<?php header('Location: /' . $_GET['p']);", "open_redirect"))
+
+    def test_redirect_scheme_prefix(self):
+        self.assertTrue(self._v("<?php header('Location: http://' . $_GET['h']);", "open_redirect"))
+
+    def test_redirect_one_hop_variable(self):
+        self.assertTrue(self._v("<?php $u = $_GET['url']; header('Location: ' . $u);",
+                                "open_redirect"))
+
+    # --- open redirect: negatives ---
+    def test_redirect_onsite_path_clean(self):
+        self.assertEqual(self._v("<?php header('Location: view.php?id=' . $_GET['id']);",
+                                 "open_redirect"), [])
+
+    def test_redirect_onsite_one_hop_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = 'view.php?id=' . $_GET['id']; header(\"Location: $u\");",
+            "open_redirect"), [])
+
+    def test_non_location_header_clean(self):
+        self.assertEqual(self._v("<?php header('Content-Type: ' . $_GET['t']);",
+                                 "open_redirect"), [])
+
+    def test_redirect_urlencode_clean(self):
+        self.assertEqual(self._v("<?php header('Location: ' . urlencode($_GET['u']));",
+                                 "open_redirect"), [])
+
+    def test_redirect_server_referer_clean(self):
+        self.assertEqual(self._v("<?php header('Location: ' . $_SERVER['HTTP_REFERER']);",
+                                 "open_redirect"), [])
+
+    # --- precision rework: prefix walker, source exclusion, map lookup, helpers ---
+    def test_redirect_constant_prefix_before_taint_clean(self):
+        # A fixed host constant precedes the taint -> the target start is not
+        # attacker-controlled (BASE_URL/item.php?id=... is on-site).
+        self.assertEqual(
+            self._v("<?php header('Location: ' . BASE_URL . '/item.php?id=' . $_GET['id']);",
+                    "open_redirect"), [])
+
+    def test_redirect_reassignment_to_tainted_fires(self):
+        # First assignment is a safe literal, but a later plain '=' puts user input
+        # at the start: the redirect is open.
+        self.assertTrue(self._v(
+            "<?php $u = 'index.php'; if (isset($_GET['n'])) { $u = $_GET['n']; } "
+            "header(\"Location: $u\");", "open_redirect"))
+
+    def test_redirect_via_variable_holding_whole_header_fires(self):
+        self.assertTrue(self._v("<?php $t = 'Location: ' . $_GET['u']; header($t);",
+                                 "open_redirect"))
+
+    def test_redirect_helper_open_fires(self):
+        self.assertTrue(self._v(
+            "<?php function go($u){ header('Location: ' . $u); } go($_GET['n']);",
+            "open_redirect"))
+
+    def test_redirect_helper_onsite_clean(self):
+        self.assertEqual(self._v(
+            "<?php function go($u){ header('Location: ' . $u); } go('view.php?id=' . $_GET['n']);",
+            "open_redirect"), [])
+
+    def test_map_lookup_into_constant_table_clean(self):
+        # Tainted value is only an array key into a fixed table; the resolved value
+        # set is constant, so the file read is not a traversal.
+        self.assertEqual(self._v(
+            "<?php $d = array('a' => 'x.md'); $f = $d[$_GET['k']]; readfile($f);",
+            "path_traversal"), [])
+
+    def test_php_input_body_read_clean(self):
+        # file_get_contents('php://input') reads the request body; the path is a
+        # fixed wrapper, not a traversable path.
+        self.assertEqual(self._v("<?php $j = file_get_contents('php://input');",
+                                 "path_traversal"), [])
+
+    def test_php_filter_wrapper_with_taint_fires(self):
+        # A tainted segment after a wrapper prefix is still a local-file traversal.
+        self.assertTrue(self._v('<?php readfile("php://filter/" . $_GET["f"]);',
+                                "path_traversal"))
+
+    def test_files_upload_name_only_clean(self):
+        # $_FILES is excluded for traversal (upload handling is its own class).
+        self.assertEqual(self._v(
+            "<?php $e = $_FILES['u']['name']; rename('/t/x', '/w/' . $e);",
+            "path_traversal"), [])
+
+    def test_files_mixed_with_get_still_fires(self):
+        # $_FILES is skipped, but a $_GET segment in the same path still taints it.
+        self.assertTrue(self._v(
+            "<?php move_uploaded_file($_FILES['x']['tmp_name'], "
+            "'up/' . $_FILES['x']['name'] . $_GET['d']);", "path_traversal"))
+
+    def test_realpath_base_check_clean(self):
+        # Resolving the path and checking it stays under a base directory is the
+        # documented traversal fix.
+        self.assertEqual(self._v(
+            "<?php function g($f){ $p = realpath($f); if (strpos($p, '/base/') === 0) "
+            "{ readfile($p); } } g($_GET['f']);", "path_traversal"), [])
+
+    def test_realpath_negated_base_check_clean(self):
+        # The more common guard: bail out unless the resolved path is under the base.
+        self.assertEqual(self._v(
+            "<?php $p = realpath($_GET['f']); if (strpos($p, $base) !== 0) { die(); } "
+            "readfile($p);", "path_traversal"), [])
+
+    def test_php_input_json_into_path_fires(self):
+        # The body is read, decoded, and a field drives a file read: a traversal.
+        self.assertTrue(self._v(
+            "<?php $d = json_decode(file_get_contents('php://input'), true); "
+            "readfile($d['file']);", "path_traversal"))
+
+    def test_files_mixed_with_get_fires(self):
+        # $_FILES is skipped for traversal, but a $_GET segment in the same path taints it.
+        self.assertTrue(self._v(
+            "<?php $p = 'up/' . $_FILES['f']['name'] . $_GET['d']; "
+            "move_uploaded_file($_FILES['f']['tmp_name'], $p);", "path_traversal"))
+
+    def test_path_variant_local_or_url_fires(self):
+        # One assignment is a URL fetch, another a local path: the local one fires.
+        self.assertTrue(self._v(
+            "<?php $f = 'https://x/' . $_GET['q']; if ($c) { $f = $_GET['f']; } readfile($f);",
+            "path_traversal"))
+
+    def test_server_pathinfo_include_still_fires(self):
+        # file_inclusion (an existing class) must not regress: $_SERVER['PATH_INFO']
+        # is a path source for inclusion even though it is excluded for open redirect.
+        self.assertTrue(self._v("<?php $f = $_SERVER['PATH_INFO']; include $f;",
+                                "file_inclusion"))
+
+    def test_redirect_get_then_server_fallback_fires(self):
+        # A conditional fallback to $_SERVER sanitizes the live value, but the $_GET
+        # path still makes the redirect open.
+        self.assertTrue(self._v(
+            "<?php $u = $_GET['back']; if (!$u) { $u = $_SERVER['HTTP_REFERER']; } "
+            "header(\"Location: $u\");", "open_redirect"))
+
+    def test_redirect_helper_literal_default_fires(self):
+        # The only recorded RHS in the helper is a literal default; the tainted value
+        # arrives via the parameter, so the redirect is still open.
+        self.assertTrue(self._v(
+            "<?php function go($u){ if (!$u) { $u = 'index.php'; } header(\"Location: $u\"); } "
+            "go($_GET['n']);", "open_redirect"))
+
+    def test_curly_interp_header_no_crash(self):
+        # ${name} / a trailing $ in a double-quoted string must not raise.
+        self.assertEqual(self._v(
+            '<?php header("Content-Disposition: attachment; filename=${name}");',
+            "open_redirect"), [])
+        self.assertEqual(self._v('<?php header("Location: $");', "open_redirect"), [])
+
+    # --- flow-sensitive assignment tracking (the value AS OF the sink line) ---
+    def test_redirect_reassigned_to_literal_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = $_GET['u']; $u = 'index.php'; header(\"Location: $u\");",
+            "open_redirect"), [])
+
+    def test_redirect_reassigned_to_sanitizer_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = $_GET['u']; $u = urlencode($u); header(\"Location: $u\");",
+            "open_redirect"), [])
+
+    def test_redirect_literal_then_append_onsite_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = 'view.php?id='; $u .= $_GET['id']; header(\"Location: $u\");",
+            "open_redirect"), [])
+
+    def test_redirect_taint_then_onsite_prepend_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = $_GET['id']; $u = 'view.php?id=' . $u; header(\"Location: $u\");",
+            "open_redirect"), [])
+
+    def test_redirect_only_the_open_assignment_fires(self):
+        # First redirect sees the open value; the second sees an on-site reassignment.
+        self.assertEqual(self._v(
+            "<?php $u = $_GET['x']; header(\"Location: $u\"); "
+            "$u = 'item.php?id=' . $_GET['id']; header(\"Location: $u\");",
+            "open_redirect"), [1])
+
+    def test_redirect_ternary_branches_clean(self):
+        self.assertEqual(self._v(
+            "<?php $u = isset($_GET['id']) ? 'view.php?id=' . $_GET['id'] : 'index.php'; "
+            "header(\"Location: $u\");", "open_redirect"), [])
+
+    def test_redirect_empty_then_append_taint_fires(self):
+        self.assertTrue(self._v(
+            "<?php $u = ''; $u .= $_GET['u']; header(\"Location: $u\");", "open_redirect"))
+
+    def test_redirect_get_then_server_via_helper_fires(self):
+        self.assertTrue(self._v(
+            "<?php function go($u){ header(\"Location: $u\"); } "
+            "$u = $_GET['back']; if (!$u) { $u = $_SERVER['HTTP_REFERER']; } go($u);",
+            "open_redirect"))
+
+    def test_path_two_variable_mixed_source_fires(self):
+        # $_FILES name (excluded) plus $_POST dir (a real path source) in one value.
+        self.assertTrue(self._v(
+            "<?php $n = $_FILES['f']['name']; $d = $_POST['dir']; $t = 'up/' . $d . '/' . $n; "
+            "move_uploaded_file($_FILES['f']['tmp_name'], $t);", "path_traversal"))
+
+    def test_sanitized_var_does_not_mask_other_tainted_var_xss(self):
+        # A fully sanitized variable (urlencode) in the concatenation must still be
+        # skipped so a second, unsanitized tainted variable taints the value — the
+        # whole-RHS path/redirect handling must not break the fully-sanitized skip.
+        self.assertTrue(self._v(
+            "<?php $u = isset($_GET['x']) ? trim($_GET['x']) : ''; $sb = $_GET['s']; "
+            "$p = 'userlist.php?u=' . urlencode($u) . '&s=' . $sb; echo $p;", "xss"))
+
+    # --- default-then-override: a var first assigned inside a block keeps the
+    #     in-block sanitization (the other path was the clean default) ---
+    def test_default_then_sanitized_override_clean(self):
+        self.assertEqual(self._v(
+            "<?php $p = 'home'; if (isset($_GET['p'])) { $p = basename($_GET['p']); } "
+            "readfile('pages/' . $p);", "path_traversal"), [])
+
+    def test_default_then_files_override_clean(self):
+        self.assertEqual(self._v(
+            "<?php $n = ''; if ($_FILES['f']['size'] > 0) { $n = $_FILES['f']['name']; } "
+            "move_uploaded_file($_FILES['f']['tmp_name'], 'up/' . $n);", "path_traversal"), [])
+
+    def test_default_then_mixed_branches_fires(self):
+        # One branch sanitizes, the other passes raw request input -> still vulnerable.
+        self.assertTrue(self._v(
+            "<?php $f = 'x'; if ($a) { $f = basename($_GET['f']); } else { $f = $_GET['g']; } "
+            "readfile($f);", "path_traversal"))
+
+    # --- two distinct tainted variables, one wrapped, in one path value ---
+    def test_path_distinct_vars_one_wrapped_fires(self):
+        self.assertTrue(self._v(
+            "<?php $n = $_GET['n']; $d = $_GET['d']; $p = $d . '/' . basename($n); "
+            "readfile($p);", "path_traversal"))
+
+    def test_path_inline_ternary_sanitized_clean(self):
+        self.assertEqual(self._v(
+            "<?php $p = isset($_GET['p']) ? basename($_GET['p']) : 'home'; "
+            "readfile(\"pages/$p.txt\");", "path_traversal"), [])
+
+    # --- parenthesised inline ternary inside a concatenation ---
+    def test_redirect_parenthesised_ternary_onsite_clean(self):
+        self.assertEqual(self._v(
+            "<?php header('Location: ' . (isset($_GET['id']) ? 'view.php?id=' . $_GET['id'] "
+            ": 'index.php'));", "open_redirect"), [])
+
+    def test_redirect_parenthesised_ternary_open_fires(self):
+        self.assertTrue(self._v(
+            "<?php header('Location: ' . (isset($_GET['u']) ? $_GET['u'] : 'index.php'));",
+            "open_redirect"))
+
+    def test_redirect_ternary_with_static_method_clean(self):
+        # The :: scope-resolution operator must not be read as the ternary colon.
+        self.assertEqual(self._v(
+            "<?php $c = 1; header('Location: ' . ($c ? 'view.php?id=' . Foo::enc($_GET['id']) "
+            ": 'index.php'));", "open_redirect"), [])
+
+    # --- performance: sequential .= inside blocks must not blow up, and the cap
+    #     must not drop the only open/tainted redirect variant ---
+    def test_many_appends_perf_and_open_variant_kept(self):
+        import time
+        src = ("<?php $u = 'a.php'; if ($c) { $u = 'b.php'; } "
+               "if (isset($_GET['u'])) { $u = $_GET['u']; } $q = '?x=1';"
+               + "".join(f"if ($a{i}) {{ $q .= '&k{i}=' . $_GET['k{i}']; }}" for i in range(6))
+               + 'header("Location: $u$q");')
+        t = time.time()
+        res = self._v(src, "open_redirect")
+        self.assertLess(time.time() - t, 5.0)
+        self.assertTrue(res)   # the open $_GET['u'] variant survives the cap
+
+    def test_many_sequential_appends_terminate_fast(self):
+        import time
+        src = ("<?php $s = '';"
+               + "".join(f"if ($a{i}) {{ $s .= 'x' . $_GET['p{i}']; }}" for i in range(40))
+               + 'header("Location: $s");')
+        t = time.time()
+        self._v(src, "open_redirect")
+        self.assertLess(time.time() - t, 5.0)
+
+
 from unittest import mock                                    # noqa: E402
 from sbvf.sast import php_ast                                 # noqa: E402
 

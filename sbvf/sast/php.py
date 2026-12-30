@@ -67,7 +67,7 @@ SANITIZER_FUNCS = re.compile(
     r"\b(htmlspecialchars|htmlentities|intval|floatval|mysqli_real_escape_string|"
     r"real_escape_string|escapeshellarg|escapeshellcmd|basename|filter_var|"
     r"Html::encode|CHtml::encode|CHtml::hiddenField|CActiveForm::validate|"
-    r"urlencode|ctype_digit|preg_quote|e)\s*\(")
+    r"urlencode|ctype_digit|preg_quote|md5|sha1|e)\s*\(")
 # ... while a cast neutralises the value without parentheses: (int) $x
 CAST_SAN = re.compile(r"\((?:int|integer|float|double|bool|boolean)\)")
 
@@ -89,7 +89,12 @@ SANITIZER_CLASSES = {
     "real_escape_string": frozenset({"sqli"}),
     "escapeshellarg": frozenset({"command_injection"}),
     "escapeshellcmd": frozenset({"command_injection"}),
-    "basename": frozenset({"file_inclusion", "path_traversal"}),
+    # basename() strips directories (safe for path/include) and leaves only a file
+    # name, which cannot be a full URL or //host, so it also neutralises open redirect.
+    "basename": frozenset({"file_inclusion", "path_traversal", "open_redirect"}),
+    # A hash of the input is hex with no path separators.
+    "md5": frozenset({"file_inclusion", "path_traversal"}),
+    "sha1": frozenset({"file_inclusion", "path_traversal"}),
     "urlencode": INJECTION_CLASSES,                # percent-encoding: no raw metachars
     "intval": INJECTION_CLASSES,
     "floatval": INJECTION_CLASSES,
@@ -114,6 +119,63 @@ CMD_SINKS = re.compile(
 # the bare word inside a string literal (a log message that contains "include").
 INCLUDE_SINKS = re.compile(r"(?<![\w$>:])(include|require)(_once)?\b")
 CODE_SINKS = re.compile(r"\b(eval|assert|create_function)\s*\(")
+# Filesystem-path sinks (path traversal, 1.3 B): a tainted, request-controlled path
+# into a file read/write/delete/move operation. Statement-position call heads only
+# (the lookbehind rejects ``$obj->file(`` and ``Foo::copy(``).
+FILE_SINKS = re.compile(
+    r"(?<![\w$>:])(file_get_contents|file_put_contents|readfile|fopen|unlink|"
+    r"move_uploaded_file|copy|rename|highlight_file|show_source|parse_ini_file)\s*\(",
+    re.I)
+# Which argument(s) hold the path. Default is arg 0; move_uploaded_file's attacker-
+# influenced argument is the DESTINATION (arg 1) — its source is always the trusted
+# upload temp path; copy()/rename() take two paths, either of which may be tainted.
+FILE_PATH_ARGS = {"move_uploaded_file": (1,), "copy": (0, 1), "rename": (0, 1)}
+# realpath()/str_starts_with-style confinement: resolving a path and then checking it
+# stays under a fixed base directory is the documented path-traversal fix, so a
+# function that does both suppresses the finding.
+_REALPATH = re.compile(r"\brealpath\s*\(")
+_PREFIX_CHECK = re.compile(
+    r"strpos\s*\([^;]*?\)\s*[!=]==?\s*0|\bstr_starts_with\s*\(|\bstrncmp\s*\(")
+# Open redirect (1.3 B): header('Location: ' . $input). Other headers are out of
+# scope. Matched in statement position; the "Location:" test runs on the raw arg.
+REDIRECT_SINK = re.compile(r"(?<![\w$>:])header\s*\(", re.I)
+_LOCATION = re.compile(r"location\s*:", re.I)
+# A literal between "Location:" and the first tainted token that still leaves the
+# target attacker-controlled (``/`` and ``//`` because ``/``+``/evil`` is off-site,
+# a scheme because the host follows). A fixed path like "view.php?id=" is safe.
+_REDIR_OPEN_PREFIX = frozenset({"", "/", "//", "http://", "https://"})
+# A URL-scheme literal at the head of a file path means a network fetch (SSRF), not
+# a filesystem traversal, so it is not flagged by the file sinks. Only real network
+# schemes — not php:// / file:// wrappers, which ARE a local-file concern.
+_URL_SCHEME_HEAD = re.compile(r"^\s*(?:https?|ftp)://", re.I)
+# Per-class source exclusions: an input that does not create this vulnerability by
+# itself. $_FILES feeds upload handling (its own CWE-434 class, deferred), not path
+# traversal; $_SERVER (PHP_SELF / HTTP_REFERER) is the "go back" / self-link pattern,
+# not an open redirect. Skipped and the search continues, so a GET/POST source in the
+# same expression still fires.
+_SOURCE_EXCLUDE = {
+    # $_FILES feeds upload handling (its own CWE-434 class, deferred), not a path;
+    # $_SERVER (PHP_SELF / HTTP_REFERER) is the "go back" / self-link pattern, not an
+    # open redirect. A mixed expression ('up/'.$_FILES['name'].$_GET['d']) still fires
+    # on the $_GET part — the exclusion drops only the excluded source.
+    "path_traversal": re.compile(r"\$_FILES\b"),
+    "open_redirect": re.compile(r"\$_SERVER\b"),
+}
+# ``file_get_contents('php://input')`` etc. read the request BODY: a fixed wrapper
+# literal with no traversable path. Skipped only when it is the WHOLE path argument;
+# body text that then flows into a file path ($d=json_decode(body); readfile($d[f]))
+# is still a traversal.
+_PHP_INPUT_LITERAL = re.compile(r"""^\s*['"]php://input['"]\s*$""")
+# Private markers used while symbolically evaluating a string expression: a tainted
+# and an untainted dynamic operand (so the fixed literal prefix can be read off).
+_DYN_TAINTED, _DYN_CLEAN = "\x00T", "\x00U"
+# Cap on the number of symbolic variants kept while expanding one expression, so a
+# value built from several multi-form operands cannot blow up combinatorially.
+_VARIANT_CAP = 64
+# Classes whose safety is a property of the WHOLE assignment value (a fixed prefix
+# position or an excluded-only source), not of one variable in it: decided from the
+# full RHS in _taint_rhs, and intersected (not unioned) across a block's two paths.
+_WHOLE_RHS_CLASSES = frozenset({"path_traversal", "open_redirect"})
 # Server-side template injection (4.6): calls that compile their argument as
 # template SOURCE. A generic ->render('view', $data) is not here on purpose: its
 # first argument names a template file and the user data is only context.
@@ -232,6 +294,7 @@ class PhpAnalyzer:
         self.parser_used = "treesitter" if self._tree is not None else "lexer"
         self._sanitized = {}    # "$var" -> frozenset of classes it is already safe for
         self._origin = {}       # "$var" -> (param, method) of its originating input
+        self._var_rhs = {}      # "$var" -> last assigned RHS text (one-hop prefix check)
         self._sourced = set()   # (var, line) already reported to on_source (dedupe)
         findings: List[Finding] = []
         if not hasattr(self, "_summaries"):
@@ -265,6 +328,9 @@ class PhpAnalyzer:
 
         self._guard_ranges = self._compute_guard_ranges(source)
         self._file_guarded = bool(_PHP_IDOR_GUARD.search(source))
+        # Path-traversal confinement (realpath + a prefix/base check), per function.
+        self._realpath_ranges = self._compute_realpath_ranges(source)
+        self._file_realpath = bool(_REALPATH.search(source) and _PREFIX_CHECK.search(source))
         # Enclosing function/method name per line, so a finding can be tied to the
         # controller method that holds it (needed for Laravel route recovery, 4.5).
         self._func_ranges = self._compute_func_ranges(source)
@@ -281,7 +347,7 @@ class PhpAnalyzer:
 
         # Phase 1 (discovery): per-scope flow-insensitive taint, iterated so values
         # a function declares ``global`` propagate to and from the file scope.
-        state = {}                 # sid -> (tainted, sanitized, origin)
+        state = {}                 # sid -> (tainted, sanitized, origin, var_rhs)
         file_globals = {}          # global-declared var -> (src, sanitized, origin)
         for _ in range(6):
             grew = False
@@ -291,8 +357,8 @@ class PhpAnalyzer:
                 for g in imports:
                     if g in file_globals:
                         scope_seed[g] = file_globals[g]
-                t, s, o = self._discover_scope(stmts, scope_seed)
-                state[sid] = (t, s, o)
+                t, s, o, vr = self._discover_scope(stmts, scope_seed)
+                state[sid] = (t, s, o, vr)
                 exports = all_globals if sid == 0 else set(gnames)
                 for g in exports:
                     if g in t and g not in file_globals:
@@ -307,11 +373,11 @@ class PhpAnalyzer:
         # taint for the statements that follow; a block is entered with a copy and
         # unioned back on exit, so a kill buried in a conditional does not leak out.
         for sid, stmts, _g in scopes:
-            tainted, self._sanitized, self._origin = state[sid]
+            tainted, self._sanitized, self._origin, self._var_rhs = state[sid]
             self._flow_check(stmts, tainted, findings)
 
         # Restore the file scope for the two file-wide passes below.
-        _file_tainted, self._sanitized, self._origin = state[0]
+        _file_tainted, self._sanitized, self._origin, self._var_rhs = state[0]
 
         # For a summary sub-analysis, record whether the function returns a value
         # tainted by a real input source (not merely one of its parameters). Read
@@ -369,11 +435,12 @@ class PhpAnalyzer:
         ``(src, sanitized_classes, origin)`` for parameters (summary analysis) and
         imported globals. Returns ``(tainted, sanitized, origin)`` for the scope;
         emits no findings."""
-        tainted, sanitized, origin = {}, {}, {}
+        tainted, sanitized, origin, var_rhs = {}, {}, {}, {}
         for v, (src, san, org) in seed.items():
             tainted[v], sanitized[v], origin[v] = src, san, org
         self._sanitized = sanitized      # _taint_rhs reads self._sanitized
         self._origin = origin            # _remember_origin writes self._origin
+        self._var_rhs = var_rhs          # per-scope: $var -> [plain-= RHS texts]
         changed, guard = True, 0
         while changed and guard < 20:
             changed, guard = False, guard + 1
@@ -384,10 +451,14 @@ class PhpAnalyzer:
                 # A real assignment ($var = ... or $var .= ...), not a comparison:
                 # the (?!=) lookahead rejects == / === so `$x == $_GET['y'];` is
                 # not mistaken for `$x = ...`.
-                m = re.match(r"\s*(\$\w+)\s*\.?=(?!=)\s*(.+)", stmt)
+                m = re.match(r"\s*(\$\w+)\s*(\.)?=(?!=)\s*(.+)", stmt)
                 if not m:
                     continue
-                var, rhs = m.group(1), m.group(2)
+                var, append, rhs = m.group(1), m.group(2), m.group(3)
+                if not append:              # plain '=' sets the value's start prefix
+                    rhs_c = rhs.rstrip("; ")
+                    if rhs_c not in var_rhs.setdefault(var, []):
+                        var_rhs[var].append(rhs_c)
                 src, san = self._taint_rhs(rhs, tainted)
                 if src and var not in tainted:
                     tainted[var] = src
@@ -398,7 +469,7 @@ class PhpAnalyzer:
                     if self._on_source and key not in self._sourced:
                         self._sourced.add(key)
                         self._on_source(src, line)
-        return tainted, sanitized, origin
+        return tainted, sanitized, origin, var_rhs
 
     # --- inter-procedural summaries (improvement 4.2) -----------------------
 
@@ -578,6 +649,289 @@ class PhpAnalyzer:
             buf.append(ch)
         return "".join(buf)
 
+    def _str_tokens(self, expr: str):
+        """Ordered ``('lit', text)`` / ``('dyn', expr)`` parts of a PHP string
+        expression: top-level ``.`` concatenation plus the ``$var`` / ``{$expr}``
+        interpolations inside a double-quoted string. ``'a: ' . $x`` ->
+        ``[('lit','a: '), ('dyn','$x')]``; ``"a: $u?z"`` -> ``[('lit','a: '),
+        ('dyn','$u'), ('lit','?z')]``."""
+        out, i, n, depth, buf = [], 0, len(expr), 0, []
+
+        def flush():
+            t = "".join(buf).strip()
+            if t:
+                out.append(("dyn", t))
+            buf.clear()
+
+        while i < n:
+            c = expr[i]
+            if c in "'\"" and depth == 0:
+                flush()
+                q = c
+                i += 1
+                lit = []
+                while i < n:
+                    d = expr[i]
+                    if d == "\\" and q == '"':
+                        lit.append(expr[i:i + 2])
+                        i += 2
+                        continue
+                    if d == q:
+                        i += 1
+                        break
+                    if q == '"' and expr[i:i + 2] == "${":
+                        # ``${name}`` curly interpolation -> the variable $name.
+                        out.append(("lit", "".join(lit)))
+                        lit = []
+                        j = expr.find("}", i)
+                        j = j if j != -1 else n - 1
+                        out.append(("dyn", "$" + expr[i + 2:j]))
+                        i = j + 1
+                        continue
+                    if q == '"' and d == "$":
+                        vm = re.match(r"\$\w+(?:\s*\[[^\]]*\])*", expr[i:])
+                        if not vm:
+                            lit.append(d)         # a lone ``$`` (e.g. ``"...$"``)
+                            i += 1
+                            continue
+                        out.append(("lit", "".join(lit)))
+                        lit = []
+                        out.append(("dyn", vm.group(0)))
+                        i += len(vm.group(0))
+                        continue
+                    if q == '"' and expr[i:i + 2] == "{$":
+                        out.append(("lit", "".join(lit)))
+                        lit = []
+                        j = expr.find("}", i)
+                        j = j if j != -1 else n - 1
+                        out.append(("dyn", expr[i + 1:j]))
+                        i = j + 1
+                        continue
+                    lit.append(d)
+                    i += 1
+                out.append(("lit", "".join(lit)))
+                continue
+            if c in "([{":
+                depth += 1
+                buf.append(c)
+            elif c in ")]}":
+                depth -= 1
+                buf.append(c)
+            elif c == "." and depth == 0:
+                flush()
+            else:
+                buf.append(c)
+            i += 1
+        flush()
+        return out
+
+    def _symbolic_variants(self, expr, tainted, vuln, depth=0):
+        """Every possible symbolic form of *expr*: its literal text with each dynamic
+        operand replaced by a marker (``_DYN_TAINTED`` / ``_DYN_CLEAN``). A lone
+        ``$var`` is resolved one hop into ALL of its live assignments, and a ternary
+        into both of its branches, so a value that is safe on one path and unsafe on
+        another yields one variant per path. Returns a de-duplicated list of strings,
+        so a caller can fire if ANY variant is unsafe."""
+        br = self._ternary_branches(expr)
+        if br:
+            out = (self._symbolic_variants(br[0], tainted, vuln, depth)
+                   + self._symbolic_variants(br[1], tainted, vuln, depth))
+            return list(dict.fromkeys(out))
+        results = [""]
+        for kind, val in self._str_tokens(expr):
+            if kind == "lit":
+                results = [r + val for r in results]
+                continue
+            subs = self._operand_variants(val, tainted, vuln, depth)
+            results = [r + s for r in results for s in subs]
+            if len(results) > _VARIANT_CAP:
+                results = self._cap_variants(results)
+        return list(dict.fromkeys(results))
+
+    @staticmethod
+    def _cap_variants(results):
+        """Bound the symbolic cross-product without dropping the only unsafe witness.
+        Callers look at the text up to and including the first marker and whether the
+        variant carries any taint, so the variants are deduped on exactly that key and
+        the tainted ones are ordered first before the slice — a plain ``[:cap]`` keeps
+        only the first prefixes and could discard every open/tainted variant."""
+        def key(s):
+            i = s.find("\x00")
+            through = s if i < 0 else s[:i + 2]     # marker is two chars (\x00T/\x00U)
+            return (through, _DYN_TAINTED in s)
+        seen = {}
+        for s in results:
+            seen.setdefault(key(s), s)
+        uniq = sorted(seen.values(), key=lambda s: 0 if _DYN_TAINTED in s else 1)
+        return uniq[:_VARIANT_CAP]
+
+    def _operand_variants(self, val, tainted, vuln, depth):
+        """Marker variants for one dynamic operand. A fully parenthesised operand —
+        an inline ``(cond ? a : b)`` in a concatenation — is unwrapped and evaluated
+        at the same depth so the ternary is split. A bare ``$var`` that has recorded
+        (flow-live) assignments expands into each assignment's variants; a variable
+        with NO recorded assignment (a parameter, a foreach/merge source) is taken as
+        its live-taint marker, i.e. 'whatever value reached here'."""
+        inner = self._strip_enclosing_parens(val)
+        if inner is not None:
+            return self._symbolic_variants(inner, tainted, vuln, depth)
+        if depth < 1 and re.fullmatch(r"\$\w+", val) and val in self._var_rhs:
+            variants = []
+            for rhs in self._var_rhs[val]:
+                variants += self._symbolic_variants(rhs, tainted, vuln, depth + 1)
+            variants = list(dict.fromkeys(variants))
+            return variants or [_DYN_CLEAN]
+        return [_DYN_TAINTED if self._taint_in(val, tainted, vuln) else _DYN_CLEAN]
+
+    @staticmethod
+    def _strip_enclosing_parens(val: str):
+        """The inside of *val* when it is exactly one parenthesised group, else None.
+        ``(a ? b : c)`` -> ``a ? b : c``; a cast ``(int)$x`` returns None because its
+        opening paren closes before the end, and so does ``(a).(b)``."""
+        s = val.strip()
+        if len(s) < 2 or s[0] != "(" or s[-1] != ")":
+            return None
+        depth, quote = 0, None
+        for i, c in enumerate(s):
+            if quote:
+                if c == quote:
+                    quote = None
+                continue
+            if c in "'\"":
+                quote = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return s[1:-1] if i == len(s) - 1 else None
+        return None
+
+    def _ternary_branches(self, expr: str):
+        """(then, else) of a top-level ternary in *expr*, or None. ``a ? b : c`` ->
+        ``(b, c)``; the Elvis form ``a ?: c`` -> ``(a, c)``. Nested ``?:`` and ``??``
+        and any ``?``/``:`` inside brackets or strings are skipped, so only the
+        outermost conditional is split."""
+        q = self._top_level_index(expr, "?")
+        if q is None:
+            return None
+        colon = self._top_level_index(expr, ":", start=q + 1, skip_qmarks=True)
+        if colon is None:
+            return None
+        then = expr[q + 1:colon].strip()
+        els = expr[colon + 1:].strip()
+        if not then:                       # Elvis: ``a ?: c`` keeps the condition
+            then = expr[:q].strip()
+        return then, els
+
+    @staticmethod
+    def _top_level_index(expr, ch, start=0, skip_qmarks=False):
+        """Index of the first *ch* at bracket/quote depth 0 at or after *start*, or
+        None. ``?`` and ``??`` are not matched when looking for ``?``; with
+        skip_qmarks, each intervening top-level ``?`` consumes one later ``:`` (so a
+        nested ternary's colon is skipped)."""
+        depth, i, n, quote, pending = 0, start, len(expr), None, 0
+        while i < n:
+            c = expr[i]
+            if quote:
+                if c == "\\":          # backslash escape inside a quoted string
+                    i += 2
+                    continue
+                if c == quote:
+                    quote = None
+                i += 1
+                continue
+            if c in "'\"":
+                quote = c
+            elif c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            elif depth == 0:
+                if ch == "?" and c == "?":
+                    if expr[i:i + 2] == "??" or (i > start and expr[i - 1] == "?"):
+                        i += 2 if expr[i:i + 2] == "??" else 1
+                        continue
+                    return i
+                if ch == ":" and c == ":":
+                    # ``::`` is a scope-resolution operator (Foo::bar), not a ternary
+                    # colon — skip both characters.
+                    if expr[i:i + 2] == "::" or (i > start and expr[i - 1] == ":"):
+                        i += 2 if expr[i:i + 2] == "::" else 1
+                        continue
+                if skip_qmarks and c == "?" and expr[i:i + 2] != "??":
+                    pending += 1
+                elif c == ch:
+                    if pending:
+                        pending -= 1
+                    else:
+                        return i
+            i += 1
+        return None
+
+    @staticmethod
+    def _variant_open_tainted(sym: str, after: int = 0) -> bool:
+        """True when, from offset *after*, the fixed literal up to the first dynamic
+        marker is an open redirect prefix AND that marker is the tainted one."""
+        rest = sym[after:]
+        cut = rest.find("\x00")
+        if cut == -1:
+            return False
+        return (rest[:cut].strip().lower() in _REDIR_OPEN_PREFIX
+                and rest[cut:cut + 2] == _DYN_TAINTED)
+
+    def _path_is_url_fetch(self, region: str, tainted: dict) -> bool:
+        """True when the tainted path is a network fetch (SSRF), not a filesystem
+        traversal: EVERY variant that carries taint begins with a real network scheme
+        (``http(s)://`` / ``ftp://``). php:// and file:// wrappers are a local-file
+        concern and do not count. If one tainted variant is a local path, it fires."""
+        tainted_variants = [s for s in self._symbolic_variants(region, tainted, "path_traversal")
+                            if _DYN_TAINTED in s]
+        if not tainted_variants:
+            return False
+        return all(_URL_SCHEME_HEAD.match(s.split("\x00", 1)[0]) for s in tainted_variants)
+
+    def _redirect_controls_target(self, arg: str, tainted: dict) -> bool:
+        """For a ``header('Location: ...')`` argument, True when the attacker-tainted
+        part controls the START of the redirect target in ANY variant: the fixed
+        literal between ``Location:`` and the first dynamic operand is open (empty /
+        ``/`` / ``//`` / a scheme) and that operand is tainted. A fixed on-site prefix
+        (``view.php?id=``) or a constant (``BASE_URL``) before the taint is safe."""
+        for sym in self._symbolic_variants(arg, tainted, "open_redirect"):
+            loc = _LOCATION.search(sym)
+            if loc and self._variant_open_tainted(sym, loc.end()):
+                return True
+        return False
+
+    def _redirect_target_open(self, arg: str, tainted: dict) -> bool:
+        """Like ``_redirect_controls_target`` but for a value that is already the
+        redirect target (a helper argument, with no ``Location:`` prefix)."""
+        return any(self._variant_open_tainted(sym)
+                   for sym in self._symbolic_variants(arg, tainted, "open_redirect"))
+
+    def _expr_has_location(self, arg: str, tainted: dict) -> bool:
+        """Whether any variant of *arg* contains a ``Location:`` header literal (so a
+        variable holding the whole header string, ``$h='Location: '.$u``, is seen)."""
+        return any(_LOCATION.search(sym)
+                   for sym in self._symbolic_variants(arg, tainted, "open_redirect"))
+
+    def _redirect_src(self, arg: str, tainted: dict) -> str:
+        """A source label for an open-redirect finding whose live value was sanitized
+        by a flow-sensitive fallback: the first request source among the argument's
+        operands or their one-hop assignments."""
+        for kind, val in self._str_tokens(arg):
+            if kind != "dyn":
+                continue
+            if re.fullmatch(r"\$\w+", val):
+                for rhs in self._var_rhs.get(val, []):
+                    d = self._source_desc(rhs)
+                    if d:
+                        return d
+            d = self._source_desc(val)
+            if d:
+                return d
+        return "user input"
+
     def _check_criteria_sink(self, line, stmt, blanked, tainted, findings) -> bool:
         """Yii 1 CDbCriteria SQL injection: a tainted, dynamically-built string into a
         raw-SQL property (condition/order/group/having/join/select) or addCondition()
@@ -629,12 +983,27 @@ class PhpAnalyzer:
                     idx = s["params"].index(pname)
                 except ValueError:
                     continue
-                if idx < len(args):
-                    src = self._taint_in(args[idx], live, vuln)
-                    if src:
-                        self._emit(findings, vuln, line,
-                                   f"{name}() -> {vuln} sink", src, args[idx])
-                        return
+                if idx >= len(args):
+                    continue
+                arg = args[idx]
+                # The precision checks that guard the direct sinks apply to the value
+                # passed to a wrapper too. For open redirect the variant check is the
+                # gate (so a flow-sanitised live value cannot hide an open path), with
+                # a class-agnostic source label; for path traversal a URL or a bare
+                # php://input body read is not a finding.
+                if vuln == "open_redirect":
+                    if not self._redirect_target_open(arg, live):
+                        continue
+                    src = self._taint_in(arg, live, None) or self._redirect_src(arg, live)
+                else:
+                    src = self._taint_in(arg, live, vuln)
+                    if not src:
+                        continue
+                    if vuln == "path_traversal" and (self._path_is_url_fetch(arg, live)
+                                                     or _PHP_INPUT_LITERAL.match(arg)):
+                        continue
+                self._emit(findings, vuln, line, f"{name}() -> {vuln} sink", src, arg)
+                return
 
     # A same-file method wrapper on $this/self/static resolves to its bare-name
     # summary; arbitrary ``$obj->`` and ``Class::`` calls are deferred (PR for 1.3 A).
@@ -651,35 +1020,88 @@ class PhpAnalyzer:
         return calls
 
     def _flow_check(self, statements, tainted, findings):
-        """Ordered, block-scoped sink pass that kills taint on clean reassignment."""
+        """Ordered, block-scoped sink pass that kills taint on clean reassignment.
+        Also tracks each variable's live assignment expressions (live_rhs) so the
+        symbolic redirect/path check sees the value AS OF the sink line, not every
+        assignment anywhere in the scope."""
         live = dict(tainted)
         live_san = dict(self._sanitized)
-        saved_san = self._sanitized
+        live_rhs = {}                       # flow-sensitive: $var -> [rhs exprs]; a
+        saved_san = self._sanitized         # missing entry means "unchanged" (-> itself)
+        saved_rhs = self._var_rhs
         self._sanitized = live_san          # _taint_in / _taint_rhs read live now
-        stack = []                          # snapshots of (live, live_san) per open brace
+        self._var_rhs = live_rhs            # _symbolic_variants reads live now
+        stack = []                          # snapshots of (live, live_san, live_rhs)
         cur_depth = 0
         try:
             for line, depth, stmt in statements:
                 while depth > cur_depth:    # entering a block: snapshot, keep working copy
-                    stack.append((dict(live), dict(live_san)))
+                    stack.append((dict(live), dict(live_san), dict(live_rhs)))
                     cur_depth += 1
                 while depth < cur_depth and stack:   # leaving: union gens back, drop kills
-                    parent, parent_san = stack.pop()
+                    parent, parent_san, parent_rhs = stack.pop()
+                    self._merge_san(parent_san, live_san, parent)   # before parent.update
                     parent.update(live)
-                    parent_san.update(live_san)
-                    live, live_san = parent, parent_san
-                    self._sanitized = live_san
+                    self._merge_rhs(parent_rhs, live_rhs)
+                    live, live_san, live_rhs = parent, parent_san, parent_rhs
+                    self._sanitized, self._var_rhs = live_san, live_rhs
                     cur_depth -= 1
                 # sinks see the live state BEFORE this statement's own reassignment
                 self._check_stmt(line, stmt, live, findings)
-                self._apply_assign_live(stmt, live, live_san)
+                self._apply_assign_live(stmt, live, live_san, live_rhs)
             while stack:                    # close any unbalanced blocks
-                parent, parent_san = stack.pop()
+                parent, parent_san, parent_rhs = stack.pop()
+                self._merge_san(parent_san, live_san, parent)       # before parent.update
                 parent.update(live)
-                parent_san.update(live_san)
-                live, live_san = parent, parent_san
+                self._merge_rhs(parent_rhs, live_rhs)
+                live, live_san, live_rhs = parent, parent_san, parent_rhs
         finally:
             self._sanitized = saved_san
+            self._var_rhs = saved_rhs
+
+    @staticmethod
+    def _merge_san(parent_san: dict, live_san: dict, parent_taint: dict) -> None:
+        """Block exit for the sanitized sets. Non-whole-RHS classes keep the existing
+        gen-back (the branch's set wins). For the two whole-RHS classes: a variable
+        that was ALREADY tainted before the block exists on both paths, so its path/
+        redirect safety survives only where BOTH sets have it (``$u=$_GET;
+        if(!$u){$u=$_SERVER;}`` stays an open redirect). A variable first assigned
+        INSIDE the block was clean on the other path (trivially safe there), so its
+        in-block safety is kept as-is — otherwise the common default-then-override
+        pattern (``$p='home'; if(..){$p=basename($_GET['p']);}``) would lose it."""
+        for var, s in live_san.items():
+            if var not in parent_taint:
+                parent_san[var] = s
+                continue
+            p = parent_san.get(var, frozenset())
+            parent_san[var] = (s - _WHOLE_RHS_CLASSES) | (p & s & _WHOLE_RHS_CLASSES)
+
+    # A variable's recorded assignment forms are capped: sequential ``.=`` inside
+    # ``if`` blocks doubles the union at every block exit (the normal way PHP builds
+    # HTML/SQL), so an uncapped list is exponential in the number of blocks. 32 forms
+    # are far more than any real open-redirect/path decision needs; on overflow the
+    # first and last 16 are kept (the seed forms and the most recent appends).
+    _RHS_CAP = 32
+
+    @classmethod
+    def _cap_rhs(cls, forms: list) -> list:
+        if len(forms) <= cls._RHS_CAP:
+            return forms
+        half = cls._RHS_CAP // 2
+        return forms[:half] + forms[-half:]
+
+    @classmethod
+    def _merge_rhs(cls, parent_rhs: dict, live_rhs: dict) -> None:
+        """Block exit: a variable's value is whatever it was on EITHER path, so union
+        the pre-block assignment list with the in-block one (a side that never set it
+        counts as the variable itself — 'unchanged'). Kept in parent_rhs in place."""
+        for var, exprs in live_rhs.items():
+            base = parent_rhs.get(var, [var])
+            merged = list(base)
+            for e in exprs:
+                if e not in merged:
+                    merged.append(e)
+            parent_rhs[var] = cls._cap_rhs(merged)
 
     def _foreach_source(self, itexpr, tainted):
         """(src, sanitized) for a foreach iterated expression, or (None, None) when it
@@ -714,9 +1136,10 @@ class PhpAnalyzer:
                 san.setdefault(lv, s)
         return changed
 
-    def _apply_assign_live(self, stmt, live, live_san):
+    def _apply_assign_live(self, stmt, live, live_san, live_rhs):
         """Update the live taint set for an assignment statement: (re)taint the
-        target from a tainted RHS, or kill it on a clean plain assignment."""
+        target from a tainted RHS, or kill it on a clean plain assignment. Also record
+        the target's new assignment expression(s) in live_rhs."""
         fm = FOREACH_HEAD.search(stmt)
         if fm:
             # Flow-sensitive foreach: gen the loop variables when iterating a tainted
@@ -728,6 +1151,7 @@ class PhpAnalyzer:
             for lv in (kvar, vvar):
                 if not lv:
                     continue
+                live_rhs.pop(lv, None)          # loop var: no literal-prefix meaning
                 if src:
                     live[lv], live_san[lv] = src, s
                 else:
@@ -738,6 +1162,12 @@ class PhpAnalyzer:
         if not m:
             return
         var, concat, rhs = m.group(1), m.group(2), m.group(3)
+        rhs_c = rhs.rstrip("; ")
+        if concat:                  # $x .= rhs  -> append to each live assignment
+            live_rhs[var] = self._cap_rhs(
+                [e + " . " + rhs_c for e in live_rhs.get(var, [var])])
+        else:                       # $x = rhs   -> replace
+            live_rhs[var] = [rhs_c]
         src, san = self._taint_rhs(rhs, live)
         if src:
             live[var] = src
@@ -771,6 +1201,43 @@ class PhpAnalyzer:
             end = source.count("\n", 0, min(i, n - 1)) + 1
             ranges.append((start, end, bool(_PHP_IDOR_GUARD.search(body))))
         return ranges
+
+    def _compute_realpath_ranges(self, source: str):
+        """[(start_line, end_line, confined_bool)] per function body, where confined
+        means it both resolves a path (realpath) and checks it against a base."""
+        if getattr(self, "_tree", None) is not None:
+            return [(f.start_line, f.end_line,
+                     bool(_REALPATH.search(f.span) and _PREFIX_CHECK.search(f.span)))
+                    for f in self._tree.functions()]
+        ranges = []
+        for m in re.finditer(r"function\s+\w+\s*\([^)]*\)[^{;]*\{", source):
+            depth, i, n = 0, m.end() - 1, len(source)
+            while i < n:
+                c = source[i]
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            body = source[m.start():i + 1]
+            start = source.count("\n", 0, m.start()) + 1
+            end = source.count("\n", 0, min(i, n - 1)) + 1
+            ranges.append((start, end,
+                           bool(_REALPATH.search(body) and _PREFIX_CHECK.search(body))))
+        return ranges
+
+    def _realpath_confined(self, line: int) -> bool:
+        """Whether *line* sits in a function that resolves and base-checks its path
+        (top-level code falls back to a file-wide signal)."""
+        inner = None
+        for start, end, confined in getattr(self, "_realpath_ranges", []):
+            if start <= line <= end and (inner is None or start > inner[0]):
+                inner = (start, confined)
+        if inner is not None:
+            return inner[1]
+        return getattr(self, "_file_realpath", False)
 
     def _compute_func_ranges(self, source: str):
         """[(name, start_line, end_line)] for each PHP function/method body."""
@@ -863,16 +1330,22 @@ class PhpAnalyzer:
 
     # --- taint helpers ------------------------------------------------------
 
+    @staticmethod
+    def _format_source(label: str, m) -> str:
+        """Render a source label, filling a ``%s`` from the match (e.g. ``$_%s`` ->
+        ``$_GET``)."""
+        if "%s" in label and m.groups():
+            try:
+                return label % m.group(1)
+            except Exception:
+                return label.replace("%s", "")
+        return label
+
     def _source_desc(self, text: str) -> Optional[str]:
         for rx, label in self.sources:
             m = rx.search(text)
             if m:
-                if "%s" in label and m.groups():
-                    try:
-                        return label % m.group(1)
-                    except Exception:
-                        return label.replace("%s", "")
-                return label
+                return self._format_source(label, m)
         return None
 
     def _taint_in(self, text: str, tainted: dict, vuln: Optional[str] = None) -> Optional[str]:
@@ -882,13 +1355,21 @@ class PhpAnalyzer:
         When *vuln* is None any sanitizer suppresses the taint (the pre-4.1
         behaviour, used by the access-control sinks that content sanitizers do
         not address, e.g. IDOR)."""
-        # A direct source reference.
-        src = self._source_desc(text)
-        if src:
-            tok = self._source_token(text)
-            if not self._token_safe(text, tok, frozenset(), vuln):
-                return src
-        # A previously-tainted variable used in concatenation / interpolation.
+        excl = _SOURCE_EXCLUDE.get(vuln)
+        # A direct source reference. Iterate so a source excluded for this class
+        # (e.g. $_FILES for path traversal) is skipped and a later one still counts.
+        for rx, label in self.sources:
+            for m in rx.finditer(text):
+                tok = m.group(0)
+                if excl and excl.search(tok):
+                    continue
+                if not self._token_safe(text, tok, frozenset(), vuln):
+                    return self._format_source(label, m)
+        # A previously-tainted variable used in concatenation / interpolation. The
+        # per-class source exclusion is NOT re-applied here by description: it is
+        # already baked into the variable's sanitized set in _taint_rhs (a variable
+        # fed only by an excluded source is marked safe for that class), so a mixed
+        # variable ($_FILES + $_GET) stays tainted and still fires.
         for var, desc in tainted.items():
             if re.search(re.escape(var) + r"\b", text):
                 base = self._sanitized.get(var, frozenset())
@@ -903,20 +1384,68 @@ class PhpAnalyzer:
         clean (returns (None, ...)), so it never taints the target."""
         src = self._source_desc(rhs)
         if src:
-            san = self._wrap_classes(rhs, self._source_token(rhs))
-            if INJECTION_CLASSES <= san:
+            # The skip decision uses the raw wrapper classes (so a fully sanitizing
+            # wrapper — urlencode(), intval() — still neutralises the value, matching
+            # the pre-item-B behaviour). The RETURNED set then drops the two whole-RHS
+            # classes and re-derives them from the full RHS, so a value fed by distinct
+            # sources is judged on all of them. (Two reads of the SAME superglobal, one
+            # wrapped and one not, are still conflated by _token_safe — a pre-existing
+            # occurrence-insensitivity, not specific to these classes.)
+            wrap = self._wrap_classes(rhs, self._source_token(rhs))
+            if INJECTION_CLASSES <= wrap:
                 return None, frozenset()
+            san = (wrap - _WHOLE_RHS_CLASSES) | self._value_exclusion_san(rhs, tainted)
             return src, san
         for var, desc in tainted.items():
             if re.search(re.escape(var) + r"\b", rhs):
-                san = self._sanitized.get(var, frozenset()) | self._wrap_classes(rhs, var)
-                if INJECTION_CLASSES <= san:
+                # Same split for a tainted variable: a variable fully sanitized in THIS
+                # RHS (urlencode($v)) is still skipped so the next tainted variable is
+                # considered, but the whole-RHS path/redirect safety is recomputed from
+                # the full RHS rather than inherited — a second tainted variable
+                # ($_FILES name) cannot mark the value safe when another part
+                # ($_POST dir) is a real path source.
+                combined = (self._sanitized.get(var, frozenset())
+                            | self._wrap_classes(rhs, var))
+                if INJECTION_CLASSES <= combined:
                     continue
+                san = (combined - _WHOLE_RHS_CLASSES) | self._value_exclusion_san(rhs, tainted)
                 return desc, san
         cs = self._call_returns_source(rhs)            # 4.2: source-returning helper
         if cs:
             return cs, frozenset()
         return None, frozenset()
+
+    def _value_exclusion_san(self, rhs: str, tainted: dict) -> frozenset:
+        """The whole-RHS classes (path traversal / open redirect) this value is safe
+        for: a constant-table lookup keyed by user input, or no taint reaches the
+        class once per-class source exclusions ($_FILES for path, $_SERVER for
+        redirect) are applied. Decided from the FULL RHS, so a mixed value — a real
+        request source alongside an excluded one — is not marked safe."""
+        if self._is_map_lookup(rhs, tainted):
+            return _WHOLE_RHS_CLASSES
+        return frozenset(cls for cls in _WHOLE_RHS_CLASSES
+                         if self._taint_in(rhs, tainted, cls) is None)
+
+    def _is_map_lookup(self, rhs: str, tainted: dict) -> bool:
+        """True when every source/tainted token in *rhs* sits inside an array
+        subscript attached to a non-tainted array — a constant-table lookup keyed by
+        user input (``$pages[$_GET['p']]``). ``$_GET['p']`` is NOT one: the array
+        itself is the source. An array literal of tainted values is NOT one either."""
+        marked = rhs
+        for rx, _label in self.sources:
+            marked = rx.sub("\x01", marked)
+        for var in tainted:
+            marked = re.sub(re.escape(var) + r"\b", "\x01", marked)
+        if "\x01" not in marked:
+            return False                       # no taint here at all
+        # Strip subscripts attached to an identifier / marker / closing bracket, so a
+        # key like [\x01] collapses into the array it indexes; repeat for nesting.
+        while True:
+            nxt = re.sub(r"([\w\x01\]\)])\[[^\[\]]*\]", r"\1", marked)
+            if nxt == marked:
+                break
+            marked = nxt
+        return "\x01" not in marked
 
     def _source_token(self, text: str) -> str:
         """The literal text of the first direct input source in *text* (used as
@@ -1080,6 +1609,52 @@ class PhpAnalyzer:
             if src and self._is_dynamic(region):
                 return self._emit(findings, "file_inclusion", line,
                                   m.group(0).strip(), src, region)
+
+        # Path traversal: a tainted, request-controlled path into a file read/write/
+        # delete/move. finditer (not first-match) so a sink nested in another call's
+        # argument is still seen; placed before echo so `echo file_get_contents(...)`
+        # is reported as traversal rather than XSS.
+        for m in FILE_SINKS.finditer(blanked):
+            name = m.group(1).lower()
+            pre = stmt[:m.start()].rstrip()
+            if pre.endswith("new") or pre.endswith("function"):
+                continue                      # `new File(` / a function definition head
+            open_idx = stmt.find("(", m.start())
+            if open_idx == -1:
+                continue
+            args = self._call_args(self._arg_region(stmt, open_idx))
+            for idx in FILE_PATH_ARGS.get(name, (0,)):
+                if idx >= len(args):
+                    continue
+                region = args[idx]
+                if _PHP_INPUT_LITERAL.match(region):
+                    continue                  # file_get_contents('php://input') body read
+                # $_FILES-only taint is marked safe for path traversal in _taint_rhs.
+                src = self._taint_in(region, tainted, "path_traversal")
+                if not src or self._path_is_url_fetch(region, tainted) \
+                        or self._realpath_confined(line):
+                    continue
+                return self._emit(findings, "path_traversal", line,
+                                  m.group(1), src, region)
+
+        # Open redirect: header('Location: ' . tainted-target). Only the Location
+        # header is in scope, and only when the taint controls the target start. The
+        # src gate is class-agnostic so a variable reassigned from $_GET to $_SERVER
+        # still reaches the per-variant check, which applies the $_SERVER exclusion.
+        rm = REDIRECT_SINK.search(blanked)
+        if rm:
+            open_idx = stmt.find("(", rm.start())
+            args = self._call_args(self._arg_region(stmt, open_idx)) if open_idx != -1 else []
+            arg = args[0] if args else ""
+            # _redirect_controls_target is the gate: it reads each variable's recorded
+            # assignments (_var_rhs), so a flow-sensitive reassignment that sanitizes
+            # the live value (e.g. a conditional fallback to $_SERVER) cannot hide a
+            # path on which the target is attacker-controlled.
+            if arg and self._expr_has_location(arg, tainted) \
+                    and self._redirect_controls_target(arg, tainted):
+                src = self._taint_in(arg, tainted, None) or self._redirect_src(arg, tainted)
+                return self._emit(findings, "open_redirect", line,
+                                  "header Location", src, arg)
 
         # IDOR: Eloquent fetch-by-id on tainted input, no ownership check in the
         # enclosing function (falls back to file scope for top-level code). A
