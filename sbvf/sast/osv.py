@@ -29,6 +29,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .detect import prune_dirs
 from .model import Step
+from .supply_chain import _REQ_RE, looks_like_requirements
 
 OSV_API = "https://api.osv.dev"
 _QUERYBATCH = "/v1/querybatch"
@@ -60,7 +61,8 @@ class Dep:
 
 _LOCKFILES = ("package-lock.json", "poetry.lock", "composer.lock",
               "gradle.lockfile", "pom.xml")
-_REQ_RE = re.compile(r"requirements.*\.txt$", re.I)
+# _REQ_RE (requirements*.txt filename match) is shared from supply_chain, the single
+# source for both the filename pattern and the prose-vs-manifest content test.
 # name==version, tolerating extras (pkg[extra]) and an env marker (; python_version<'3')
 _REQ_PIN = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)")
 
@@ -126,6 +128,8 @@ def parse_package_lock(rel: str, raw: str) -> List[Dep]:
 def parse_requirements(rel: str, raw: str) -> List[Dep]:
     """pip ``requirements*.txt`` — only exact ``==`` pins carry a concrete version."""
     out: List[Dep] = []
+    if not looks_like_requirements(raw):     # a prose doc ending in requirements.txt
+        return out
     for ln, line in enumerate(raw.splitlines(), 1):
         s = line.strip()
         if not s or s.startswith(("#", "-")):

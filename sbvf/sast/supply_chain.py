@@ -37,6 +37,85 @@ _NOT_A_PACKAGE = re.compile(r"^(?:php|hhvm|ext-|lib-)", re.I)
 _DEP_KEYS = ("dependencies", "devDependencies", "peerDependencies",
              "optionalDependencies", "require", "require-dev")
 
+# --- pip requirements: filename + content recognition --------------------- #
+# A PEP 508 project name, an optional version-spec set, and a URL/VCS prefix.
+# The filename match (_REQ_RE) is kept loose and is tightened by CONTENT
+# (looks_like_requirements), so a prose document that merely ends in
+# "requirements.txt" (e.g. Yii's docs/blog/.../start.requirements.txt) is opened
+# but then recognised as not-a-manifest and skipped, instead of having every
+# sentence flagged as an unpinned "package".
+_REQ_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+_REQ_SPECS = re.compile(
+    r"(?:===|==|~=|!=|<=|>=|<|>)\s*[^\s,;]+"
+    r"(?:\s*,\s*(?:===|==|~=|!=|<=|>=|<|>)\s*[^\s,;]+)*")
+# http(s)/ftp/file, a bare git:// VCS, and the pip VCS forms (git+https, hg+http,
+# svn+http, bzr+ssh, …). Kept in step with the insecure-source docstring above.
+_REQ_URL = re.compile(
+    r"(?:(?:git|hg|svn|bzr)\+[\w.+-]+|git|https?|ftp|file)://", re.I)
+
+
+def _requirement_kind(line: str) -> str:
+    """Classify one line of a candidate requirements file.
+
+    ``"blank"`` / ``"comment"`` / ``"option"`` (``-r`` / ``-e`` / ``--hash`` / …)
+    are structural and not counted toward the manifest test; ``"requirement"`` is
+    a well-formed pip requirement (a name with optional extras / version specs /
+    ``@ url`` / marker, or a bare URL/VCS/local-path reference); ``"invalid"`` is
+    prose or anything else that is not a requirement.
+    """
+    s = line.strip()
+    if not s:
+        return "blank"
+    if s.startswith("#"):
+        return "comment"
+    s = re.split(r"\s+#", s, 1)[0].strip()               # drop an inline comment
+    s = re.sub(r"\s*\\$", "", s).strip()                 # drop a line-continuation backslash
+    if not s:
+        return "comment"
+    if s.startswith("-"):                                 # -r / -e / -c / --hash / --index-url
+        return "option"
+    if _REQ_URL.match(s) or re.match(r"\.{1,2}[\\/]|[\\/]", s):   # URL / VCS / local path
+        return "requirement"
+    m = _REQ_NAME.match(s)
+    if not m:
+        return "invalid"
+    rest = re.sub(r"^\s*\[[^\]]*\]", "", s[m.end():], count=1).strip()   # drop extras
+    if not rest:
+        return "requirement"                             # bare name
+    if rest.startswith("@"):                             # name @ url (direct reference)
+        return "requirement"
+    mp = re.match(r"\(([^)]*)\)\s*", rest)               # PEP 508 parenthesised spec
+    if mp:
+        rest = (mp.group(1).strip() + " " + rest[mp.end():]).strip()
+    m2 = _REQ_SPECS.match(rest)
+    if m2:
+        rest = rest[m2.end():].strip()                   # consume the version spec(s)
+    rest = re.split(r"(?:^|\s)--[A-Za-z]", rest, maxsplit=1)[0].strip()   # cut --hash / --config-settings / …
+    if not rest or rest.startswith(";"):                 # bare / spec-only / env marker
+        return "requirement"
+    return "invalid"                                     # trailing words -> prose
+
+
+def looks_like_requirements(raw: str) -> bool:
+    """Whether *raw* is actually a pip requirements file rather than prose.
+
+    False only when non-requirement ("prose") lines OUTNUMBER the well-formed
+    requirement lines; blank / comment / option (``-r`` / ``--hash`` / ``-e`` …)
+    lines don't count either way, so an options-only file (e.g. one carrying just
+    an insecure ``--index-url``) is still recognised. This is the shared gate every
+    ``requirements*.txt`` consumer (this module, :mod:`sbvf.sast.osv`,
+    :mod:`sbvf.sast.slopsquat`) applies before parsing, so a documentation file
+    that merely ends in ``requirements.txt`` is never read as a manifest.
+    """
+    valid = invalid = 0
+    for line in raw.splitlines():
+        kind = _requirement_kind(line)
+        if kind == "requirement":
+            valid += 1
+        elif kind == "invalid":
+            invalid += 1
+    return invalid <= valid
+
 
 def _insecure_source(spec: str) -> bool:
     """A dependency pulled over a non-TLS / unverified channel."""
@@ -121,18 +200,21 @@ def _scan_json_manifest(rel: str, raw: str) -> List[Finding]:
 
 def _scan_requirements(rel: str, raw: str) -> List[Finding]:
     out: List[Finding] = []
+    if not looks_like_requirements(raw):             # a prose doc ending in requirements.txt
+        return out
     for ln, line in enumerate(raw.splitlines(), 1):
+        kind = _requirement_kind(line)
+        if kind in ("blank", "comment", "invalid"):  # skip structure/prose; keep options
+            continue
         # Strip an inline comment (whitespace + '#') FIRST, before any check, so a
         # URL in a trailing comment is not read as the dependency source. A '#egg='
         # fragment in a VCS URL has no leading whitespace, so it is preserved.
         s = re.split(r"\s+#", line.strip(), 1)[0].strip()
-        if not s or s.startswith("#"):
-            continue
         if _insecure_source(s):                      # http:// index or git+http VCS
             out.append(_emit("insecure_dependency_source", "A03-insecure-source",
                              rel, ln, s, line, _SOURCE_MSG))
             continue
-        if s.startswith("-"):                        # -r / -e https / --hash / options
+        if kind == "option":                         # -r / -e / --hash with no insecure source
             continue
         req = s.split(";", 1)[0].strip()             # drop env marker
         # pinned iff an exact (==) or compatible-release (~=) operator, or a

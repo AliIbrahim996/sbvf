@@ -55,7 +55,8 @@ from .detect import prune_dirs
 from .model import Step
 from .osv import (iter_lockfiles, parse_composer_lock, parse_package_lock,
                   parse_poetry_lock)
-from .supply_chain import _REQ_RE, _find_line, iter_manifests
+from .supply_chain import (_REQ_RE, _find_line, _requirement_kind,
+                           iter_manifests, looks_like_requirements)
 
 PYPI_BASE = "https://pypi.org"
 NPM_BASE = "https://registry.npmjs.org"
@@ -283,11 +284,13 @@ def _requirements_private(raw: str) -> bool:
 
 
 def extract_requirements(rel: str, raw: str) -> List[Declared]:
-    if _requirements_private(raw):
+    if _requirements_private(raw) or not looks_like_requirements(raw):
         return []
     out: List[Declared] = []
     seen: set = set()
     for ln, line in enumerate(raw.splitlines(), 1):
+        if _requirement_kind(line) != "requirement":        # skip prose in a mixed file
+            continue
         s = re.split(r"\s+#", line.strip(), 1)[0].strip()   # drop inline comment
         name = _pep508_name(s)
         if not name:
