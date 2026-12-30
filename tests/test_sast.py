@@ -4256,6 +4256,37 @@ class TestReport(unittest.TestCase):
         # proven xss sorts above the possible misconfig even though it was second
         self.assertIn("xss", rows[0])
 
+    def test_report_groups_third_party_last_with_scope(self):
+        from sbvf.sast.report import to_csv, to_html, CSV_COLUMNS
+        res = {
+            "root": "r", "frameworks": [], "files_scanned": 3,
+            "findings": [
+                {"vuln": "xss", "file": "vendor/lib/a.js", "line": 1, "severity": "high",
+                 "confidence": "likely", "message": "lib"},
+                {"vuln": "sqli", "file": "app/own.py", "line": 2, "severity": "high",
+                 "confidence": "likely", "message": "own"},
+            ],
+            "vendored_files": {"vendor/lib/a.js": "third-party library: vendor/lib"},
+        }
+        rows = to_csv(res).splitlines()
+        self.assertIn("scope", CSV_COLUMNS)
+        self.assertIn("vendored_reason", CSV_COLUMNS)
+        body = rows[1:]
+        self.assertIn("app/own.py", body[0])       # first-party sorts first
+        self.assertIn("first-party", body[0])
+        self.assertIn("vendor/lib/a.js", body[1])   # third-party last
+        self.assertIn("third-party", body[1])
+        html = to_html(res)
+        self.assertIn("bundled third-party", html)            # the note banner
+        self.assertIn('class="badge scope-third"', html)      # the badge in the table
+        self.assertIn("<th>Scope</th>", html)                 # the column header
+        # A report with no vendored files keeps the original 8-column table.
+        plain = to_html({"root": "r", "frameworks": [], "files_scanned": 1,
+                         "findings": [{"vuln": "sqli", "file": "a.py", "line": 1,
+                                       "severity": "high", "confidence": "likely"}]})
+        self.assertNotIn("<th>Scope</th>", plain)
+        self.assertNotIn('class="badge scope-third"', plain)   # badge unused (CSS rule may remain)
+
     def test_html_escapes_everything_and_sets_csp(self):
         from sbvf.sast.report import to_html
         html_txt = to_html(self.RESULT)
@@ -4308,6 +4339,120 @@ class TestScanCodeEncoding(unittest.TestCase):
             # the finding line (with the CJK path) was written, not dropped
             cp1252_out.seek(0)
             self.assertIn("\u6a21\u5757", cp1252_out.buffer.getvalue().decode("utf-8"))
+
+
+class TestVendoredClassifier(unittest.TestCase):
+    """classify_vendored separates third-party findings from first-party ones by
+    EVIDENCE (path + licence/manifest/banner), never by share of findings, and
+    never groups a proven finding. See sbvf/sast/vendored.py."""
+
+    JQUERY = ("/*!\n * jQuery JavaScript Library v1.12.4\n * https://jquery.com/\n"
+              " * Copyright jQuery Foundation\n * Released under the MIT license\n */\n"
+              "function x(){}\n")
+    # a Yii-style first-party header: @license URL + a dotted number only in prose
+    YII_CORE = ("<?php\n/**\n * CHttpRequest class file.\n * @author Q X\n"
+                " * @link https://www.yiiframework.com/\n"
+                " * @license https://www.yiiframework.com/license/\n */\n\n"
+                "/**\n * Note, the pathinfo is decoded starting from 1.1.4.\n */\n"
+                "class CHttpRequest {}\n")
+    WP_PLUGIN = ("<?php\n/*\nPlugin Name: My Plugin\nVersion: 2.3.1\n"
+                 "License: GPL2\n*/\nfunction mine(){}\n")
+    COMPANY = ("<?php\n// Copyright (c) 2024 Acme Corp. All rights reserved.\n"
+               "class Foo {}\n")
+
+    def _classify(self, tree, findings, **kw):
+        """tree: {relpath: file-contents}; findings: list of relpaths (or (path, dyn))."""
+        import tempfile
+        from sbvf.sast.vendored import classify_vendored
+        with tempfile.TemporaryDirectory() as d:
+            for rel, content in tree.items():
+                p = os.path.join(d, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            fd = []
+            for f in findings:
+                if isinstance(f, tuple):
+                    fd.append({"file": f[0], "dynamic": f[1]})
+                else:
+                    fd.append({"file": f})
+            return classify_vendored(d, fd, **kw)
+
+    def test_strong_path_segments_group(self):
+        for seg in ("third_party", "thirdparty", "bower_components"):
+            v = self._classify({f"{seg}/pkg/a.js": "x=1\n"}, [f"{seg}/pkg/a.js"])
+            self.assertIn(f"{seg}/pkg/a.js", v, seg)
+
+    def test_yii_protected_extensions_group(self):
+        v = self._classify({"protected/extensions/foo/F.php": "<?php\n"},
+                           ["protected/extensions/foo/F.php"])
+        self.assertIn("protected/extensions/foo/F.php", v)
+
+    def test_vendors_dir_needs_corroboration(self):
+        # first-party "vendors/" (suppliers) with a real finding and NO licence/banner
+        # must NOT be grouped
+        v = self._classify({"app/vendors/views.py": "q='select '+x\n"},
+                           ["app/vendors/views.py"])
+        self.assertEqual(v, {})
+        # ...but a licence file in the package dir corroborates it
+        v = self._classify({"app/vendors/acme/x.py": "q=1\n",
+                            "app/vendors/acme/LICENSE": "MIT\n"},
+                           ["app/vendors/acme/x.py"])
+        self.assertIn("app/vendors/acme/x.py", v)
+
+    def test_banner_groups_a_lone_library_file(self):
+        v = self._classify({"web/js/jquery.js": self.JQUERY}, ["web/js/jquery.js"])
+        self.assertIn("web/js/jquery.js", v)
+
+    def test_real_world_banners_group(self):
+        # Shapes seen in the wild: one-line jQuery, jQuery UI with a "-" separator,
+        # and a "### Name vX - date ###" plugin header.
+        banners = {
+            "a.js": "/*! jQuery v3.6.0 | (c) OpenJS Foundation | jquery.org/license */\n",
+            "b.js": "/*! jQuery UI - v1.12.1 - 2016-09-14\n* http://jqueryui.com\n"
+                    "* Copyright jQuery Foundation; Licensed MIT */\n",
+            "c.js": "/*\n ### jQuery Multiple File Upload Plugin v1.48 - 2012-07-19 ###\n"
+                    " * Home: https://example.com/\n * Licensed under the MIT license\n */\n",
+        }
+        v = self._classify(banners, list(banners))
+        self.assertEqual(set(v), {"a.js", "b.js", "c.js"}, v)
+
+    def test_prose_with_licence_header_not_grouped(self):
+        # A dotted number in a prose clause, even v-prefixed, is not a banner — and a
+        # WordPress-style "Requires PHP x.y" line is prose too, not a library name.
+        prose = {
+            "x.php": "<?php\n/**\n * @license https://example.com/license\n"
+                     " * Behaviour decoded starting from v1.1.4 for older clients.\n */\n"
+                     "class X {}\n",
+            "y.php": "<?php\n/*\n * Plugin by us. Licensed MIT.\n"
+                     " * Requires PHP 7.4.0 or newer.\n */\nfunction y(){}\n",
+        }
+        v = self._classify(prose, list(prose))
+        self.assertEqual(v, {}, v)
+
+    def test_first_party_lookalikes_not_grouped(self):
+        tree = {"src/CHttpRequest.php": self.YII_CORE,
+                "wp/my-plugin.php": self.WP_PLUGIN,
+                "src/Foo.php": self.COMPANY}
+        v = self._classify(tree, list(tree))
+        self.assertEqual(v, {}, v)
+
+    def test_many_findings_alone_do_not_group(self):
+        # a first-party controller with 20 findings is not "probably a library"
+        findings = [f"app/BigController.php" for _ in range(20)]
+        v = self._classify({"app/BigController.php": "<?php\nclass C {}\n"}, findings)
+        self.assertEqual(v, {})
+
+    def test_proven_finding_is_never_grouped(self):
+        # even in a clearly third-party path, a confirmed exploit stays first-party
+        v = self._classify({"third_party/lib/x.js": "x=1\n"},
+                           [("third_party/lib/x.js", {"confirmed": True})])
+        self.assertEqual(v, {})
+
+    def test_single_file_target_not_classified(self):
+        v = self._classify({"third_party/lib/x.js": "x=1\n"},
+                           ["third_party/lib/x.js"], single_file=True)
+        self.assertEqual(v, {})
 
 
 if __name__ == "__main__":

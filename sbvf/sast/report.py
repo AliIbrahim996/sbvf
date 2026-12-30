@@ -38,11 +38,14 @@ from .model import (
     confidence_of,
     owasp_label,
 )
+from .vendored import group_rank, severity_tally
 
+# `scope` and `vendored_reason` are appended last so column positions of the
+# original columns are stable for any positional CSV consumer.
 CSV_COLUMNS = [
     "file", "line", "vuln", "title", "severity", "confidence",
     "owasp_2025", "owasp_2021", "cwe", "method", "param",
-    "sink", "source", "message",
+    "sink", "source", "message", "scope", "vendored_reason",
 ]
 
 
@@ -51,13 +54,16 @@ def _severity(f: Dict) -> str:
 
 
 def _sorted_findings(result: Dict) -> List[Dict]:
-    """Exploitability-first: proven > likely > possible, then severity, then file/line."""
+    """Group-then-exploitability order: proven, then first-party, then third-party;
+    within each, proven > likely > possible, then severity, then file/line. Nothing
+    is dropped — third-party findings are moved last, not hidden."""
     findings = result.get("findings", []) or []
+    vendored = result.get("vendored_files", {}) or {}
 
     def key(f: Dict):
-        conf = confidence_of(f)
         return (
-            CONFIDENCE_RANK.get(conf, 9),
+            group_rank(f, vendored),
+            CONFIDENCE_RANK.get(confidence_of(f), 9),
             SEVERITY_RANK.get(_severity(f), 9),
             str(f.get("file", "")),
             f.get("line", 0) or 0,
@@ -83,9 +89,11 @@ def to_csv(result: Dict) -> str:
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
     writer.writerow(CSV_COLUMNS)
+    vendored = result.get("vendored_files", {}) or {}
     for f in _sorted_findings(result):
         vuln = f.get("vuln", "")
         info = VULN_INFO.get(vuln, {})
+        reason = vendored.get(f.get("file", ""), "")
         row = {
             "file": f.get("file", ""),
             "line": f.get("line", ""),
@@ -93,6 +101,8 @@ def to_csv(result: Dict) -> str:
             "title": info.get("title", vuln),
             "severity": _severity(f),
             "confidence": confidence_of(f),
+            "scope": "third-party" if reason else "first-party",
+            "vendored_reason": reason or "",
             "owasp_2025": owasp_label(vuln, "2025"),
             "owasp_2021": owasp_label(vuln, "2021"),
             "cwe": info.get("cwe", ""),
@@ -136,6 +146,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 .sev-high { background: #dc2626; color: #fff; }
 .sev-medium { background: #d97706; color: #fff; }
 .sev-low { background: #64748b; color: #fff; }
+.scope-third { background: #7c2d12; color: #fff; }
 .conf-proven { background: #166534; color: #fff; }
 .conf-likely { background: #0369a1; color: #fff; }
 .conf-possible { background: #475569; color: #fff; }
@@ -157,9 +168,13 @@ def _summary_cards(result: Dict, findings: List[Dict]) -> str:
     for f in findings:
         sev_counts[_severity(f)] = sev_counts.get(_severity(f), 0) + 1
         conf_counts[confidence_of(f)] = conf_counts.get(confidence_of(f), 0) + 1
+    vendored = result.get("vendored_files", {}) or {}
+    third = sum(1 for f in findings if f.get("file") in vendored)
     cards = [("Findings", len(findings))]
     cards += [(s.title(), sev_counts[s]) for s in ("critical", "high", "medium", "low") if sev_counts[s]]
     cards += [(c.title(), conf_counts[c]) for c in ("proven", "likely", "possible") if conf_counts[c]]
+    if third:
+        cards.append(("Third-party", third))
     return "".join(
         f'<div class="card"><div class="n">{n}</div><div class="l">{_e(label)}</div></div>'
         for label, n in cards
@@ -218,9 +233,13 @@ def to_html(result: Dict, *, title: str = "SBVF security report",
     """Return a single self-contained HTML document for the scan result.
 
     With ``ai_profile=True`` an AI-risk profile section is inserted; by default it
-    is omitted so existing reports are byte-identical.
+    is omitted so existing reports are byte-identical. The Scope column appears only
+    when some finding file was classified as third-party, so a report with none (and
+    any older stored scan that was never classified) is unchanged.
     """
     findings = _sorted_findings(result)
+    vendored = result.get("vendored_files", {}) or {}
+    show_scope = bool(vendored)
     root = result.get("root", "")
     frameworks = ", ".join(result.get("frameworks", []) or []) or "none detected"
     files_scanned = result.get("files_scanned", "")
@@ -243,11 +262,19 @@ def to_html(result: Dict, *, title: str = "SBVF security report",
         detail = f"<code>{code}</code>" if code else ""
         if msg:
             detail += f'<div class="muted">{msg}</div>'
+        if show_scope:
+            reason = vendored.get(f.get("file", ""), "")
+            scope_cell = (f'<td><span class="badge scope-third" title="{_e(reason)}">'
+                          f'third-party</span></td>' if reason
+                          else '<td><span class="muted">first-party</span></td>')
+        else:
+            scope_cell = ""
         rows.append(
             "<tr>"
             f'<td>{i}</td>'
             f'<td><span class="badge sev-{_e(sev)}">{_e(sev)}</span></td>'
             f'<td><span class="badge conf-{_e(conf)}">{_e(conf)}</span></td>'
+            f'{scope_cell}'
             f'<td>{_e(info.get("title", vuln))}</td>'
             f'<td>{owasp_cell}</td>'
             f'<td>{_e(info.get("cwe", ""))}</td>'
@@ -255,7 +282,13 @@ def to_html(result: Dict, *, title: str = "SBVF security report",
             f'<td>{detail}</td>'
             "</tr>"
         )
-    body_rows = "".join(rows) or '<tr><td colspan="8" class="muted">No findings.</td></tr>'
+    colspan = 9 if show_scope else 8
+    body_rows = "".join(rows) or f'<tr><td colspan="{colspan}" class="muted">No findings.</td></tr>'
+    third = [f for f in findings if f.get("file") in vendored]
+    third_note = (f'<p class="sub">{len(third)} finding(s) ({severity_tally(third)}) '
+                  f'are in bundled third-party libraries (sorted last) &mdash; fix by '
+                  f'updating the library, not your code.</p>' if third else "")
+    scope_th = "<th>Scope</th>" if show_scope else ""
     ai_section = _ai_risk_section(result) if ai_profile else ""
 
     return f"""<!DOCTYPE html>
@@ -273,11 +306,12 @@ def to_html(result: Dict, *, title: str = "SBVF security report",
 <div class="cards">{_summary_cards(result, findings)}</div>
 {_owasp_breakdown(findings)}{ai_section}
 <h2>Findings</h2>
+{third_note}
 <table>
-<thead><tr><th>#</th><th>Severity</th><th>Confidence</th><th>Type</th><th>OWASP 2025</th><th>CWE</th><th>Location</th><th>Detail</th></tr></thead>
+<thead><tr><th>#</th><th>Severity</th><th>Confidence</th>{scope_th}<th>Type</th><th>OWASP 2025</th><th>CWE</th><th>Location</th><th>Detail</th></tr></thead>
 <tbody>{body_rows}</tbody>
 </table>
-<footer>Generated by SBVF. Findings are ordered proven &rarr; likely &rarr; possible, then by severity. Dynamic-proof response bodies are intentionally omitted from this report.</footer>
+<footer>Generated by SBVF. Findings are ordered proven &rarr; first-party &rarr; third-party, then by confidence (proven &rarr; likely &rarr; possible) and severity. Dynamic-proof response bodies are intentionally omitted from this report.</footer>
 </body>
 </html>
 """

@@ -52,13 +52,14 @@ def save_scan(result: Dict, *, target: str = "", scan_type: str = "sample",
                 cur.execute(
                     """INSERT INTO scans
                        (target, display_root, scan_type, frameworks, files_scanned,
-                        counts, status, duration_ms, error, owner_id, osv)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        counts, status, duration_ms, error, owner_id, osv, vendored)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     (target, result.get("root", ""), scan_type,
                      _jsonb(result.get("frameworks", {})),
                      int(result.get("files_scanned", 0) or 0),
                      _jsonb(result.get("counts", {})), status, duration_ms, error,
-                     owner_id, _jsonb(result.get("osv") or {})),
+                     owner_id, _jsonb(result.get("osv") or {}),
+                     _jsonb(result.get("vendored_files") or {})),
                 )
                 scan_id = cur.fetchone()[0]
 
@@ -134,7 +135,8 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
         with pool.connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT id, created_at, display_root, scan_type, frameworks,
-                          files_scanned, counts, status, duration_ms, error, owner_id, osv
+                          files_scanned, counts, status, duration_ms, error, owner_id,
+                          osv, vendored
                    FROM scans WHERE id = %s""", (scan_id,))
             row = cur.fetchone()
             if row is None:
@@ -148,6 +150,8 @@ def get_scan(scan_id: int, *, owner_id: Optional[int] = None,
             }
             if row[11]:                        # scan-level OSV report, when present
                 scan["osv"] = row[11]
+            if row[12]:                        # third-party ("vendored") file map, when present
+                scan["vendored_files"] = row[12]
             cur.execute(
                 """SELECT vuln, cwe, severity, title, file, line, col, sink, source,
                           param, method, function, framework, rule, code, message,

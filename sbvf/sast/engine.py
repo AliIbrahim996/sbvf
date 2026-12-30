@@ -19,6 +19,7 @@ from .python_analyzer import PythonAnalyzer
 from .js import JsAnalyzer
 from .rules import scan_rules
 from .supply_chain import scan_supply_chain
+from .vendored import classify_vendored
 
 
 class Scanner:
@@ -109,13 +110,19 @@ class Scanner:
                    total_findings=len(findings), counts=counts,
                    frameworks=frameworks, files=len(files))
 
-        return {
+        finding_dicts = [f.to_dict() for f in findings]
+        vendored = classify_vendored(root, finding_dicts,
+                                     single_file=os.path.isfile(root))
+        result = {
             "root": root,
             "frameworks": frameworks,
             "files_scanned": len(files),
-            "findings": [f.to_dict() for f in findings],
+            "findings": finding_dicts,
             "counts": counts,
         }
+        if vendored:                               # third-party files to group at render time
+            result["vendored_files"] = vendored
+        return result
 
 
 # Server-side template engines: file extensions and the regexes that mark an

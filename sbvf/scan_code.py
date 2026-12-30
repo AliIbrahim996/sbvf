@@ -352,6 +352,21 @@ def main(argv=None):
                                           for k in ("proven", "likely", "possible")))
     for vuln, n in sorted(counts["by_vuln"].items()):
         print(f"    - {vuln}: {n}")
+    vendored = result.get("vendored_files")
+    if vendored:
+        from .sast.vendored import group_findings, severity_tally
+        proven, first, third = group_findings(result["findings"], vendored)
+        if third:
+            byfile = {}
+            for f in third:
+                byfile.setdefault(f["file"], []).append(f)
+            print(f"  third-party   : {len(third)} finding(s) in {len(byfile)} "
+                  f"bundled library file(s) — fix by updating the library, not your "
+                  f"code ({len(first)} first-party"
+                  + (f", {len(proven)} proven" if proven else "") + ")")
+            for path in sorted(byfile):
+                print(f"    - {path} ({severity_tally(byfile[path])}) "
+                      f"[{vendored[path]}]")
     osv = result.get("osv")
     if osv:
         if osv.get("error"):

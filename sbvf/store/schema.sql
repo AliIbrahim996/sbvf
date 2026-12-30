@@ -58,6 +58,11 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS osv jsonb NOT NULL DEFAULT '{}'::j
 -- can tell "lookup failed" apart from "no advisories".
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS osv jsonb NOT NULL DEFAULT '{}'::jsonb;
 
+-- Third-party ("vendored") files among those with findings: {relative_path: reason}.
+-- {} when nothing was classified. Rendered as a group at read time; the reason is
+-- content-derived and cannot be recomputed once the scanned tree is gone.
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS vendored jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- Append-only audit / change log of every meaningful event.
 CREATE TABLE IF NOT EXISTS activity_log (
     id          BIGSERIAL PRIMARY KEY,

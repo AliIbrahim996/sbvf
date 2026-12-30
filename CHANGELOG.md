@@ -9,6 +9,25 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Added
+
+- **Third-party ("vendored") findings are grouped, not buried.** A scan now
+  classifies which finding files are bundled third-party libraries — by evidence,
+  never by share of findings: a strong path segment (`third_party/`,
+  `bower_components/`, Yii `protected/extensions/<pkg>/`, …), or a corroborated
+  one (`vendor/`, `lib/`, `plugins/`, … only with a `LICENSE`/`VERSION`/manifest in
+  the package or a library banner in one of its files), or a lone file carrying a
+  library banner (name + version on a short line near the top with a licence hint).
+  A live-confirmed (`proven`) finding is never grouped. The map rides on the result
+  as `vendored_files` and is persisted (a new scan-level `vendored` column). Every
+  consumer orders **proven → first-party → third-party** and reorders *before* any
+  truncation, so library noise never pushes a real first-party issue out of a capped
+  list: the CLI end-summary gains a third-party block, the HTML report a "Scope"
+  column + note, the CSV `scope`/`vendored_reason` columns, and the MCP summary and
+  the MR/PR review bot's inline-comment budget both favour first-party findings.
+  Totals, severities, exit codes, `--fail-on`, fingerprints, baseline and SARIF are
+  unchanged — nothing is hidden, third-party findings are only moved and labelled.
+
 ### Fixed
 
 - **MCP server reads the scan subprocess as UTF-8.** The companion to the

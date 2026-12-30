@@ -127,6 +127,25 @@ class TestSummarise(unittest.TestCase):
                             "counts": {"by_severity": {"high": len(findings)}}}, "t")
         self.assertIn("and 5 more", out)
 
+    def test_third_party_sorted_last_before_cap(self):
+        # A single high-severity first-party finding, buried after many
+        # third-party library findings, must still be listed (sorted ahead of
+        # them) and noted as third-party in the header.
+        lib = [{"severity": "high", "confidence": "likely", "title": "LibBug",
+                "cwe": "CWE-1", "file": "vendor/lib/x.js", "line": i,
+                "location": f"vendor/lib/x.js:{i}", "how_in": "h"}
+               for i in range(m.TOP_FINDINGS + 5)]
+        own = {"severity": "high", "confidence": "likely", "title": "AppBug",
+               "cwe": "CWE-2", "file": "app/own.py", "line": 1,
+               "location": "app/own.py:1", "how_in": "h"}
+        report = {"findings": lib + [own],
+                  "counts": {"by_severity": {"high": len(lib) + 1}},
+                  "vendored_files": {"vendor/lib/x.js": "third-party library: vendor/lib"}}
+        out = m._summarise(report, "t")
+        self.assertIn("AppBug", out)                       # first-party survived the cap
+        self.assertLess(out.index("AppBug"), out.index("LibBug"))   # and is listed first
+        self.assertIn("bundled third-party libraries", out)
+
 
 class TestPathResolution(unittest.TestCase):
     def setUp(self):
