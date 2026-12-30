@@ -153,6 +153,7 @@ def _run_scan(target: str, extra_args: list) -> dict:
     try:
         proc = subprocess.run(
             cmd, cwd=tmpdir, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             timeout=SCAN_TIMEOUT_SEC, env=env,
         )
         if not os.path.exists(out):
