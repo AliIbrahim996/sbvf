@@ -9,6 +9,21 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Documentation files are no longer misread as pip manifests.** A file whose name
+  merely ends in `requirements.txt` (e.g. Yii's `docs/blog/.../start.requirements.txt`,
+  a prose "Requirements Analysis" document) was parsed as a `requirements.txt` manifest,
+  so every sentence became a bogus `unpinned_dependency` finding — and the opt-in
+  slopsquat check could look those prose words up as package names. A shared
+  content test (`supply_chain.looks_like_requirements`, also used by the `--osv` and
+  `--slopsquat` passes) now recognises a real manifest by its lines rather than its
+  filename: a file is skipped when non-requirement ("prose") lines outnumber
+  well-formed requirements, and individual prose lines are never flagged. Real
+  manifests — including hash-locked (`pkg==x --hash=...`) and options-only files
+  carrying an insecure `--index-url` — are unaffected. On a Yii checkout this removes
+  ~188 false positives (285 → 97 findings) with no loss of genuine ones.
+
 ## [1.23.0] - 2026-12-30
 
 ### Added
