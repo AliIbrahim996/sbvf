@@ -3,7 +3,7 @@
   "name": "io.github.AliIbrahim996/provenra",
   "title": "Provenra (SBVF)",
   "description": "Scan code for vulnerabilities — taint-traced detection, dependency CVE and slopsquat checks.",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "websiteUrl": "https://aliibrahim996.github.io/sbvf/",
   "repository": {
     "url": "https://github.com/AliIbrahim996/sbvf",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "provenra",
-      "version": "1.22.0",
+      "version": "1.23.0",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" }
     }
