@@ -96,6 +96,23 @@ How releases are cut is described in [Releasing](README.md#releasing).
   harness comparing the old and refactored modules across 32 scenarios × every
   `_sse`-failure point (212 runs) confirms identical events, cleanup and persistence.
 
+- **Audit-log writes deduplicated into an `_audit(cur, …)` helper (internal).** The
+  eight `INSERT INTO activity_log` statements scattered through `sbvf/store/repository.py`
+  (save_scan, delete_scan, save_agent_run, save_assessment, save_chat_message,
+  save_chat_exchange, create_user and log_activity) are now one helper that runs on
+  the caller's cursor — so the audit row stays in the caller's transaction, atomic
+  with the entity it records and able to reference a just-inserted id (that is why
+  callers use it directly rather than `log_activity`, which opens its own connection
+  and commits). The rows written are identical; the only SQL change is that the
+  per-call inline literals (`'scan'`, `'system'`, the action string, …) become bound
+  parameters, and the two sites that recorded no `scan_id` column now bind it as NULL
+  explicitly (the column is nullable, so the stored row is unchanged). Verified by an
+  AST diff of every `execute` call, a fake-pool harness comparing the normalised audit
+  row + statement/commit order of the old and new code across all sites and branches,
+  and a live-Postgres round-trip (including the delete-then-audit path, whose
+  `scan_id` must stay NULL because the scan row is already gone). New DB-free tests
+  pin the helper's contract.
+
 ### Fixed
 
 - **A local-branch export is deleted even if the client disconnects on its start
