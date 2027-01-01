@@ -296,6 +296,8 @@ class PhpAnalyzer:
         self._origin = {}       # "$var" -> (param, method) of its originating input
         self._var_rhs = {}      # "$var" -> last assigned RHS text (one-hop prefix check)
         self._sourced = set()   # (var, line) already reported to on_source (dedupe)
+        self._active_guard_subjects = set()   # digit-validated subjects at the current stmt
+        self._guard_only = {}                 # var -> desc: clean ONLY via a digit guard (IDOR still fires)
         findings: List[Finding] = []
         if not hasattr(self, "_summaries"):
             self._summaries = {}
@@ -1019,6 +1021,224 @@ class PhpAnalyzer:
             calls.append((m.group(1), stmt.find("(", m.start())))
         return calls
 
+    # --- input-validation if-guards (preg_match/is_numeric/ctype_digit) ------
+    #
+    # A strict *digit* validation guard proves a value is purely numeric on the
+    # dominated path, so it carries no injection metacharacter (and can be neither
+    # a URL nor a ``../`` path) — it is safe for every content class. Unlike the
+    # wrapping sanitizers above, the check is a *condition*, so it sanitizes only
+    # where it dominates the sink: the then-branch of ``if (G)``, the else-branch
+    # of ``if (!G)``, or the rest of the block after ``if (!G) { ...exit; }``. This
+    # removes false positives like DVWA bac/medium
+    # (``if (!preg_match('/^\d+$/',$_GET['user_id'])) {...} else { $id = ...; query($id); }``)
+    # without hiding a sink on the failing or pre-guard path.
+
+    def _top_ops(self, expr: str):
+        """Indices of top-level ``&&`` / ``||`` in *expr* (depth 0, outside quotes)."""
+        depth, i, n, q = 0, 0, len(expr), None
+        while i < n:
+            ch = expr[i]
+            if q:
+                if ch == q and expr[i - 1] != "\\":
+                    q = None
+                i += 1
+                continue
+            if ch in "'\"":
+                q = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif depth == 0 and expr[i:i + 2] in ("&&", "||"):
+                yield i, expr[i:i + 2]
+                i += 2
+                continue
+            i += 1
+
+    def _norm_subject(self, s: str) -> Optional[str]:
+        """Normalise a guard subject to a bare ``$var`` or a superglobal element,
+        or None if it is anything else (``substr($x,..)`` proves nothing about x)."""
+        s = s.strip()
+        if (re.fullmatch(r"\$_(GET|POST|REQUEST|COOKIE)\s*\[\s*['\"][\w\-]+['\"]\s*\]", s)
+                or re.fullmatch(r"\$\w+", s)):
+            return re.sub(r"\s+", "", s)
+        return None
+
+    @staticmethod
+    def _is_digit_anchor(pat: str) -> bool:
+        """True for a ``/``-delimited regex that matches digits only, anchored at
+        both ends, with no ``m`` flag and no alternation: ``/^\\d+$/``, ``/^[0-9]{1,3}$/``."""
+        m = re.fullmatch(r"/(.*)/([a-zA-Z]*)", pat, re.S)
+        if not m:
+            return False
+        body, flags = m.group(1), m.group(2)
+        if "m" in flags or "|" in body:
+            return False
+        if not (body.startswith("^") and body.endswith("$")):
+            return False
+        inner = body[1:-1]
+        return re.fullmatch(r"(\\d|\[0-9\])(\+|\*|\{\d+(,\d*)?\})?", inner) is not None
+
+    def _guard_predicate_subject(self, expr: str) -> Optional[str]:
+        """Subject of a single digit-validation predicate, or None."""
+        c = expr.strip()
+        m = re.fullmatch(r"(is_numeric|ctype_digit)\s*\(\s*(.+?)\s*\)", c, re.S)
+        if m:
+            return self._norm_subject(m.group(2))
+        m = re.fullmatch(r"preg_match\s*\(\s*(['\"])(.+?)\1\s*,\s*(.+?)\s*\)", c, re.S)
+        if m and self._is_digit_anchor(m.group(2)):
+            return self._norm_subject(m.group(3))
+        return None
+
+    def _split_ops(self, expr: str):
+        """Split *expr* on its top-level ``&&`` / ``||`` operators (parens/strings
+        respected), returning the operand substrings."""
+        parts, last = [], 0
+        for i, _op in self._top_ops(expr):
+            parts.append(expr[last:i])
+            last = i + 2
+        parts.append(expr[last:])
+        return parts
+
+    def _parse_san_guard(self, stmt: str):
+        """``(subject, negated)`` for a recognised digit-validation ``if`` guard,
+        else None. Only a standalone ``if`` (not ``elseif`` / ``else if``) whose body
+        is a brace block — the condition must be the whole statement (the trailing
+        ``{`` is split off upstream), so a single-statement or alt-syntax ``if`` that
+        the brace-depth body detection cannot scope is rejected."""
+        m = re.match(r"\s*if\s*\(", stmt)
+        if not m:
+            return None
+        open_idx = stmt.index("(", m.start())
+        region = self._arg_region(stmt, open_idx)   # includes the outer parens
+        if not region:
+            return None
+        if stmt[open_idx + len(region):].strip():    # anything after `)` -> not a block guard
+            return None
+        cond = region[1:-1].strip()                 # drop the outer parens
+        ops = list(self._top_ops(cond))
+        has_and = any(op == "&&" for _, op in ops)
+        has_or = any(op == "||" for _, op in ops)
+        operands = self._split_ops(cond)
+        # Positive form ``if (G)``: the if-body has G. A pure ``&&`` chain keeps G on
+        # every operand's truth, so G may sit anywhere in it (``isset($x) && is_numeric($x)``).
+        if not has_or:
+            for operand in operands:
+                core = re.sub(r"\s*={2,3}\s*1\s*$", "", operand.strip())   # allow === 1 / == 1
+                subj = self._guard_predicate_subject(core)
+                if subj:
+                    return (subj, False)
+        # Negated form ``if (!G ...)``: the fall-through (else / after an exiting body)
+        # has G. A pure ``||`` chain is not taken only when every operand is false, so
+        # a ``!<predicate>`` operand anywhere proves G there (``!is_numeric($x) || $admin``).
+        if not has_and:
+            for operand in operands:
+                o = operand.strip()
+                if o.startswith("!"):
+                    subj = self._guard_predicate_subject(o[1:].strip())
+                    if subj:
+                        return (subj, True)
+        return None
+
+    @staticmethod
+    def _ends_block_exit(text: str) -> bool:
+        """True if a statement is a flow-terminator (exit/die/return/throw/…)."""
+        return bool(re.match(r"\s*(exit|die|return|throw|continue|break)\b", text)
+                    or re.match(r"\s*(exit|die)\s*\(", text))
+
+    def _compute_san_guards(self, statements):
+        """``[(subject, start_idx, end_idx)]`` (inclusive statement-index ranges)
+        over *statements* where a digit guard validates *subject*. A bare-``$var``
+        subject's range is cut short if it is reassigned inside the range."""
+        ranges = []
+        n = len(statements)
+        for i, (_line, depth, stmt) in enumerate(statements):
+            parsed = self._parse_san_guard(stmt)
+            if not parsed:
+                continue
+            subject, negated = parsed
+            # if-body = the run of statements at a deeper brace depth right after i
+            j = i + 1
+            while j < n and statements[j][1] > depth:
+                j += 1
+            body = (i + 1, j - 1) if j > i + 1 else None
+            if not negated:
+                if body:
+                    ranges.append((subject, body[0], body[1]))
+                continue
+            # Negated guard: else-branch, or rest of the block after an exiting body.
+            if j < n and statements[j][1] == depth and re.fullmatch(r"else", statements[j][2].strip()):
+                k = j + 1
+                while k < n and statements[k][1] > depth:
+                    k += 1
+                if k > j + 1:
+                    ranges.append((subject, j + 1, k - 1))
+            elif body:
+                # last top-level (depth+1) statement of the body must terminate flow
+                last = None
+                for idx in range(body[0], body[1] + 1):
+                    if statements[idx][1] == depth + 1:
+                        last = idx
+                if last is not None and self._ends_block_exit(statements[last][2]):
+                    e = j
+                    while e < n and statements[e][1] >= depth:
+                        # A same-depth switch label or alt-syntax block end starts a new
+                        # region the exiting guard does not dominate.
+                        if statements[e][1] == depth and re.match(
+                                r"(case\b|default\b|else\b|elseif\b|end(if|for|foreach|while|switch)\b)",
+                                statements[e][2].strip()):
+                            break
+                        e += 1
+                    if e > j:
+                        ranges.append((subject, j, e - 1))
+        # Cut a bare-$var range at the first reassignment of that variable: a plain
+        # ``=`` anywhere in a statement (not ``==`` / ``=>``) or a ``foreach`` that
+        # binds it. A superglobal-element subject is never reassigned, so it is not cut.
+        cut = []
+        for subject, s, e in ranges:
+            if re.fullmatch(r"\$\w+", subject):
+                assign = re.compile(re.escape(subject) + r"\b\s*(\.)?=(?![=>])")
+                fbind = re.compile(r"\bas\b.*" + re.escape(subject) + r"\b")
+                sref = re.compile(re.escape(subject) + r"\b")
+                for idx in range(s, e + 1):
+                    st = statements[idx][2]
+                    destructure = (re.match(r"\s*(list\s*\(|\[)", st)
+                                   and sref.search(st) and "=" in st)
+                    if (assign.search(st) or destructure
+                            or (re.match(r"\s*foreach\b", st) and fbind.search(st))):
+                        e = idx - 1
+                        break
+            if e >= s:
+                cut.append((subject, s, e))
+        return cut
+
+    def _elem_at(self, text: str, m) -> str:
+        """The full source element at match *m*: its text plus an optional
+        ``['key']`` subscript, spaces removed (the source regex matches only the
+        bare ``$_GET``, so the subscript is recovered here to tell elements apart)."""
+        end = m.end()
+        sub = re.match(r"\s*\[\s*['\"][\w\-]+['\"]\s*\]", text[end:])
+        return re.sub(r"\s+", "", text[m.start():end] + (sub.group(0) if sub else ""))
+
+    def _elem_guarded(self, text: str, m) -> bool:
+        """True if the source element at *m* is a currently guard-validated subject."""
+        subs = getattr(self, "_active_guard_subjects", None)
+        return bool(subs) and self._elem_at(text, m) in subs
+
+    def _rhs_sources_all_guarded(self, rhs: str) -> bool:
+        """True if *rhs* has at least one input source and every one is a currently
+        guard-validated element — so the assigned value is clean. A mixed RHS with
+        one unguarded source (``$_GET['ok'] . $_GET['evil']``) stays tainted."""
+        if not getattr(self, "_active_guard_subjects", None):
+            return False
+        found = False
+        for rx, _ in self.sources:
+            for m in rx.finditer(rhs):
+                found = True
+                if not self._elem_guarded(rhs, m):
+                    return False
+        return found
+
     def _flow_check(self, statements, tainted, findings):
         """Ordered, block-scoped sink pass that kills taint on clean reassignment.
         Also tracks each variable's live assignment expressions (live_rhs) so the
@@ -1031,33 +1251,51 @@ class PhpAnalyzer:
         saved_rhs = self._var_rhs
         self._sanitized = live_san          # _taint_in / _taint_rhs read live now
         self._var_rhs = live_rhs            # _symbolic_variants reads live now
-        stack = []                          # snapshots of (live, live_san, live_rhs)
+        # Digit-validation guard ranges: subject -> set of statement indices it is
+        # validated across. _active_guard_subjects is refreshed per statement so the
+        # source/assignment hooks treat a validated element as clean only where the
+        # guard dominates.
+        guard_ranges = self._compute_san_guards(statements)
+        saved_guard = getattr(self, "_active_guard_subjects", set())
+        self._active_guard_subjects = set()
+        saved_guard_only = getattr(self, "_guard_only", {})
+        self._guard_only = {}
+        stack = []                          # snapshots of (live, live_san, live_rhs, guard_only)
         cur_depth = 0
         try:
-            for line, depth, stmt in statements:
+            for idx, (line, depth, stmt) in enumerate(statements):
                 while depth > cur_depth:    # entering a block: snapshot, keep working copy
-                    stack.append((dict(live), dict(live_san), dict(live_rhs)))
+                    stack.append((dict(live), dict(live_san), dict(live_rhs),
+                                  dict(self._guard_only)))
                     cur_depth += 1
                 while depth < cur_depth and stack:   # leaving: union gens back, drop kills
-                    parent, parent_san, parent_rhs = stack.pop()
+                    parent, parent_san, parent_rhs, parent_go = stack.pop()
                     self._merge_san(parent_san, live_san, parent)   # before parent.update
                     parent.update(live)
                     self._merge_rhs(parent_rhs, live_rhs)
+                    parent_go.update(self._guard_only)   # gen-back like live
                     live, live_san, live_rhs = parent, parent_san, parent_rhs
+                    self._guard_only = parent_go
                     self._sanitized, self._var_rhs = live_san, live_rhs
                     cur_depth -= 1
+                self._active_guard_subjects = {subj for subj, s, e in guard_ranges
+                                               if s <= idx <= e}
                 # sinks see the live state BEFORE this statement's own reassignment
                 self._check_stmt(line, stmt, live, findings)
                 self._apply_assign_live(stmt, live, live_san, live_rhs)
             while stack:                    # close any unbalanced blocks
-                parent, parent_san, parent_rhs = stack.pop()
+                parent, parent_san, parent_rhs, parent_go = stack.pop()
                 self._merge_san(parent_san, live_san, parent)       # before parent.update
                 parent.update(live)
                 self._merge_rhs(parent_rhs, live_rhs)
+                parent_go.update(self._guard_only)
                 live, live_san, live_rhs = parent, parent_san, parent_rhs
+                self._guard_only = parent_go
         finally:
             self._sanitized = saved_san
             self._var_rhs = saved_rhs
+            self._active_guard_subjects = saved_guard
+            self._guard_only = saved_guard_only
 
     @staticmethod
     def _merge_san(parent_san: dict, live_san: dict, parent_taint: dict) -> None:
@@ -1152,6 +1390,7 @@ class PhpAnalyzer:
                 if not lv:
                     continue
                 live_rhs.pop(lv, None)          # loop var: no literal-prefix meaning
+                self._guard_only.pop(lv, None)
                 if src:
                     live[lv], live_san[lv] = src, s
                 else:
@@ -1172,9 +1411,27 @@ class PhpAnalyzer:
         if src:
             live[var] = src
             live_san[var] = san
+            self._guard_only.pop(var, None)
         elif not concat:            # $x = <clean>  -> taint-kill; $x .= <clean> appends, keep
             live.pop(var, None)
             live_san.pop(var, None)
+            # Was it clean ONLY because a digit guard dominates here (incl. a copy of a
+            # guard-only var)? Then the value is numeric (content sinks stay quiet,
+            # since it is gone from ``live``), but it is still attacker-chosen, so IDOR
+            # must still fire: validating a value's FORMAT is not an access-control
+            # check. Re-run with the guard OFF, treating guard-only vars as tainted; a
+            # source with an EMPTY sanitized set means the guard was the only thing
+            # cleaning it (an ``(int)`` cast etc. would carry a non-empty set).
+            gsrc = gsan = None
+            if self._active_guard_subjects or self._guard_only:
+                saved = self._active_guard_subjects
+                self._active_guard_subjects = set()
+                gsrc, gsan = self._taint_rhs(rhs, {**live, **self._guard_only})
+                self._active_guard_subjects = saved
+            if gsrc and not gsan:
+                self._guard_only[var] = gsrc
+            else:
+                self._guard_only.pop(var, None)
 
     # --- IDOR guard scoping -------------------------------------------------
 
@@ -1358,10 +1615,13 @@ class PhpAnalyzer:
         excl = _SOURCE_EXCLUDE.get(vuln)
         # A direct source reference. Iterate so a source excluded for this class
         # (e.g. $_FILES for path traversal) is skipped and a later one still counts.
+        guarded = vuln in INJECTION_CLASSES     # digit guard: content classes only, not IDOR
         for rx, label in self.sources:
             for m in rx.finditer(text):
                 tok = m.group(0)
                 if excl and excl.search(tok):
+                    continue
+                if guarded and self._elem_guarded(text, m):
                     continue
                 if not self._token_safe(text, tok, frozenset(), vuln):
                     return self._format_source(label, m)
@@ -1372,8 +1632,19 @@ class PhpAnalyzer:
         # variable ($_FILES + $_GET) stays tainted and still fires.
         for var, desc in tainted.items():
             if re.search(re.escape(var) + r"\b", text):
+                if guarded and var in self._active_guard_subjects:
+                    continue
                 base = self._sanitized.get(var, frozenset())
                 if not self._token_safe(text, var, base, vuln):
+                    return desc
+        # Access-control sinks (IDOR: vuln not a content class) read guard-only vars —
+        # killed from ``live`` so content sinks stay quiet — because a digit-validated
+        # value is still attacker-chosen. A real wrapping sanitizer ((int) cast) is
+        # still honoured via _token_safe, so it does not fire there.
+        if not guarded:
+            for var, desc in getattr(self, "_guard_only", {}).items():
+                if re.search(re.escape(var) + r"\b", text) \
+                        and not self._token_safe(text, var, frozenset(), vuln):
                     return desc
         # A call to a local helper that returns user input (improvement 4.2).
         return self._call_returns_source(text)
@@ -1383,6 +1654,9 @@ class PhpAnalyzer:
         for). A value neutralised for *every* injection class is treated as
         clean (returns (None, ...)), so it never taints the target."""
         src = self._source_desc(rhs)
+        if src and self._rhs_sources_all_guarded(rhs):
+            src = None                       # guarded inputs don't taint; a non-source
+                                             # taint in the RHS may still remain (fall through)
         if src:
             # The skip decision uses the raw wrapper classes (so a fully sanitizing
             # wrapper — urlencode(), intval() — still neutralises the value, matching
@@ -1398,6 +1672,9 @@ class PhpAnalyzer:
             return src, san
         for var, desc in tainted.items():
             if re.search(re.escape(var) + r"\b", rhs):
+                if var in getattr(self, "_active_guard_subjects", ()):
+                    continue        # digit-guarded var: clean here; _apply_assign_live
+                                    # re-checks without the guard to keep IDOR (guard_only)
                 # Same split for a tainted variable: a variable fully sanitized in THIS
                 # RHS (urlencode($v)) is still skipped so the next tainted variable is
                 # considered, but the whole-RHS path/redirect safety is recomputed from
