@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import json                                                   # noqa: E402
 
 from ui import server                                         # noqa: E402
+from ui import common                                         # noqa: E402
+from ui import scan_stream                                    # noqa: E402
 from sbvf.sast import repo                                    # noqa: E402
 
 
@@ -37,8 +39,8 @@ class _Server:
         # Slot counters and job registries are module-level (one server process in
         # production); reset them so each test starts from a clean, isolated slate.
         with server._JOBS_LOCK:
-            server._active["scan"] = 0
-            server._active["run"] = 0
+            common._active["scan"] = 0
+            common._active["run"] = 0
             server._SCAN_JOBS.clear()
             server._RUN_JOBS.clear()
         time.sleep(0.1)
@@ -426,12 +428,12 @@ class TestBoundedParams(unittest.TestCase):
 
 class TestConcurrencyLimit(unittest.TestCase):
     def test_scan_post_429_when_at_capacity(self):
-        orig = server.MAX_ACTIVE["scan"]
-        server.MAX_ACTIVE["scan"] = 1
+        orig = common.MAX_ACTIVE["scan"]
+        common.MAX_ACTIVE["scan"] = 1
         try:
             with _Server() as s:                # __enter__ zeroes the counters
                 with server._JOBS_LOCK:
-                    server._active["scan"] = 1  # pretend one scan is already running
+                    common._active["scan"] = 1  # pretend one scan is already running
                 status, body = s.request(
                     "POST", "/api/scans",
                     headers={"Content-Type": "application/json"},
@@ -439,30 +441,30 @@ class TestConcurrencyLimit(unittest.TestCase):
                 self.assertEqual(status, 429)
                 self.assertIn("message", json.loads(body))
         finally:
-            server.MAX_ACTIVE["scan"] = orig
+            common.MAX_ACTIVE["scan"] = orig
 
     def test_run_post_429_when_at_capacity(self):
-        orig = server.MAX_ACTIVE["run"]
-        server.MAX_ACTIVE["run"] = 1
+        orig = common.MAX_ACTIVE["run"]
+        common.MAX_ACTIVE["run"] = 1
         try:
             with _Server() as s:
                 with server._JOBS_LOCK:
-                    server._active["run"] = 1
+                    common._active["run"] = 1
                 status, _ = s.request(
                     "POST", "/api/runs",
                     headers={"Content-Type": "application/json"},
                     body=json.dumps({"split": "all"}))
                 self.assertEqual(status, 429)
         finally:
-            server.MAX_ACTIVE["run"] = orig
+            common.MAX_ACTIVE["run"] = orig
 
     def _wait_slot_zero(self, kind, timeout=5.0):
         # The server frees the slot in a finally block just after it sends the final
         # event, which can land a hair after the client sees it and closes; poll.
         end = time.time() + timeout
-        while time.time() < end and server._active[kind] != 0:
+        while time.time() < end and common._active[kind] != 0:
             time.sleep(0.02)
-        self.assertEqual(server._active[kind], 0)
+        self.assertEqual(common._active[kind], 0)
 
     def test_scan_slot_released_after_stream(self):
         with _Server() as s:
@@ -470,7 +472,7 @@ class TestConcurrencyLimit(unittest.TestCase):
                                 headers={"Content-Type": "application/json"},
                                 body=json.dumps({"sample": "php_native"}))
             token = json.loads(body)["scan_id"]
-            self.assertEqual(server._active["scan"], 1)        # held while registered
+            self.assertEqual(common._active["scan"], 1)        # held while registered
             s.stream(f"/api/scans/{token}/events", until="event: scan_done")
             self._wait_slot_zero("scan")                       # freed when the stream ends
 
@@ -482,12 +484,12 @@ class TestConcurrencyLimit(unittest.TestCase):
                                 headers={"Content-Type": "application/json"},
                                 body=json.dumps({"sample": "php_native"}))
             token = json.loads(body)["scan_id"]
-            self.assertEqual(server._active["scan"], 1)
+            self.assertEqual(common._active["scan"], 1)
             with server._JOBS_LOCK:
-                server._SCAN_JOBS[token]["created"] -= server.JOB_TTL + 1
+                server._SCAN_JOBS[token]["created"] -= common.JOB_TTL + 1
                 server._prune_jobs(server._SCAN_JOBS, "scan")
             self.assertNotIn(token, server._SCAN_JOBS)
-            self.assertEqual(server._active["scan"], 0)
+            self.assertEqual(common._active["scan"], 0)
 
 
 class TestCloneSizeLimit(unittest.TestCase):
@@ -516,9 +518,9 @@ class TestScanCancel(unittest.TestCase):
 
     def _wait_slot_zero(self, kind, timeout=5.0):
         end = time.time() + timeout
-        while time.time() < end and server._active[kind] != 0:
+        while time.time() < end and common._active[kind] != 0:
             time.sleep(0.02)
-        self.assertEqual(server._active[kind], 0,
+        self.assertEqual(common._active[kind], 0,
                          f"{kind} slot not freed within {timeout}s of disconnect")
 
     def _raw_stream_until(self, port, path, needle, timeout=10):
@@ -631,13 +633,13 @@ class TestScanCancel(unittest.TestCase):
                 time.sleep(0.05)
             return {"findings": [], "counts": {}, "files_scanned": 0, "root": target}
 
-        with mock.patch.object(server, "scan_path", slow_scan_path):
+        with mock.patch.object(scan_stream, "scan_path", slow_scan_path):
             with _Server() as s:
                 _, body = s.request("POST", "/api/scans",
                                     headers={"Content-Type": "application/json"},
                                     body=json.dumps({"sample": "php_native"}))
                 token = json.loads(body)["scan_id"]
-                self.assertEqual(server._active["scan"], 1)
+                self.assertEqual(common._active["scan"], 1)
                 sk = self._raw_stream_until(s.port, f"/api/scans/{token}/events",
                                             b"event: scan_step")
                 self.assertIsNotNone(sk, "no scan_step streamed")
@@ -742,8 +744,8 @@ class TestSingleBranchClone(unittest.TestCase):
             calls["cloned_before_pick"] = not picked.is_set()
             return self._prepared_clone_dir()
 
-        with mock.patch.object(server, "list_remote_branches", fake_list), \
-             mock.patch.object(server, "clone_repo", fake_clone):
+        with mock.patch.object(scan_stream, "list_remote_branches", fake_list), \
+             mock.patch.object(scan_stream, "clone_repo", fake_clone):
             with _Server() as s:
                 _, body = s.request("POST", "/api/scans",
                                     headers={"Content-Type": "application/json"},
@@ -779,9 +781,9 @@ class TestSingleBranchClone(unittest.TestCase):
         # no clone is attempted (so `--branch` can't silently check out a tag).
         from unittest import mock
         cloned = []
-        with mock.patch.object(server, "list_remote_branches",
+        with mock.patch.object(scan_stream, "list_remote_branches",
                                lambda url, timeout=60, abort=None: (["main", "dev"], "main")), \
-             mock.patch.object(server, "clone_repo",
+             mock.patch.object(scan_stream, "clone_repo",
                                lambda *a, **k: cloned.append(k.get("branch")) or "x"):
             with _Server() as s:
                 _, body = s.request("POST", "/api/scans",
@@ -801,9 +803,9 @@ class TestSingleBranchClone(unittest.TestCase):
         # BEFORE any clone) frees the slot within ~5s and never starts a clone.
         from unittest import mock
         cloned = []
-        with mock.patch.object(server, "list_remote_branches",
+        with mock.patch.object(scan_stream, "list_remote_branches",
                                lambda url, timeout=60, abort=None: (["main", "feature", "dev"], "main")), \
-             mock.patch.object(server, "clone_repo",
+             mock.patch.object(scan_stream, "clone_repo",
                                lambda *a, **k: cloned.append(1) or "x"):
             with _Server() as s:
                 _, body = s.request("POST", "/api/scans",
@@ -816,9 +818,9 @@ class TestSingleBranchClone(unittest.TestCase):
                 self.assertIn(b"event: branch_prompt", buf)
                 sk.close()                               # disconnect at the picker
                 end = time.time() + 6
-                while server._active.get("scan", 0) != 0 and time.time() < end:
+                while common._active.get("scan", 0) != 0 and time.time() < end:
                     time.sleep(0.05)
-                self.assertEqual(server._active.get("scan", 0), 0,
+                self.assertEqual(common._active.get("scan", 0), 0,
                                  "slot not freed after a disconnect at the remote prompt")
         self.assertEqual(cloned, [], "cloned despite a disconnect at the prompt")
 
@@ -864,8 +866,8 @@ class TestSingleBranchClone(unittest.TestCase):
                 time.sleep(0.05)
             raise RuntimeError(f"listing branches of {url} was cancelled")
 
-        with mock.patch.object(server, "list_remote_branches", blocking_list), \
-             mock.patch.object(server, "clone_repo",
+        with mock.patch.object(scan_stream, "list_remote_branches", blocking_list), \
+             mock.patch.object(scan_stream, "clone_repo",
                                lambda *a, **k: cloned.append(1) or "x"):
             with _Server() as s:
                 _, body = s.request("POST", "/api/scans",
@@ -878,9 +880,9 @@ class TestSingleBranchClone(unittest.TestCase):
                 self.assertIn(b"Listing branches", buf, "ls-remote step never streamed")
                 sk.close()                               # disconnect during ls-remote
                 end = time.time() + 6
-                while server._active.get("scan", 0) != 0 and time.time() < end:
+                while common._active.get("scan", 0) != 0 and time.time() < end:
                     time.sleep(0.05)
-                self.assertEqual(server._active.get("scan", 0), 0,
+                self.assertEqual(common._active.get("scan", 0), 0,
                                  "slot not freed after a disconnect during ls-remote")
         self.assertEqual(cloned, [], "cloned despite a disconnect during ls-remote")
 
