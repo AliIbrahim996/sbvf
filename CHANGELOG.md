@@ -45,6 +45,25 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Fixed
 
+- **A strict digit-validation `if` guard no longer reads as a false positive.**
+  A value validated by `is_numeric()`, `ctype_digit()`, or an anchored digit-only
+  `preg_match('/^\d+$/', …)` is purely numeric on the guarded path, so the PHP
+  analyzer now treats it as sanitised for every content class — but only where the
+  guard *dominates* the sink: the then-branch of `if (G)`, the else-branch of
+  `if (!G)`, or the rest of the block after `if (!G) { … exit; }`. A sink on the
+  failing branch, before the guard, under a non-terminating guard, guarded by a
+  weak pattern (unanchored, `m`-flag, alternation, `\w`), or on a different
+  variable still fires, as does the value after it is reassigned (including a
+  `list()`/`[]` destructure or a `foreach` rebind). This removes the DVWA
+  `bac/medium` false positives (`if (!preg_match('/^\d+$/', $_GET['user_id']))
+  { … } else { $id = $_GET['user_id']; query($id); }`). Before/after full-app diffs
+  show the only change is those two guarded-`$id` SQLi reports going away on DVWA
+  and no change at all on the Yii framework; documented-class recall and the
+  true/false-positive counts are unchanged. Access-control (IDOR) findings are
+  never suppressed — a digit-validated id is killed from content tracking but kept
+  for access-control sinks, since validating a value's *format* is not
+  authorisation (a real `(int)` cast still clears it). Both PHP parsers agree.
+
 - **The branch picker no longer downloads every branch.** Scanning a repository
   URL with branch selection used to clone the shallow tip of *every* branch
   (`git clone --no-single-branch`) just to list them — on a repo with hundreds of

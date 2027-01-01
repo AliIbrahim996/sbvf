@@ -4564,5 +4564,205 @@ class TestVendoredClassifier(unittest.TestCase):
         self.assertEqual(v, {})
 
 
+class TestDigitGuardSanitizer(unittest.TestCase):
+    """A strict digit-validation if-guard (is_numeric/ctype_digit/anchored
+    preg_match) sanitises the value it dominates, so the guarded path is not a
+    false positive — but a sink on the failing or pre-guard path still fires.
+    Models DVWA bac/medium. Runs under both PHP parsers in CI."""
+
+    def _sqli(self, body):
+        src = "<?php\n" + body + "\n"
+        return [f for f in PhpAnalyzer("php-native").analyze("x.php", src)
+                if f.vuln == "sqli"]
+
+    def _has(self, body, vuln):
+        src = "<?php\n" + body + "\n"
+        return any(f.vuln == vuln
+                   for f in PhpAnalyzer("php-native").analyze("x.php", src))
+
+    # ---- the guard dominates the sink -> no false positive ----
+    def test_negated_else_copy(self):
+        # DVWA bac/medium shape: validate the superglobal, copy it in the else.
+        self.assertEqual(self._sqli(
+            "if (!preg_match('/^\\d+$/', $_GET['user_id'])) { echo 'bad'; }"
+            " else { $id = $_GET['user_id'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\"); }"), [])
+
+    def test_positive_is_numeric(self):
+        self.assertEqual(self._sqli(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\"); }"), [])
+
+    def test_negated_exit_then_sink(self):
+        self.assertEqual(self._sqli(
+            "if (!ctype_digit($_GET['id'])) { exit; }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"), [])
+
+    def test_direct_superglobal_in_block(self):
+        self.assertEqual(self._sqli(
+            "if (is_numeric($_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"), [])
+
+    def test_preg_match_eq_one(self):
+        self.assertEqual(self._sqli(
+            "if (preg_match('/^\\d+$/', $_GET['id']) === 1) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"), [])
+
+    # ---- the guard does NOT dominate / is too weak -> still fires ----
+    def test_sink_before_guard_fires(self):
+        self.assertTrue(self._sqli(
+            "mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"
+            " if (!is_numeric($_GET['id'])) { exit; }"))
+
+    def test_failing_branch_fires(self):
+        self.assertTrue(self._sqli(
+            "if (!is_numeric($_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"))
+
+    def test_guard_without_exit_fires(self):
+        self.assertTrue(self._sqli(
+            "if (!is_numeric($_GET['id'])) { echo 'bad'; }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"))
+
+    def test_nested_exit_does_not_dominate(self):
+        self.assertTrue(self._sqli(
+            "if (!is_numeric($_GET['id'])) { if ($log) { exit; } }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"))
+
+    def test_or_in_positive_guard_fires(self):
+        self.assertTrue(self._sqli(
+            "if (is_numeric($_GET['id']) || $admin) { $id = $_GET['id'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\"); }"))
+
+    def test_and_in_negated_guard_fires(self):
+        self.assertTrue(self._sqli(
+            "if (!is_numeric($_GET['id']) && $strict) { exit; }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"))
+
+    def test_reassignment_after_guard_fires(self):
+        self.assertTrue(self._sqli(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id']; $id = $_GET['other'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\"); }"))
+
+    def test_other_variable_not_validated_fires(self):
+        self.assertTrue(self._sqli(
+            "if (is_numeric($_GET['a'])) { $b = $_GET['b'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$b'\"); }"))
+
+    def test_unanchored_regex_fires(self):
+        self.assertTrue(self._sqli(
+            "if (preg_match('/\\d+/', $_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"))
+
+    def test_multiline_flag_fires(self):
+        self.assertTrue(self._sqli(
+            "if (preg_match('/^\\d+$/m', $_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"))
+
+    def test_alternation_regex_fires(self):
+        self.assertTrue(self._sqli(
+            "if (preg_match('/^\\d+$|^x$/', $_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"))
+
+    def test_word_charset_in_unquoted_context_fires(self):
+        self.assertTrue(self._sqli(
+            "if (preg_match('/^\\w+$/', $_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = \" . $_GET['id']); }"))
+
+    def test_substr_subject_does_not_validate(self):
+        self.assertTrue(self._sqli(
+            "if (preg_match('/^\\d+$/', substr($_GET['id'], 0, 3))) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"))
+
+    def test_isset_and_is_numeric_quiet(self):
+        # A ``&&`` chain keeps the guard on any operand: isset(..) && is_numeric(..).
+        self.assertEqual(self._sqli(
+            "if (isset($_GET['id']) && is_numeric($_GET['id'])) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\"); }"), [])
+
+    def test_bare_var_copy_quiet(self):
+        self.assertEqual(self._sqli(
+            "$id = $_GET['id']; if (!is_numeric($id)) { exit; }"
+            " $q = \"SELECT * FROM u WHERE id = '$id'\"; mysqli_query($c, $q);"), [])
+
+    def test_mixed_rhs_still_tainted(self):
+        # One guarded input does not clean a second, unguarded, tainted value.
+        self.assertTrue(self._sqli(
+            "$name = $_GET['name']; if (is_numeric($_GET['id'])) {"
+            " $q = \"SELECT * FROM u WHERE id = \" . $_GET['id'] . \" AND n = '$name'\";"
+            " mysqli_query($c, $q); }"))
+
+    def test_trailing_text_after_condition_fires(self):
+        self.assertTrue(self._sqli(
+            "if (!is_numeric($_GET['id'])) if ($log) { exit; }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"))
+
+    def test_reassignment_mid_statement_fires(self):
+        self.assertTrue(self._sqli(
+            "$id = $_GET['id']; if (!is_numeric($id)) { exit; }"
+            " if ($x) $id = $_GET['o'];"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\");"))
+
+    def test_foreach_rebind_fires(self):
+        self.assertTrue(self._sqli(
+            "$id = $_GET['id']; if (!is_numeric($id)) { exit; }"
+            " foreach ($_POST['ids'] as $id) {"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\"); }"))
+
+    def test_switch_case_boundary_fires(self):
+        # An exiting guard in one case does not dominate a sink in another. The
+        # intermediate `$m = 1;` makes the `if` its own statement so the guard parses.
+        self.assertTrue(self._sqli(
+            "switch ($_GET['mode']) {"
+            " case 'a': $m = 1; if (!is_numeric($_GET['id'])) { exit; } break;"
+            " case 'b': mysqli_query($c, \"SELECT * FROM u WHERE id = '\""
+            " . $_GET['id'] . \"'\"); break; }"))
+
+    def test_endif_boundary_fires(self):
+        self.assertTrue(self._sqli(
+            "if ($a): $m = 1; if (!is_numeric($_GET['id'])) { exit; } endif;"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '\" . $_GET['id'] . \"'\");"))
+
+    def test_list_destructure_rebind_fires(self):
+        self.assertTrue(self._sqli(
+            "$id = $_GET['id']; if (!is_numeric($id)) { exit; }"
+            " list($id, $x) = explode(',', $_POST['p']);"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\");"))
+
+    def test_conditional_reassign_does_not_leak(self):
+        # The guard only covers the if-body; the value keeps its pre-block taint on the
+        # path that skips the block, so the safe label must not leak past block exit.
+        self.assertTrue(self._sqli(
+            "$id = $_GET['id']; if (is_numeric($_GET['id'])) { $id = $_GET['id']; }"
+            " mysqli_query($c, \"SELECT * FROM u WHERE id = '$id'\");"))
+
+    def test_idor_still_fires_under_digit_guard(self):
+        # Validating a value's FORMAT is not an access-control check: IDOR survives.
+        self.assertTrue(self._has(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id'];"
+            " $u = User::find($id); echo $u->name; }", "idor"))
+
+    def test_idor_fires_direct_under_negated_guard(self):
+        self.assertTrue(self._has(
+            "if (!is_numeric($_GET['id'])) { exit; }"
+            " $u = User::find($_GET['id']); echo $u->name;", "idor"))
+
+    def test_idor_fires_through_if_else(self):
+        self.assertTrue(self._has(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id']; } else { $id = 1; }"
+            " $u = User::find($id); echo $u->name;", "idor"))
+
+    def test_idor_fires_through_copy_chain(self):
+        self.assertTrue(self._has(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id']; $uid = $id;"
+            " $u = User::find($uid); echo $u->name; }", "idor"))
+
+    def test_idor_quiet_when_int_cast(self):
+        # An (int) cast is a real sanitizer of the access key -> no IDOR.
+        self.assertFalse(self._has(
+            "if (is_numeric($_GET['id'])) { $id = $_GET['id']; }"
+            " $u = User::find((int)$id); echo $u->name;", "idor"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
