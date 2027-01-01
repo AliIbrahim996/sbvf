@@ -20,16 +20,19 @@ from ui.common import (
     HTML, UI_HOST, UI_PORT, _host_only, allowed_host_names,
     _PENDING_BRANCH, _PENDING_LOCK, _SCAN_JOBS, _RUN_JOBS, _JOBS_LOCK,
     BUSY_RETRY_AFTER, _take_slot, _free_slot, _prune_jobs,
-    BadRequest, _int_param, _int_body, _UNSET, requires_db)
+    BadRequest, _int_body, _UNSET)
 from sbvf.experiment import iter_runs, analyze, SPLITS  # noqa: E402
 from sbvf import store                                  # noqa: E402
 from testbed.launcher import start_all                  # noqa: E402
 from ui.scan_stream import ScanStreamMixin              # noqa: E402
+from ui.auth_routes import AuthMixin          # noqa: E402
+from ui.scan_routes import ScanRoutesMixin    # noqa: E402
+from ui.ai_routes import AiRoutesMixin         # noqa: E402
 
 BASE_URLS = {}
 
 
-class UIHandler(ScanStreamMixin, BaseHTTPRequestHandler):
+class UIHandler(AuthMixin, ScanRoutesMixin, AiRoutesMixin, ScanStreamMixin, BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
@@ -367,245 +370,6 @@ class UIHandler(ScanStreamMixin, BaseHTTPRequestHandler):
         self._json({"enabled": False,
                     "message": "History requires the database service (set DATABASE_URL)."},
                    code=503)
-
-    # ---- authentication endpoints (only meaningful when SBVF_AUTH is on) ------
-    def _auth_me(self):
-        """Report auth state and, when signed in, the current user. Always answers,
-        so the frontend can discover whether multi-user is enabled."""
-        if not store.auth.auth_enabled():
-            return self._json({"authenticated": False, "auth_enabled": False})
-        user = self._current_user()
-        self._json({"authenticated": user is not None, "auth_enabled": True,
-                    "user": user})
-
-    def _auth_off(self):
-        self._json({"message": "multi-user auth is not enabled (set SBVF_AUTH with a "
-                               "configured database)."}, code=404)
-
-    def _register(self):
-        if not store.auth.auth_enabled():
-            return self._auth_off()
-        body = self._read_json_body()
-        username = str(body.get("username", "") or "").strip()
-        password = str(body.get("password", "") or "")
-        problem = store.auth.username_problem(username) or store.auth.password_problem(password)
-        if problem:
-            return self._json({"message": problem}, code=400)
-        user = store.repository.create_user(username, password)
-        if user is None:
-            return self._json({"message": "username is already taken"}, code=409)
-        token = store.repository.create_session(user["id"])   # auto-login on register
-        if token is None:
-            return self._json({"message": "could not start a session"}, code=500)
-        self._json({"ok": True, "user": user}, code=201,
-                   headers=self._set_session_cookie(token, store.auth.SESSION_TTL_SECONDS))
-
-    def _login(self):
-        if not store.auth.auth_enabled():
-            return self._auth_off()
-        body = self._read_json_body()
-        username = str(body.get("username", "") or "").strip()
-        password = str(body.get("password", "") or "")
-        user = store.repository.verify_user(username, password)
-        if user is None:
-            return self._json({"message": "invalid username or password"}, code=401)
-        token = store.repository.create_session(user["id"])
-        if token is None:
-            return self._json({"message": "could not start a session"}, code=500)
-        self._json({"ok": True, "user": user},
-                   headers=self._set_session_cookie(token, store.auth.SESSION_TTL_SECONDS))
-
-    def _logout(self):
-        if not store.auth.auth_enabled():
-            return self._auth_off()
-        store.repository.delete_session(self._session_token())
-        self._json({"ok": True}, headers=self._set_session_cookie("", 0))
-
-    @requires_db
-    def _list_scans(self):
-        qs = self._query()
-        limit = _int_param(qs, "limit", 50, 1, 200)
-        offset = _int_param(qs, "offset", 0, 0, 1_000_000)
-        owner_id, is_admin = self._scope()
-        self._json({"enabled": True,
-                    "scans": store.repository.list_scans(limit, offset,
-                                                         owner_id=owner_id, is_admin=is_admin)})
-
-    @requires_db
-    def _get_scan(self, raw_id):
-        scan_id = self._scan_id(raw_id)
-        owner_id, is_admin = self._scope()
-        scan = store.repository.get_scan(scan_id, owner_id=owner_id, is_admin=is_admin)
-        if scan is None:
-            return self._json({"message": "scan not found"}, code=404)
-        self._json(scan)
-
-    # format -> (Content-Type, file extension, text encoding)
-    _EXPORT_FORMATS = {
-        "json": ("application/json; charset=utf-8", "json", "utf-8"),
-        "sarif": ("application/sarif+json; charset=utf-8", "sarif", "utf-8"),
-        "csv": ("text/csv; charset=utf-8", "csv", "utf-8-sig"),
-        "html": ("text/html; charset=utf-8", "html", "utf-8"),
-    }
-
-    @requires_db
-    def _export_scan(self, raw_id):
-        """Download a stored scan as JSON / SARIF / CSV / HTML (alongside the PDF).
-
-        ``GET /api/scans/<id>/export?format=csv|html|json|sarif`` (default json)."""
-        scan_id = self._scan_id(raw_id)
-        fmt = (self._query().get("format", ["json"])[0] or "json").lower()
-        if fmt not in self._EXPORT_FORMATS:
-            raise BadRequest("format must be one of json, sarif, csv, html")
-        owner_id, is_admin = self._scope()
-        scan = store.repository.get_scan(scan_id, owner_id=owner_id, is_admin=is_admin)
-        if scan is None:
-            return self._json({"message": "scan not found"}, code=404)
-        if fmt == "json":
-            text = json.dumps(scan, ensure_ascii=False, indent=2)
-        elif fmt == "sarif":
-            from sbvf.sast.sarif import to_sarif
-            text = json.dumps(to_sarif(scan), ensure_ascii=False, indent=2)
-        elif fmt == "csv":
-            from sbvf.sast.report import to_csv
-            text = to_csv(scan)
-        else:  # html
-            from sbvf.sast.report import to_html
-            text = to_html(scan)
-        content_type, ext, encoding = self._EXPORT_FORMATS[fmt]
-        body = text.encode(encoding)
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Disposition",
-                         f'attachment; filename="sbvf-scan-{scan_id}.{ext}"')
-        self.end_headers()
-        self.wfile.write(body)
-
-    @requires_db
-    def _delete_scan(self, raw_id):
-        scan_id = self._scan_id(raw_id)
-        owner_id, is_admin = self._scope()
-        ok = store.repository.delete_scan(scan_id, owner_id=owner_id, is_admin=is_admin)
-        self._json({"deleted": ok}, code=200 if ok else 404)
-
-    @requires_db
-    def _list_activity(self):
-        qs = self._query()
-        # The activity log is a cross-scan audit trail; in multi-user mode restrict
-        # it to admins so it cannot reveal other users' scans. (Per-user activity
-        # scoping is a follow-up.)
-        _, is_admin = self._scope()
-        if store.auth.auth_enabled() and not is_admin:
-            return self._json({"enabled": True, "activity": [], "admin_only": True})
-        limit = _int_param(qs, "limit", 100, 1, 500)
-        sid = qs.get("scan_id", [None])[0]
-        scan_id = _int_param(qs, "scan_id", 1, 1, 1_000_000) if sid not in (None, "") else None
-        self._json({"enabled": True,
-                    "activity": store.repository.list_activity(limit, scan_id)})
-
-    # ---- AI-agents layer (lazy import; degrades when no provider configured) ----
-    def _ai_status(self):
-        from sbvf import agents  # lazy: optional AI layer
-        self._json({"enabled": agents.is_enabled(),
-                    "providers": agents.available_providers()})
-
-    @requires_db
-    def _get_scan_ai(self, raw_id):
-        scan_id = self._scan_id(raw_id)
-        owner_id, is_admin = self._scope()
-        if store.repository.get_scan(scan_id, owner_id=owner_id, is_admin=is_admin) is None:
-            return self._json({"message": "scan not found"}, code=404)
-        self._json(store.repository.get_ai(scan_id))
-
-    def _run_agents(self, raw_id):
-        """Run the selected AI agents over a stored scan, streaming progress as SSE.
-
-        Consumed by the frontend via a streaming fetch (not EventSource, since this
-        is a POST). Each ``on_progress`` event is written as one SSE frame.
-        """
-        from sbvf import agents  # lazy: optional AI layer
-        # Read the body before parsing the id, so a bad id (-> BadRequest -> 400)
-        # never leaves an unread POST body on the socket.
-        body = self._read_json_body()
-        scan_id = self._scan_id(raw_id)
-
-        # Ownership gate (auth on): don't run agents over someone else's scan.
-        owner_id, is_admin = self._scope()
-        if (store.is_enabled() and owner_id is not None
-                and store.repository.get_scan(scan_id, owner_id=owner_id,
-                                              is_admin=is_admin) is None):
-            return self._json({"message": "scan not found"}, code=404)
-
-        self._start_sse()
-
-        try:
-            if not store.is_enabled():
-                self._sse("agents_error", {"message":
-                          "AI analysis requires the database service (set DATABASE_URL)."})
-                return
-            if not agents.is_enabled():
-                self._sse("agents_error", {"message":
-                          "No AI provider is configured. Set ANTHROPIC_API_KEY, "
-                          "OPENAI_API_KEY or OLLAMA_URL to enable AI analysis."})
-                return
-            agents.runner.run_finding_agents(
-                scan_id,
-                agents=body.get("agents") or None,
-                provider_name=body.get("provider") or None,
-                on_progress=lambda event, data: self._sse(event, data),
-            )
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        except Exception as exc:
-            try:
-                self._sse("agents_error", {"message": str(exc)})
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-
-    def _ask(self):
-        """Answer a natural-language question over the stored scan history (JSON)."""
-        from sbvf import agents  # lazy: optional AI layer
-        body = self._read_json_body()
-        question = (body.get("question") or "").strip()
-        if not question:
-            return self._json({"message": "question is required"}, code=400)
-        if not store.is_enabled():
-            return self._json({"enabled": False, "message":
-                              "Q&A requires the database service (set DATABASE_URL)."},
-                              code=503)
-        if not agents.is_enabled():
-            return self._json({"enabled": False, "message":
-                              "No AI provider is configured. Set ANTHROPIC_API_KEY, "
-                              "OPENAI_API_KEY or OLLAMA_URL to enable Q&A."}, code=503)
-        try:
-            sid = body.get("scan_id")
-            scan_id = int(sid) if sid not in (None, "") else None
-        except (TypeError, ValueError):
-            scan_id = None
-        if scan_id is not None and scan_id < 1:
-            scan_id = None   # 0/negative is not a real scan id -> global thread
-        owner_id, is_admin = self._scope()
-        result = agents.runner.answer_question(
-            question, scan_id=scan_id, provider_name=(body.get("provider") or None),
-            owner_id=owner_id, is_admin=is_admin)
-        if not result.get("ok"):
-            return self._json({"message": result.get("error", "Q&A failed")}, code=502)
-        self._json(result)
-
-    @requires_db
-    def _list_chat(self):
-        qs = self._query()
-        limit = _int_param(qs, "limit", 50, 1, 200)
-        sid = qs.get("scan_id", [None])[0]
-        try:
-            scan_id = int(sid) if sid not in (None, "") else None
-        except (TypeError, ValueError):
-            scan_id = None
-        if scan_id is not None and scan_id < 1:
-            scan_id = None   # 0/negative is not a real scan id -> global thread
-        self._json({"enabled": True, "messages": store.repository.list_chat(limit, scan_id)})
 
     def _stream(self, params):
         """Run the benchmark and stream it as SSE. *params* comes from ``_create_run``
