@@ -30,9 +30,9 @@ from sbvf import datasets                    # noqa: E402
 from sbvf.experiment import iter_runs, analyze, SPLITS  # noqa: E402
 from sbvf.sast import scan_path, extract_routes, confirm_findings, TargetUnreachable  # noqa: E402
 from sbvf.sast.repo import (                 # noqa: E402
-    allowed_hosts, RepoURLError, checkout_branch, clone_repo, export_branch,
-    is_git_repo, is_repo_url, list_branches, normalize_repo_url, remove_tree,
-    uses_credentials)
+    allowed_hosts, RepoURLError, clone_repo, export_branch,
+    is_git_repo, is_repo_url, list_branches, list_remote_branches,
+    normalize_repo_url, remove_tree, uses_credentials)
 from sbvf import store                        # noqa: E402  (optional persistence)
 from testbed.launcher import start_all       # noqa: E402
 
@@ -72,9 +72,10 @@ with open(os.path.join(os.path.dirname(__file__), "index.html"),
           encoding="utf-8") as _html_fh:
     HTML = _html_fh.read()
 
-# Interactive branch selection for a cloned repo: the scan stream clones all
-# branch tips, emits a `branch_prompt`, then blocks until a `POST /api/scan/branch`
-# (handled on another thread by the ThreadingHTTPServer) hands back the choice.
+# Interactive branch selection: the scan stream lists the repo's branches (with
+# `git ls-remote` for a remote, or the local refs for a working tree), emits a
+# `branch_prompt`, then blocks until a `POST /api/scan/branch` (handled on another
+# thread by the ThreadingHTTPServer) hands back the choice.
 _PENDING_BRANCH: dict = {}
 _PENDING_LOCK = threading.Lock()
 BRANCH_SELECT_TIMEOUT = 300   # seconds to wait for the user's branch choice
@@ -883,30 +884,68 @@ class UIHandler(BaseHTTPRequestHandler):
                     self._sse("scan_error", {"message": f"{exc}. Accepted: a local "
                                              f"folder or a {hosts} repository URL."})
                     return
-                all_branches = want_select or bool(want_branch)
                 if uses_credentials(url):
                     host = urllib.parse.urlparse(url).hostname or ""
                     self._sse("scan_step", {"kind": "clone", "text":
                               f"Using your machine's git credentials for {host}",
                               "data": {}})
+                # Resolve the branch BEFORE cloning: `git ls-remote` lists branches
+                # without downloading them, so we then shallow-clone only the chosen
+                # branch instead of fetching the tip of every branch.
+                # chosen_branch -> what to clone (None = the remote's default branch);
+                # branch_label -> what to display (the branch name, default included).
+                chosen_branch = None
+                if want_select or want_branch:
+                    self._sse("scan_step", {"kind": "clone", "data": {"repo": url},
+                              "text": f"Listing branches of {url} ..."})
+                    try:
+                        branches, default = list_remote_branches(url, abort=gone)
+                    except RuntimeError as exc:
+                        if gone.is_set():
+                            raise ClientGone()
+                        self._sse("scan_error", {"message": str(exc)})
+                        return
+                    if want_branch:
+                        # A named branch must really be a branch; otherwise `--branch`
+                        # would also accept a tag, and a typo gets the misleading
+                        # "Is the repository public?" hint.
+                        if branches and want_branch not in branches:
+                            self._sse("scan_error", {"message":
+                                      f"branch '{want_branch}' not found in {url}"})
+                            return
+                        chosen_branch = want_branch
+                        branch_label = want_branch
+                    elif len(branches) <= 1:      # nothing to choose
+                        # Clone the remote's default (no --branch, so an oddly named
+                        # lone branch still works), but label it with its name.
+                        branch_label = branches[0] if branches else ""
+                    else:
+                        chosen = self._await_branch_choice(branches, default, gone)
+                        if chosen is None:        # timed out; error already streamed
+                            return
+                        chosen_branch = chosen
+                        branch_label = chosen
+                label = f", branch {chosen_branch}" if chosen_branch else ""
                 self._sse("scan_step", {"kind": "clone", "text":
-                          f"Cloning {url} (shallow, depth 1"
-                          f"{', all branches' if all_branches else ''}) ...",
+                          f"Cloning {url} (shallow, depth 1{label}) ...",
                           "data": {"repo": url}})
                 try:
-                    clone_dir = clone_repo(url, all_branches=all_branches, abort=gone)
-                except RuntimeError as exc:
+                    clone_dir = clone_repo(url, branch=chosen_branch, abort=gone)
+                except (RepoURLError, RuntimeError) as exc:
                     if gone.is_set():           # the clone was cancelled, not broken
                         raise ClientGone()
                     self._sse("scan_error", {"message": str(exc)})
                     return
                 self._sse("scan_step", {"kind": "clone", "text":
                           "Clone complete (the clone is deleted afterwards)", "data": {}})
-                res = self._resolve_branch(clone_dir, want_select, want_branch,
-                                           local=False, gone=gone)
-                if res is None:                  # aborted; error already streamed
-                    return
-                branch_label, target, _ = res
+                if branch_label:
+                    self._sse("scan_step", {"kind": "clone",
+                              "data": {"branch": branch_label}, "text":
+                              f"On branch '{branch_label}' - starting static analysis"})
+                else:
+                    self._sse("scan_step", {"kind": "clone", "data": {},
+                              "text": "Starting static analysis ..."})
+                target = clone_dir
                 display_root = url
             elif custom:
                 target = os.path.abspath(os.path.expanduser(custom))
@@ -919,7 +958,7 @@ class UIHandler(BaseHTTPRequestHandler):
                 # checkout is never switched (other branches are exported read-only).
                 if (want_select or want_branch) and is_git_repo(target):
                     res = self._resolve_branch(target, want_select, want_branch,
-                                               local=True, gone=gone)
+                                               gone=gone)
                     if res is None:
                         return
                     branch_label, target, export_dir = res
@@ -1088,41 +1127,38 @@ class UIHandler(BaseHTTPRequestHandler):
             if export_dir:
                 remove_tree(export_dir)
 
-    def _resolve_branch(self, repo_dir, want_select, want_branch, local, gone=None):
-        """Decide which branch of the git repo at *repo_dir* to scan.
+    def _resolve_branch(self, repo_dir, want_select, want_branch, gone=None):
+        """Decide which branch of the **local** git working tree at *repo_dir* to scan.
 
         Returns ``(branch_label, scan_target, cleanup_dir)`` or ``None`` after
         streaming a ``scan_error`` so the caller stops. *branch_label* is ``""`` for
-        "the default branch, no prompt". For a **clone** (*local* False) the branch
-        is checked out in place and *scan_target* is *repo_dir*. For a **local**
-        working tree the user's checkout is never switched: the current branch scans
-        in place, any other branch is exported to a temp dir (returned as both
-        *scan_target* and *cleanup_dir* for the caller to delete)."""
+        "the default branch, no prompt". The user's checkout is never switched: the
+        current branch scans in place, any other branch is exported to a temp dir
+        (returned as both *scan_target* and *cleanup_dir* for the caller to delete).
+        (A remote clone resolves its branch before cloning — see ``_scan_stream`` —
+        so it never reaches here.)"""
         def materialize(branch, is_current):
             """Produce the scan target for *branch* and stream the start step.
 
-            *is_current* (local working tree on this branch) means scan in place."""
+            *is_current* (working tree already on this branch) means scan in place;
+            any other branch is exported read-only so the checkout is untouched."""
             try:
                 if is_current:
                     tgt, cleanup = repo_dir, None          # scan the working tree
-                elif local:
+                else:
                     tgt = export_branch(repo_dir, branch)  # non-destructive snapshot
                     cleanup = tgt
-                else:
-                    checkout_branch(repo_dir, branch)      # we own the clone
-                    tgt, cleanup = repo_dir, None
             except (RepoURLError, RuntimeError) as exc:
                 self._sse("scan_error", {"message": str(exc)})
                 return None
-            verb = "On" if is_current else "Checked out"
+            verb = "On" if is_current else "Exported"
             self._sse("scan_step", {"kind": "clone", "data": {"branch": branch},
                       "text": f"{verb} branch '{branch}' - starting static analysis"})
             return branch, tgt, cleanup
 
         if want_branch:
-            # Only a local checkout needs the current branch (to scan in place).
-            current = list_branches(repo_dir)[1] if local else ""
-            return materialize(want_branch, local and want_branch == current)
+            current = list_branches(repo_dir)[1]
+            return materialize(want_branch, want_branch == current)
         if not want_select:                      # legacy / CLI: default branch
             self._sse("scan_step", {"kind": "clone", "data": {},
                       "text": "Starting static analysis ..."})
@@ -1137,15 +1173,26 @@ class UIHandler(BaseHTTPRequestHandler):
                       "text": msg})
             return only, repo_dir, None
 
+        chosen = self._await_branch_choice(branches, current, gone)
+        if chosen is None:                       # timed out / disconnected
+            return None
+        return materialize(chosen, chosen == current)
+
+    def _await_branch_choice(self, branches, current, gone=None):
+        """Emit ``branch_prompt`` for *branches* and block until the client picks one.
+
+        Polls in 0.5s slices (rather than one long blocking get) so a client that
+        disconnects while the prompt is open is noticed within ~0.5s and its slot is
+        freed, instead of holding it to the selection timeout. Returns the chosen
+        branch name, or ``None`` after streaming a ``scan_error`` (selection timed
+        out); raises :class:`ClientGone` if *gone* is set. Shared by the local
+        working-tree path (:meth:`_resolve_branch`) and the remote-clone path."""
         token = uuid.uuid4().hex
         q: Queue = Queue()
         with _PENDING_LOCK:
             _PENDING_BRANCH[token] = {"queue": q, "branches": set(branches)}
         self._sse("branch_prompt", {"token": token, "branches": branches,
                                     "current": current})
-        # Poll in short slices (rather than one long blocking get) so a client that
-        # disconnects while the prompt is open is noticed within ~0.5s and the slot
-        # is freed, instead of holding it until the selection timeout.
         deadline = time.monotonic() + BRANCH_SELECT_TIMEOUT
         chosen = None
         try:
@@ -1164,7 +1211,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._sse("scan_error", {"message": "Branch selection timed out - "
                       "please scan again and choose a branch."})
             return None
-        return materialize(chosen, local and chosen == current)
+        return chosen
 
     def _local_target_error(self, target):
         """Return an error message if a local scan target is not acceptable."""

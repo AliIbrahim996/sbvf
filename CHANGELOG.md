@@ -34,6 +34,20 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Fixed
 
+- **The branch picker no longer downloads every branch.** Scanning a repository
+  URL with branch selection used to clone the shallow tip of *every* branch
+  (`git clone --no-single-branch`) just to list them — on a repo with hundreds of
+  branches that meant hundreds of MB and a minute or more before the picker even
+  appeared. The dashboard now lists branches with `git ls-remote` (which downloads
+  only the ref list, not any commits), then shallow-clones **only the chosen
+  branch** (`--single-branch --branch`). A named `branch=` is validated against the
+  real branch list first (so a typo gives "branch not found" instead of a
+  misleading "is the repository public?", and a tag can't be cloned as a branch).
+  The new `ls-remote` step honours the same disconnect handling as the scan itself,
+  so closing the tab while branches are being listed or while the picker is open
+  frees the concurrency slot within ~5s. Also fixes a latent POSIX bug in the clone
+  size-cap watcher, which could signal the scanner's *own* process group when a
+  command-line clone exceeded the limit.
 - **An abandoned dashboard scan now frees its slot within ~5s (and a Cancel
   button).** Scanning through the Next.js proxy (`:3000`), closing the tab left
   the scan running to completion and holding one of the limited concurrency slots —

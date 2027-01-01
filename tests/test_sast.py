@@ -1608,6 +1608,112 @@ class TestRepoURLs(unittest.TestCase):
         finally:
             remove_tree(base)
 
+    def test_parse_ls_remote(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        # Symref present -> default branch first, then the rest in order, deduped.
+        out = ("ref: refs/heads/main\tHEAD\n"
+               "deadbeef\tHEAD\n"
+               "1111111\trefs/heads/feature/x\n"
+               "2222222\trefs/heads/main\n"
+               "3333333\trefs/heads/dev\n"
+               "4444444\trefs/tags/v1.0\n"          # tag: ignored
+               "5555555\trefs/tags/v1.0^{}\n"       # peeled tag: ignored
+               "6666666\trefs/pull/7/head\n")       # PR ref: ignored
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "main")
+        self.assertEqual(branches, ["main", "feature/x", "dev"])
+
+    def test_parse_ls_remote_no_symref(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        # No HEAD symref: default is "" and branches keep their advertised order.
+        out = ("a\trefs/heads/alpha\n"
+               "b\trefs/heads/beta\n")
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "")
+        self.assertEqual(branches, ["alpha", "beta"])
+
+    def test_parse_ls_remote_empty_and_junk(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        self.assertEqual(_parse_ls_remote(""), ([], ""))
+        self.assertEqual(_parse_ls_remote(None), ([], ""))
+        # A stray non-heads HEAD symref and a malformed line contribute nothing.
+        out = ("ref: refs/remotes/origin/main\tHEAD\n"
+               "no-tab-here\n"
+               "c\trefs/heads/ok\n")
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "")
+        self.assertEqual(branches, ["ok"])
+
+    def test_parse_ls_remote_default_not_in_heads(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        # Symref names a branch whose head line wasn't advertised: it is NOT injected
+        # into the list (only reordered when actually present), but still reported.
+        out = "ref: refs/heads/trunk\tHEAD\nx\trefs/heads/side\n"
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "trunk")
+        self.assertEqual(branches, ["side"])
+
+    def test_parse_ls_remote_keeps_odd_and_nonascii_names(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        # Names are NOT filtered here (clone_repo validates the one it clones); a
+        # non-ASCII branch name and an odd one are both offered. A non-ASCII *tag*
+        # is still dropped for not being a head.
+        out = ("1\trefs/heads/fix#12\n"
+               "2\trefs/heads/fonctionnalit\u00e9\n"
+               "3\trefs/tags/v\u00e9\n")
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "")
+        self.assertEqual(branches, ["fix#12", "fonctionnalit\u00e9"])
+
+    def test_clone_repo_branch_argv(self):
+        from unittest import mock
+        from sbvf.sast import repo
+        captured = {}
+
+        class _OKProc:
+            pid = -1
+            returncode = 0
+            def communicate(self, timeout=None):
+                return ("", "")
+
+        def fake_popen(cmd, *a, **k):
+            captured["cmd"] = cmd
+            return _OKProc()
+
+        # No watcher interference: disable the size cap for this call.
+        with mock.patch.object(repo, "CLONE_MAX_MB", 0), \
+             mock.patch.object(repo.subprocess, "Popen", side_effect=fake_popen):
+            dest = repo.clone_repo("https://github.com/o/r", branch="feature/x")
+        try:
+            cmd = captured["cmd"]
+            self.assertIn("--single-branch", cmd)
+            i = cmd.index("--branch")
+            self.assertEqual(cmd[i + 1], "feature/x")
+            self.assertNotIn("--no-single-branch", cmd)
+            self.assertEqual(cmd[-1], dest, "destination must be the last argv element")
+            # A default-branch clone omits --branch but stays single-branch.
+            captured.clear()
+            with mock.patch.object(repo, "CLONE_MAX_MB", 0), \
+                 mock.patch.object(repo.subprocess, "Popen", side_effect=fake_popen):
+                dest2 = repo.clone_repo("https://github.com/o/r")
+            self.assertIn("--single-branch", captured["cmd"])
+            self.assertNotIn("--branch", captured["cmd"])
+            repo.remove_tree(dest2)
+        finally:
+            repo.remove_tree(dest)
+
+    def test_clone_repo_rejects_bad_branch_without_running_git(self):
+        from unittest import mock
+        from sbvf.sast import repo
+        from sbvf.sast.repo import RepoURLError
+        called = []
+        with mock.patch.object(repo.subprocess, "Popen",
+                               side_effect=lambda *a, **k: called.append(1)):
+            for bad in ("--evil", "", "a..b", "-x", "foo bar"):
+                with self.assertRaises(RepoURLError):
+                    repo.clone_repo("https://github.com/o/r", branch=bad)
+        self.assertEqual(called, [], "git ran before the branch name was validated")
+
     def test_local_git_branches_and_nondestructive_export(self):
         import os, shutil, subprocess, tempfile
         from sbvf.sast.repo import (is_git_repo, list_branches, export_branch,
