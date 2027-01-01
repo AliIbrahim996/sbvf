@@ -67,6 +67,21 @@ How releases are cut is described in [Releasing](README.md#releasing).
   job registration and `main` — down from 660 to ~420 lines. All definitions are
   AST-identical to before the move; the route-to-handler table is unchanged.
 
+- **Persistence layer deduplicated (internal; no behaviour change).** Every
+  data-access function in `sbvf/store/repository.py` repeated the same scaffolding —
+  fetch the pool, return a default when persistence is off, wrap the body in
+  `try` / `with pool.connection()`, and turn any failure into a logged default. That
+  is now a single `_db_op(default)` decorator: it acquires the connection, passes it
+  in, and centralises the disabled-and-failed paths, so 19 functions lose their
+  boilerplate and keep only their query. Mutable defaults are fresh per call
+  (`list` / `dict` factories, never a shared `[]`), a caller's argument mistake still
+  raises instead of being swallowed, and `except Exception` still lets `ClientGone`
+  through. Four functions with a guard or hashing before the connection checkout
+  (`create_user`, `save_assessment`, `get_session_user`, `delete_session`) stay
+  hand-written. All 38 SQL statements are byte-identical (verified by AST comparison),
+  and a new DB-free `tests/test_store_fallback.py` pins the shared default/logging
+  contract in CI without a database.
+
 ### Fixed
 
 - **A strict digit-validation `if` guard no longer reads as a false positive.**
