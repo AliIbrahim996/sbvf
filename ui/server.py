@@ -31,8 +31,8 @@ from sbvf.experiment import iter_runs, analyze, SPLITS  # noqa: E402
 from sbvf.sast import scan_path, extract_routes, confirm_findings, TargetUnreachable  # noqa: E402
 from sbvf.sast.repo import (                 # noqa: E402
     allowed_hosts, RepoURLError, checkout_branch, clone_repo, export_branch,
-    is_git_repo, is_repo_url, list_branches, normalize_repo_url, remove_tree,
-    uses_credentials)
+    is_git_repo, is_repo_url, list_branches, list_remote_branches,
+    normalize_repo_url, remove_tree, uses_credentials)
 from sbvf import store                        # noqa: E402  (optional persistence)
 from testbed.launcher import start_all       # noqa: E402
 
@@ -883,18 +883,47 @@ class UIHandler(BaseHTTPRequestHandler):
                     self._sse("scan_error", {"message": f"{exc}. Accepted: a local "
                                              f"folder or a {hosts} repository URL."})
                     return
-                all_branches = want_select or bool(want_branch)
                 if uses_credentials(url):
                     host = urllib.parse.urlparse(url).hostname or ""
                     self._sse("scan_step", {"kind": "clone", "text":
                               f"Using your machine's git credentials for {host}",
                               "data": {}})
+                # Resolve the branch BEFORE cloning: `git ls-remote` lists branches
+                # without downloading them, so we then shallow-clone only the chosen
+                # branch instead of fetching the tip of every branch.
+                chosen_branch = None              # None -> the remote's default branch
+                if want_select or want_branch:
+                    self._sse("scan_step", {"kind": "clone", "data": {"repo": url},
+                              "text": f"Listing branches of {url} ..."})
+                    try:
+                        branches, default = list_remote_branches(url, abort=gone)
+                    except RuntimeError as exc:
+                        if gone.is_set():
+                            raise ClientGone()
+                        self._sse("scan_error", {"message": str(exc)})
+                        return
+                    if want_branch:
+                        # A named branch must really be a branch; otherwise `--branch`
+                        # would also accept a tag, and a typo gets the misleading
+                        # "Is the repository public?" hint.
+                        if branches and want_branch not in branches:
+                            self._sse("scan_error", {"message":
+                                      f"branch '{want_branch}' not found in {url}"})
+                            return
+                        chosen_branch = want_branch
+                    elif len(branches) <= 1:      # nothing to choose
+                        chosen_branch = branches[0] if branches else None
+                    else:
+                        chosen = self._await_branch_choice(branches, default, gone)
+                        if chosen is None:        # timed out; error already streamed
+                            return
+                        chosen_branch = chosen
+                label = f", branch {chosen_branch}" if chosen_branch else ""
                 self._sse("scan_step", {"kind": "clone", "text":
-                          f"Cloning {url} (shallow, depth 1"
-                          f"{', all branches' if all_branches else ''}) ...",
+                          f"Cloning {url} (shallow, depth 1{label}) ...",
                           "data": {"repo": url}})
                 try:
-                    clone_dir = clone_repo(url, all_branches=all_branches, abort=gone)
+                    clone_dir = clone_repo(url, branch=chosen_branch, abort=gone)
                 except RuntimeError as exc:
                     if gone.is_set():           # the clone was cancelled, not broken
                         raise ClientGone()
@@ -902,11 +931,15 @@ class UIHandler(BaseHTTPRequestHandler):
                     return
                 self._sse("scan_step", {"kind": "clone", "text":
                           "Clone complete (the clone is deleted afterwards)", "data": {}})
-                res = self._resolve_branch(clone_dir, want_select, want_branch,
-                                           local=False, gone=gone)
-                if res is None:                  # aborted; error already streamed
-                    return
-                branch_label, target, _ = res
+                branch_label = chosen_branch or ""
+                if branch_label:
+                    self._sse("scan_step", {"kind": "clone",
+                              "data": {"branch": branch_label}, "text":
+                              f"On branch '{branch_label}' - starting static analysis"})
+                else:
+                    self._sse("scan_step", {"kind": "clone", "data": {},
+                              "text": "Starting static analysis ..."})
+                target = clone_dir
                 display_root = url
             elif custom:
                 target = os.path.abspath(os.path.expanduser(custom))
@@ -1137,15 +1170,26 @@ class UIHandler(BaseHTTPRequestHandler):
                       "text": msg})
             return only, repo_dir, None
 
+        chosen = self._await_branch_choice(branches, current, gone)
+        if chosen is None:                       # timed out / disconnected
+            return None
+        return materialize(chosen, local and chosen == current)
+
+    def _await_branch_choice(self, branches, current, gone=None):
+        """Emit ``branch_prompt`` for *branches* and block until the client picks one.
+
+        Polls in 0.5s slices (rather than one long blocking get) so a client that
+        disconnects while the prompt is open is noticed within ~0.5s and its slot is
+        freed, instead of holding it to the selection timeout. Returns the chosen
+        branch name, or ``None`` after streaming a ``scan_error`` (selection timed
+        out); raises :class:`ClientGone` if *gone* is set. Shared by the local
+        working-tree path (:meth:`_resolve_branch`) and the remote-clone path."""
         token = uuid.uuid4().hex
         q: Queue = Queue()
         with _PENDING_LOCK:
             _PENDING_BRANCH[token] = {"queue": q, "branches": set(branches)}
         self._sse("branch_prompt", {"token": token, "branches": branches,
                                     "current": current})
-        # Poll in short slices (rather than one long blocking get) so a client that
-        # disconnects while the prompt is open is noticed within ~0.5s and the slot
-        # is freed, instead of holding it until the selection timeout.
         deadline = time.monotonic() + BRANCH_SELECT_TIMEOUT
         chosen = None
         try:
@@ -1164,7 +1208,7 @@ class UIHandler(BaseHTTPRequestHandler):
             self._sse("scan_error", {"message": "Branch selection timed out - "
                       "please scan again and choose a branch."})
             return None
-        return materialize(chosen, local and chosen == current)
+        return chosen
 
     def _local_target_error(self, target):
         """Return an error message if a local scan target is not acceptable."""

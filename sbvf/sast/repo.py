@@ -200,21 +200,28 @@ def _tree_size_over(path: str, cap_bytes: int) -> bool:
     return False
 
 
-def _kill_tree(proc) -> None:
+def _kill_tree(proc, own_session: bool = False) -> None:
     """Kill *proc* and its descendants. ``git clone`` spawns helper processes
     (git-remote-https, askpass, …) that can inherit the stdout/stderr pipes, so
     killing only the direct child can leave ``communicate()`` blocked on a pipe the
-    grandchildren still hold. On Windows use ``taskkill /T`` for the whole tree; on
-    POSIX the group is killed (the clone starts its own session — see clone_repo)."""
+    grandchildren still hold. On Windows use ``taskkill /T`` for the whole tree.
+
+    On POSIX the process group is killed only when *own_session* is true — i.e. the
+    caller started the child in its own session (``start_new_session``). When it is
+    false the child shares *our* process group (the CLI path, where a new session
+    would stop Ctrl+C reaching git), so group-killing would take down the scanner
+    itself; kill just the child instead."""
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
+        elif own_session:
             try:
-                os.killpg(os.getpgid(proc.pid), 9)   # SIGKILL the process group
+                os.killpg(os.getpgid(proc.pid), 9)   # SIGKILL the clone's own group
             except (ProcessLookupError, PermissionError):
                 proc.kill()
+        else:
+            proc.kill()                              # shares our group — never killpg
     except Exception:
         try:
             proc.kill()
@@ -223,48 +230,34 @@ def _kill_tree(proc) -> None:
 
 
 def _watch_clone(proc, path: str, cap_bytes: int, flag: dict,
-                 stop: "threading.Event", abort=None) -> None:
+                 stop: "threading.Event", abort=None, own_session: bool = False) -> None:
     """Kill *proc* (and its children) when its clone dir *path* grows past
     *cap_bytes* (sets ``flag['over']``) or when *abort* — an optional
     ``threading.Event`` signalling that the client has gone away — is set (sets
-    ``flag['aborted']``). With *cap_bytes* 0 the size check is skipped; with *abort*
-    None only the size cap applies (the CLI path)."""
+    ``flag['aborted']``). With *cap_bytes* 0 the size check is skipped (e.g. an
+    abort-only watcher over ``git ls-remote``, which writes nothing to disk); with
+    *abort* None only the size cap applies (the CLI path). *own_session* is passed
+    through to :func:`_kill_tree` so the process group is killed only when the child
+    has its own session."""
     while not stop.wait(0.5):
         if proc.poll() is not None:
             return
         if abort is not None and abort.is_set():
             flag["aborted"] = True
-            _kill_tree(proc)
+            _kill_tree(proc, own_session)
             return
         if cap_bytes and _tree_size_over(path, cap_bytes):
             flag["over"] = True
-            _kill_tree(proc)
+            _kill_tree(proc, own_session)
             return
 
 
-def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
-               abort=None) -> str:
-    """Shallow-clone an accepted repository URL into a new temp dir; return it.
+def _clone_git_config(use_creds: bool):
+    """Shared git ``-c`` flags and environment for a network git command.
 
-    The caller owns the directory and should delete it with :func:`remove_tree`.
-    Raises :class:`RepoURLError` for a rejected URL and ``RuntimeError`` if the
-    clone fails (not found, private, network error, timeout, or *abort*).
-
-    With *all_branches* the clone fetches the shallow tip of **every** branch
-    (``--no-single-branch``) so :func:`list_branches` can offer them and
-    :func:`checkout_branch` can switch to one without another network round trip;
-    by default only the remote's default branch is fetched.
-
-    *abort* is an optional ``threading.Event``: when it is set the clone is killed
-    and a ``RuntimeError`` raised, so a dashboard scan whose client has disconnected
-    does not keep a possibly-large clone running. It defaults to ``None`` (the CLI
-    path), leaving the behaviour unchanged.
-    """
-    clean = normalize_repo_url(url)
-    host = (urllib.parse.urlparse(clean).hostname or "").lower()
-    use_creds = _wants_credentials(host)
-    dest = tempfile.mkdtemp(prefix="sbvf_sast_")
-    branch_scope = "--no-single-branch" if all_branches else "--single-branch"
+    Both :func:`clone_repo` and :func:`list_remote_branches` talk to a remote, so
+    they share the https-only protocol lock-down and the credential handling.
+    Returns ``(cfg, env)``."""
     cfg = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
            "-c", "core.symlinks=false"]
     if use_creds:
@@ -273,20 +266,166 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
         # work here too. GIT_TERMINAL_PROMPT=0 still prevents a blocking text prompt.
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     else:
-        # Anonymous clone: actively disable every credential path (public repos
-        # only) so a pasted URL can't trigger a credential prompt or leak a token.
+        # Anonymous: actively disable every credential path (public repos only) so
+        # a pasted URL can't trigger a credential prompt or leak a token.
         env = _git_env()
         cfg += ["-c", "credential.helper="]
-    cmd = ["git", *cfg, "clone", "--depth", "1", branch_scope, "--no-tags",
+    return cfg, env
+
+
+def _clone_hint(use_creds: bool) -> str:
+    """The "why did this fail" hint appended to a clone/ls-remote error."""
+    if use_creds:
+        return "Check that your git credential helper has access to it."
+    return ("Is the repository public? For a private repo set "
+            "SBVF_GIT_USE_CREDENTIALS=1 (or add the host to SBVF_EXTRA_GIT_HOSTS) "
+            "to use your git credentials.")
+
+
+def _parse_ls_remote(text: str):
+    """Parse ``git ls-remote --symref`` output into ``(branches, default)``.
+
+    Each line is either the symref for HEAD — ``ref: refs/heads/<name>\\tHEAD`` —
+    which names the default branch, or ``<sha>\\trefs/heads/<name>`` for a branch.
+    Only ``refs/heads/`` refs are kept (tags, pull refs and any peeled ``^{}`` line
+    are ignored), names are validated with :data:`_BRANCH_RE`, and the default
+    branch is placed first (matching the old all-branches clone's ordering). A pure
+    function so it can be unit-tested without the network."""
+    default = ""
+    heads = []
+    seen = set()
+    for raw in (text or "").splitlines():
+        line = raw.rstrip("\r\n")
+        if not line:
+            continue
+        if line.startswith("ref: "):
+            ref, _tab, target = line[len("ref: "):].partition("\t")
+            if target.strip() == "HEAD" and ref.startswith("refs/heads/"):
+                name = ref[len("refs/heads/"):]
+                if _BRANCH_RE.match(name):
+                    default = name
+            continue
+        _sha, tab, ref = line.partition("\t")
+        if not tab:
+            continue
+        ref = ref.strip()
+        if not ref.startswith("refs/heads/"):
+            continue
+        name = ref[len("refs/heads/"):]
+        if not name or name.endswith("^{}") or not _BRANCH_RE.match(name):
+            continue
+        if name not in seen:
+            seen.add(name)
+            heads.append(name)
+    if default:
+        if default in heads:
+            heads.remove(default)
+        heads.insert(0, default)
+    return heads, default
+
+
+def list_remote_branches(url: str, timeout: int = 60, abort=None):
+    """Return ``(branches, default)`` for a remote repo **without cloning it**.
+
+    Runs ``git ls-remote --symref`` (which downloads only the ref advertisement, not
+    any commit content) so the dashboard's branch picker can offer branches and the
+    caller can then shallow-clone just the chosen one — instead of fetching the tip
+    of every branch. Same URL allow-listing, https-only config and credential
+    handling as :func:`clone_repo`.
+
+    *abort* is an optional ``threading.Event``: when set the process is killed and a
+    ``RuntimeError`` raised, so a dashboard scan whose client disconnected while the
+    branch list was being fetched frees its slot instead of holding it. Raises
+    :class:`RepoURLError` for a rejected URL and ``RuntimeError`` on failure.
+    """
+    clean = normalize_repo_url(url)
+    host = (urllib.parse.urlparse(clean).hostname or "").lower()
+    use_creds = _wants_credentials(host)
+    cfg, env = _clone_git_config(use_creds)
+    # No ref patterns: the server advertises every ref regardless, so patterns only
+    # filter client-side (no bandwidth saving) and a literal ``refs/heads/*`` can
+    # misbehave on older git. Fetch all refs and keep refs/heads/ in the parser.
+    cmd = ["git", *cfg, "ls-remote", "--symref", "--", clean]
+    own_session = abort is not None and os.name != "nt"
+    popen_kw = {"start_new_session": True} if own_session else {}
+    try:
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, **popen_kw)
+    except FileNotFoundError:
+        raise RuntimeError("git is not installed or not on PATH")
+
+    aborted = {"over": False, "aborted": False}
+    stop = threading.Event()
+    watcher = None
+    if abort is not None:
+        watcher = threading.Thread(
+            target=_watch_clone,
+            args=(proc, "", 0, aborted, stop, abort, own_session), daemon=True)
+        watcher.start()
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc, own_session)
+        proc.communicate()
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=2)
+        raise RuntimeError(f"listing branches of {clean} timed out after {timeout}s")
+    finally:
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=2)
+
+    if aborted.get("aborted"):
+        raise RuntimeError(f"listing branches of {clean} was cancelled")
+    if proc.returncode != 0:
+        lines = [ln for ln in (err or "").splitlines() if ln.strip()]
+        detail = scrub_credentials(lines[-1].strip() if lines
+                                   else f"exit code {proc.returncode}")
+        raise RuntimeError(f"could not list branches of {clean} ({detail}). "
+                           f"{_clone_hint(use_creds)}")
+    return _parse_ls_remote(out)
+
+
+def clone_repo(url: str, timeout: int = 300, branch=None, abort=None) -> str:
+    """Shallow-clone an accepted repository URL into a new temp dir; return it.
+
+    The caller owns the directory and should delete it with :func:`remove_tree`.
+    Raises :class:`RepoURLError` for a rejected URL (or a bad *branch* name) and
+    ``RuntimeError`` if the clone fails (not found, private, network error, timeout,
+    or *abort*).
+
+    The clone is always ``--single-branch``. With *branch* given, that branch is
+    fetched (``--branch``); otherwise the remote's default branch. Branch selection
+    is resolved up front with :func:`list_remote_branches` so only the one chosen
+    branch is ever downloaded.
+
+    *abort* is an optional ``threading.Event``: when it is set the clone is killed
+    and a ``RuntimeError`` raised, so a dashboard scan whose client has disconnected
+    does not keep a possibly-large clone running. It defaults to ``None`` (the CLI
+    path), leaving the behaviour unchanged.
+    """
+    if branch is not None:
+        if not branch or ".." in branch or not _BRANCH_RE.match(branch):
+            raise RepoURLError(f"invalid branch name '{branch}'")
+    clean = normalize_repo_url(url)
+    host = (urllib.parse.urlparse(clean).hostname or "").lower()
+    use_creds = _wants_credentials(host)
+    dest = tempfile.mkdtemp(prefix="sbvf_sast_")
+    cfg, env = _clone_git_config(use_creds)
+    scope = ["--single-branch"]
+    if branch is not None:
+        scope += ["--branch", branch]
+    cmd = ["git", *cfg, "clone", "--depth", "1", *scope, "--no-tags",
            "--", clean, dest]
     # Run under Popen (not subprocess.run) so a background watcher can kill the
     # clone the moment it exceeds the size cap, instead of only bounding it by time.
     # When an *abort* is in play, start the clone in its own process group/session
     # on POSIX so the watcher can kill the whole tree (git's helpers included); the
     # CLI path (abort None) keeps the default group so Ctrl+C still reaches git.
-    popen_kw = {}
-    if abort is not None and os.name != "nt":
-        popen_kw["start_new_session"] = True
+    own_session = abort is not None and os.name != "nt"
+    popen_kw = {"start_new_session": True} if own_session else {}
     try:
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -300,14 +439,15 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
     stop = threading.Event()
     watcher = None
     if cap_bytes or abort is not None:
-        watcher = threading.Thread(target=_watch_clone,
-                                   args=(proc, dest, cap_bytes, oversize, stop, abort),
-                                   daemon=True)
+        watcher = threading.Thread(
+            target=_watch_clone,
+            args=(proc, dest, cap_bytes, oversize, stop, abort, own_session),
+            daemon=True)
         watcher.start()
     try:
         _out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        _kill_tree(proc, own_session)
         proc.communicate()
         stop.set()                       # stop the watcher before deleting the dir
         if watcher is not None:
@@ -331,12 +471,7 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
         lines = [ln for ln in (err or "").splitlines() if ln.strip()]
         detail = scrub_credentials(lines[-1].strip() if lines
                                    else f"exit code {proc.returncode}")
-        hint = ("Check that your git credential helper has access to it."
-                if use_creds else
-                "Is the repository public? For a private repo set "
-                "SBVF_GIT_USE_CREDENTIALS=1 (or add the host to SBVF_EXTRA_GIT_HOSTS) "
-                "to use your git credentials.")
-        raise RuntimeError(f"could not clone {clean} ({detail}). {hint}")
+        raise RuntimeError(f"could not clone {clean} ({detail}). {_clone_hint(use_creds)}")
     return dest
 
 
