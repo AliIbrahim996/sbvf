@@ -101,6 +101,9 @@ export interface ScanResult {
   findings: Finding[];
   counts: { by_vuln: Record<string, number>; by_severity: Record<string, number> };
   osv?: OsvReport;            // scan-level known-CVE lookup report, when requested
+  /** Map of third-party ("vendored") file → reason, for the files that carry
+   *  findings (sbvf/sast/vendored.py). Absent/empty when nothing was classified. */
+  vendored_files?: Record<string, string>;
 }
 
 export interface ScanStep {

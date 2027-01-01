@@ -24,7 +24,11 @@ How releases are cut is described in [Releasing](README.md#releasing).
   truncation, so library noise never pushes a real first-party issue out of a capped
   list: the CLI end-summary gains a third-party block, the HTML report a "Scope"
   column + note, the CSV `scope`/`vendored_reason` columns, and the MCP summary and
-  the MR/PR review bot's inline-comment budget both favour first-party findings.
+  the MR/PR review bot's inline-comment budget both favour first-party findings. The
+  dashboard (scan + history pages) moves third-party findings below the first-party
+  ones into a labelled, collapsible group, and the exported PDF lists them last under
+  a third-party heading (not collapsible); in both, each card/entry keeps its place
+  otherwise and carries a "Third-party" label with the reason.
   Totals, severities, exit codes, `--fail-on`, fingerprints, baseline and SARIF are
   unchanged — nothing is hidden, third-party findings are only moved and labelled.
 

@@ -1,4 +1,5 @@
 import type { ScanResult, Finding } from "./types";
+import { groupRank, severityTally, vendoredReason } from "./vendored";
 
 const esc = (s: string) =>
   (s || "").replace(/[&<>"']/g, (c) =>
@@ -53,17 +54,19 @@ export function exportPdf(scan: ScanResult) {
       .join("")}</div>`;
   };
 
-  const section = (f: Finding, i: number) => `
+  const section = (f: Finding, i: number, reason?: string) => `
     <section class="rf ${sevClass(f.severity)}">
       <div class="rf-head">
         <span class="rsev ${sevClass(f.severity)}">${esc((f.severity || "").toUpperCase())}</span>
         <h3>${i + 1}. ${esc(f.title || f.vuln)}</h3>
         <span class="rcwe">${esc(f.cwe || "")}</span>
+        ${reason ? `<span class="rtp" title="${esc(reason)}">Third-party</span>` : ""}
         ${f.action ? `<span class="rpill">${esc(f.action)}</span>` : ""}
       </div>
       <div class="rmeta">
         <span><b>Location</b> ${esc(f.location || "")}</span>
         <span><b>Path</b> ${esc(f.source || "")} &rarr; ${esc(f.sink || "")}</span>
+        ${reason ? `<span><b>Scope</b> Third-party — ${esc(reason)}</span>` : ""}
       </div>
       ${proofBlock(f)}
       <div class="rb"><div class="rh in">How it got in</div><p>${esc(f.how_in || f.message || "")}</p>
@@ -75,6 +78,26 @@ export function exportPdf(scan: ScanResult) {
         <p class="rown">Owner: <b>${esc(f.owner || "Engineering")}</b></p>
         <ol>${(f.fix || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
     </section>`;
+
+  // Order proven + first-party first, then a labelled third-party group — the same
+  // order as the dashboard and the CLI. `findings` is already severity-sorted, so a
+  // stable partition keeps severity order within each group. Nothing is dropped.
+  const renderFindings = () => {
+    if (findings.length === 0) return '<div class="none">No vulnerabilities found in this scan.</div>';
+    const vendored = scan.vendored_files || {};
+    const first = findings.filter((f) => groupRank(f, vendored) !== 2);
+    const third = findings.filter((f) => groupRank(f, vendored) === 2);
+    let n = 0;
+    let out = first.map((f) => section(f, n++, vendoredReason(f, vendored))).join("");
+    if (third.length) {
+      const files = new Set(third.map((f) => f.file)).size;
+      out += `<h2 class="sec tp-sec">Third-party libraries — ${third.length} finding${
+        third.length === 1 ? "" : "s"
+      } in ${files} bundled library file${files === 1 ? "" : "s"} (${esc(severityTally(third))}); fix by updating the library, not your code</h2>`;
+      out += third.map((f) => section(f, n++, vendoredReason(f, vendored))).join("");
+    }
+    return out;
+  };
 
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <title>SBVF — Vulnerability Report</title>
@@ -136,6 +159,10 @@ export function exportPdf(scan: ScanResult) {
     .rsev.s-high{background:var(--crit);} .rsev.s-medium{background:var(--med);} .rsev.s-low{background:var(--low);}
     .rpill{margin-left:auto;font-size:10px;font-weight:600;color:var(--muted);
       border:1px solid var(--line2);border-radius:999px;padding:2px 10px;}
+    .rtp{font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#7c2d12;
+      background:#f6e8e0;border:1px solid #e3c4b4;border-radius:999px;padding:2px 8px;}
+    h2.sec.tp-sec{text-transform:none;letter-spacing:0;color:var(--soft);font-size:11.5px;
+      margin-top:22px;padding-top:14px;border-top:1px solid var(--line);}
     .rmeta{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:11px;color:var(--soft);margin:0 0 12px;
       padding:8px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);}
     .rmeta b{color:var(--muted);font-weight:700;text-transform:uppercase;font-size:9px;letter-spacing:.05em;margin-right:5px;}
@@ -182,7 +209,7 @@ export function exportPdf(scan: ScanResult) {
     ${bar}
 
     <h2 class="sec">Findings</h2>
-    ${findings.map(section).join("") || '<div class="none">No vulnerabilities found in this scan.</div>'}
+    ${renderFindings()}
 
     <footer>SBVF static analysis · remediation guidance is general and should be reviewed for your context · all targets run on 127.0.0.1.</footer>
   </div>

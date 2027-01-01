@@ -39,11 +39,14 @@ export function FindingCard({
   defaultOpen,
   assessment,
   rank,
+  thirdPartyReason,
 }: {
   finding: Finding;
   defaultOpen?: boolean;
   assessment?: Assessment;
   rank?: RankItem;
+  /** When set, this finding is in a bundled third-party file; the reason is the tooltip. */
+  thirdPartyReason?: string;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const f = finding;
@@ -56,6 +59,11 @@ export function FindingCard({
         <span className={`conf-badge conf-${confidenceOf(f)}`} title={CONFIDENCE_HELP[confidenceOf(f)]}>
           {CONFIDENCE_LABEL[confidenceOf(f)]}
         </span>
+        {thirdPartyReason && (
+          <span className="conf-badge scope-third" title={thirdPartyReason}>
+            Third-party
+          </span>
+        )}
         <span className="ftitle">
           {f.title || f.vuln}
           <span className="cwe">{f.cwe}</span>
