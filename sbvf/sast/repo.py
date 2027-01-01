@@ -288,9 +288,12 @@ def _parse_ls_remote(text: str):
     Each line is either the symref for HEAD — ``ref: refs/heads/<name>\\tHEAD`` —
     which names the default branch, or ``<sha>\\trefs/heads/<name>`` for a branch.
     Only ``refs/heads/`` refs are kept (tags, pull refs and any peeled ``^{}`` line
-    are ignored), names are validated with :data:`_BRANCH_RE`, and the default
-    branch is placed first (matching the old all-branches clone's ordering). A pure
-    function so it can be unit-tested without the network."""
+    are ignored); the default branch is placed first when it is among the heads.
+
+    Branch *names* are **not** filtered here — :func:`clone_repo` validates the one
+    name it is actually asked to clone (with :data:`_BRANCH_RE`). Dropping odd names
+    at this stage would make the membership check and the single-branch short-cut in
+    the caller silently wrong. A pure function, unit-testable without the network."""
     default = ""
     heads = []
     seen = set()
@@ -301,9 +304,7 @@ def _parse_ls_remote(text: str):
         if line.startswith("ref: "):
             ref, _tab, target = line[len("ref: "):].partition("\t")
             if target.strip() == "HEAD" and ref.startswith("refs/heads/"):
-                name = ref[len("refs/heads/"):]
-                if _BRANCH_RE.match(name):
-                    default = name
+                default = ref[len("refs/heads/"):]
             continue
         _sha, tab, ref = line.partition("\t")
         if not tab:
@@ -312,14 +313,13 @@ def _parse_ls_remote(text: str):
         if not ref.startswith("refs/heads/"):
             continue
         name = ref[len("refs/heads/"):]
-        if not name or name.endswith("^{}") or not _BRANCH_RE.match(name):
+        if not name or name.endswith("^{}"):
             continue
         if name not in seen:
             seen.add(name)
             heads.append(name)
-    if default:
-        if default in heads:
-            heads.remove(default)
+    if default and default in heads:        # move default to the front when present
+        heads.remove(default)
         heads.insert(0, default)
     return heads, default
 
@@ -349,9 +349,13 @@ def list_remote_branches(url: str, timeout: int = 60, abort=None):
     own_session = abort is not None and os.name != "nt"
     popen_kw = {"start_new_session": True} if own_session else {}
     try:
+        # Decode as UTF-8 (git's ref output is UTF-8), not the locale codec: we read
+        # every ref here, so a non-ASCII tag/branch name would otherwise raise a
+        # decode error under a legacy console (cp1252 on Windows) — cf. #134/#135.
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, **popen_kw)
+                                text=True, encoding="utf-8", errors="replace",
+                                **popen_kw)
     except FileNotFoundError:
         raise RuntimeError("git is not installed or not on PATH")
 
@@ -427,9 +431,12 @@ def clone_repo(url: str, timeout: int = 300, branch=None, abort=None) -> str:
     own_session = abort is not None and os.name != "nt"
     popen_kw = {"start_new_session": True} if own_session else {}
     try:
+        # Decode git's output as UTF-8 (not the locale codec) so a non-ASCII branch
+        # name or error message can't raise a decode error under a legacy console.
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, **popen_kw)
+                                text=True, encoding="utf-8", errors="replace",
+                                **popen_kw)
     except FileNotFoundError:
         remove_tree(dest)
         raise RuntimeError("git is not installed or not on PATH")
@@ -495,9 +502,9 @@ def is_git_repo(path: str) -> bool:
 def list_branches(repo_dir: str):
     """Return ``(branches, current)`` for a git repo at *repo_dir*.
 
-    Works for both a shallow clone made with ``all_branches=True`` (branches live
-    under ``refs/remotes/origin``) and a local working tree (branches under
-    ``refs/heads``): the two ref spaces are unioned, the ``origin/`` prefix and the
+    Works for both a clone (branches live under ``refs/remotes/origin``) and a local
+    working tree (branches under ``refs/heads``): the two ref spaces are unioned,
+    the ``origin/`` prefix and the
     symbolic ``HEAD`` dropped, and *current* is the checked-out branch. On any git
     failure returns ``([], "")`` so the caller can fall back to the default branch.
     """

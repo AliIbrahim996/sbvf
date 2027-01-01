@@ -751,10 +751,11 @@ class TestSingleBranchClone(unittest.TestCase):
                                                      "branch_select": True}))
                 token = json.loads(body)["scan_id"]
                 sk = self._open_stream(s.port, f"/api/scans/{token}/events")
-                buf = self._drain_until(sk, b"", [b"event: branch_prompt"], 10)
+                # Drain through the whole branch_prompt data line (ends with the
+                # "current" field) so the JSON — token included — is fully buffered.
+                buf = self._drain_until(sk, b"", [b'"current":'], 10)
                 self.assertIn(b"event: branch_prompt", buf, "no branch_prompt streamed")
                 self.assertEqual(calls["branches"], [], "cloned before the user picked")
-                buf = self._drain_until(sk, buf, [b'"token"'], 5)
                 m = re.search(rb'data: (\{[^\n]*"token"[^\n]*\})', buf)
                 self.assertIsNotNone(m, "no branch_prompt payload")
                 ptoken = json.loads(m.group(1).decode())["token"]
@@ -764,9 +765,11 @@ class TestSingleBranchClone(unittest.TestCase):
                                   headers={"Content-Type": "application/json"},
                                   body=json.dumps({"token": ptoken, "branch": "feature"}))
                 self.assertEqual(st, 200)
-                self._drain_until(sk, buf, [b"event: scan_done",
-                                            b"event: scan_error"], 15)
+                buf = self._drain_until(sk, buf, [b"event: scan_done",
+                                                  b"event: scan_error"], 15)
                 sk.close()
+        self.assertIn(b"event: scan_done", buf, "scan did not finish cleanly")
+        self.assertNotIn(b"event: scan_error", buf)
         self.assertEqual(calls["branches"], ["feature"],
                          "did not clone exactly the chosen branch")
         self.assertFalse(calls["cloned_before_pick"], "clone started before the pick")
@@ -848,6 +851,69 @@ class TestSingleBranchClone(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 repo.list_remote_branches("https://github.com/o/r", abort=abort)
         self.assertLess(time.time() - t0, 5.0, "aborted ls-remote did not return promptly")
+
+    def test_slot_freed_when_client_disconnects_during_ls_remote(self):
+        # Server-level: a client that disconnects while branches are being listed
+        # (a silent network phase, before any clone) frees the slot and never clones.
+        from unittest import mock
+        cloned = []
+
+        def blocking_list(url, timeout=60, abort=None):
+            # Stand in for a slow ls-remote that honours the abort event.
+            while abort is None or not abort.is_set():
+                time.sleep(0.05)
+            raise RuntimeError(f"listing branches of {url} was cancelled")
+
+        with mock.patch.object(server, "list_remote_branches", blocking_list), \
+             mock.patch.object(server, "clone_repo",
+                               lambda *a, **k: cloned.append(1) or "x"):
+            with _Server() as s:
+                _, body = s.request("POST", "/api/scans",
+                                    headers={"Content-Type": "application/json"},
+                                    body=json.dumps({"path": "https://github.com/o/r",
+                                                     "branch_select": True}))
+                token = json.loads(body)["scan_id"]
+                sk = self._open_stream(s.port, f"/api/scans/{token}/events")
+                buf = self._drain_until(sk, b"", [b"Listing branches"], 10)
+                self.assertIn(b"Listing branches", buf, "ls-remote step never streamed")
+                sk.close()                               # disconnect during ls-remote
+                end = time.time() + 6
+                while server._active.get("scan", 0) != 0 and time.time() < end:
+                    time.sleep(0.05)
+                self.assertEqual(server._active.get("scan", 0), 0,
+                                 "slot not freed after a disconnect during ls-remote")
+        self.assertEqual(cloned, [], "cloned despite a disconnect during ls-remote")
+
+    def test_kill_tree_group_kills_only_with_own_session(self):
+        # The #138 POSIX fix: _kill_tree must group-kill only when the child has its
+        # own session; otherwise (the CLI path) it shares the scanner's group and a
+        # killpg would take the scanner down, so it must kill just the child.
+        from unittest import mock
+
+        class _Proc:
+            pid = 4321
+            def __init__(self): self.killed = False
+            def kill(self): self.killed = True
+
+        for own in (True, False):
+            killpg_calls, getpgid_calls = [], []
+            p = _Proc()
+            # os.getpgid / os.killpg don't exist on Windows, so create them for the
+            # patch (the real else-branch only ever runs on POSIX).
+            with mock.patch.object(repo.os, "name", "posix"), \
+                 mock.patch.object(repo.os, "getpgid",
+                                   lambda pid: getpgid_calls.append(pid) or pid,
+                                   create=True), \
+                 mock.patch.object(repo.os, "killpg",
+                                   lambda pg, sig: killpg_calls.append((pg, sig)),
+                                   create=True):
+                repo._kill_tree(p, own_session=own)
+            if own:
+                self.assertEqual(killpg_calls, [(4321, 9)], "own session must killpg")
+                self.assertFalse(p.killed)
+            else:
+                self.assertEqual(killpg_calls, [], "shared group must NOT killpg")
+                self.assertTrue(p.killed, "shared group must kill just the child")
 
 
 class TestCredentialScrubbing(unittest.TestCase):

@@ -206,7 +206,11 @@ export default function ScanPage() {
     if (!branchPrompt || !branch) return;
     setChosenBranch(branch);
     setAwaitingBranch(false);               // lock: no further editing
-    setStatus("Scanning…");
+    // For a remote repo the clone of the chosen branch starts now (the `detect`
+    // step will switch this to "Scanning…"); a local working tree just exports it.
+    const t = path.trim();
+    const remote = t.includes("://") || /^git@/i.test(t) || /^(www\.)?(github|gitlab|bitbucket)\./i.test(t);
+    setStatus(remote ? "Cloning branch…" : "Scanning…");
     pushStep({ kind: "clone", text: `Branch selected: ${branch}` });
     try {
       const res = await fetch("/api/scan/branch", {

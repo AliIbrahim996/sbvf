@@ -1646,11 +1646,24 @@ class TestRepoURLs(unittest.TestCase):
 
     def test_parse_ls_remote_default_not_in_heads(self):
         from sbvf.sast.repo import _parse_ls_remote
-        # Symref names a branch whose head line wasn't advertised: still listed first.
+        # Symref names a branch whose head line wasn't advertised: it is NOT injected
+        # into the list (only reordered when actually present), but still reported.
         out = "ref: refs/heads/trunk\tHEAD\nx\trefs/heads/side\n"
         branches, default = _parse_ls_remote(out)
         self.assertEqual(default, "trunk")
-        self.assertEqual(branches, ["trunk", "side"])
+        self.assertEqual(branches, ["side"])
+
+    def test_parse_ls_remote_keeps_odd_and_nonascii_names(self):
+        from sbvf.sast.repo import _parse_ls_remote
+        # Names are NOT filtered here (clone_repo validates the one it clones); a
+        # non-ASCII branch name and an odd one are both offered. A non-ASCII *tag*
+        # is still dropped for not being a head.
+        out = ("1\trefs/heads/fix#12\n"
+               "2\trefs/heads/fonctionnalit\u00e9\n"
+               "3\trefs/tags/v\u00e9\n")
+        branches, default = _parse_ls_remote(out)
+        self.assertEqual(default, "")
+        self.assertEqual(branches, ["fix#12", "fonctionnalit\u00e9"])
 
     def test_clone_repo_branch_argv(self):
         from unittest import mock
