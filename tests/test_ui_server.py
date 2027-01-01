@@ -9,6 +9,8 @@ Runnable with pytest or `python -m tests.test_ui_server`.
 import http.client
 import os
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -504,6 +506,190 @@ class TestCloneSizeLimit(unittest.TestCase):
             self.assertFalse(repo._tree_size_over(d, 0))
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+class TestScanCancel(unittest.TestCase):
+    """A scan whose dashboard client goes away (tab close, Cancel, navigation) must
+    stop and free its execution slot within a few seconds — in a silent phase too —
+    instead of running to completion for a browser that is no longer listening."""
+
+    def _wait_slot_zero(self, kind, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end and server._active[kind] != 0:
+            time.sleep(0.02)
+        self.assertEqual(server._active[kind], 0,
+                         f"{kind} slot not freed within {timeout}s of disconnect")
+
+    def _raw_stream_until(self, port, path, needle, timeout=10):
+        """Open a raw socket, send a bare SSE GET, read until *needle* is seen, and
+        return the still-open socket for the caller to close (simulating a client
+        that disconnects mid-stream). Returns None if *needle* never arrives."""
+        sk = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        sk.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                   f"Accept: text/event-stream\r\n\r\n".encode())
+        sk.settimeout(timeout)
+        buf = b""
+        end = time.time() + timeout
+        while needle not in buf and time.time() < end:
+            try:
+                chunk = sk.recv(256)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            buf += chunk
+        if needle not in buf:
+            sk.close()
+            return None
+        return sk
+
+    def test_client_gone_watcher_sets_event_on_close(self):
+        # The watcher primitive: when the peer closes the socket, it flips the event.
+        a, b = socket.socketpair()
+        gone, stop = threading.Event(), threading.Event()
+        stub = type("H", (), {"connection": a})()
+        t = threading.Thread(target=server.UIHandler._watch_client_gone,
+                             args=(stub, gone, stop), daemon=True)
+        t.start()
+        try:
+            self.assertFalse(gone.is_set())
+            b.close()                                    # peer disconnects
+            self.assertTrue(self._flag_within(gone, 3.0), "watcher missed the close")
+        finally:
+            stop.set()
+            a.close()
+
+    def test_watch_clone_aborts_process_when_event_set(self):
+        # With the abort event set, the clone watcher kills git and flags 'aborted'.
+        class _FakeProc:
+            def __init__(self): self.killed = False
+            def poll(self): return None
+            def kill(self): self.killed = True
+        proc, flag = _FakeProc(), {"over": False, "aborted": False}
+        stop, abort = threading.Event(), threading.Event()
+        abort.set()
+        repo._watch_clone(proc, ".", 0, flag, stop, abort)
+        self.assertTrue(flag["aborted"])
+        self.assertTrue(proc.killed)
+
+    def test_clone_repo_aborts_and_cleans_up(self):
+        # Real clone_repo with a pre-set abort: the watcher kills the (stubbed)
+        # git within ~0.5s, clone_repo raises, and the temp dir is removed — so a
+        # disconnected dashboard clone cannot hang or leak a directory. _kill_tree
+        # is patched to proc.kill() so the test never signals a real process tree.
+        from unittest import mock
+
+        class _BlockingPopen:
+            def __init__(self, *a, **k):
+                self.pid = -1
+                self.returncode = None
+                self._killed = threading.Event()
+                # clone_repo passes the destination as the last argv element.
+                self.dest = a[0][-1] if a and isinstance(a[0], (list, tuple)) else None
+            def poll(self):
+                return -9 if self._killed.is_set() else None
+            def communicate(self, timeout=None):
+                if not self._killed.wait(timeout if timeout else 9999):
+                    raise subprocess.TimeoutExpired("git", timeout)
+                self.returncode = -9
+                return ("", "")
+            def kill(self):
+                self._killed.set()
+
+        holder = {}
+        def make(*a, **k):
+            holder["proc"] = _BlockingPopen(*a, **k)
+            return holder["proc"]
+
+        abort = threading.Event()
+        abort.set()
+        t0 = time.time()
+        with mock.patch.object(repo.subprocess, "Popen", side_effect=make), \
+             mock.patch.object(repo, "_kill_tree", lambda p: p.kill()):
+            with self.assertRaises(RuntimeError):
+                repo.clone_repo("https://github.com/o/r", abort=abort)
+        self.assertLess(time.time() - t0, 5.0, "aborted clone did not return promptly")
+        self.assertIsNotNone(holder.get("proc"))
+        self.assertFalse(os.path.exists(holder["proc"].dest), "temp clone dir leaked")
+
+    def test_slot_freed_when_client_disconnects_midstream(self):
+        # End to end: start a scan that keeps emitting for far longer than the
+        # assertion window, read its first event, then drop the socket. The slot
+        # must free promptly — not after the (long) scan would have finished. A fast
+        # bundled sample would end within the window and make this vacuous, so stand
+        # in a slow emitter for scan_path.
+        import types
+        from unittest import mock
+
+        def slow_scan_path(target, on_step=None):
+            end = time.time() + 20
+            while time.time() < end:
+                if on_step:
+                    on_step(types.SimpleNamespace(kind="file", text="scanning…", data={}))
+                time.sleep(0.05)
+            return {"findings": [], "counts": {}, "files_scanned": 0, "root": target}
+
+        with mock.patch.object(server, "scan_path", slow_scan_path):
+            with _Server() as s:
+                _, body = s.request("POST", "/api/scans",
+                                    headers={"Content-Type": "application/json"},
+                                    body=json.dumps({"sample": "php_native"}))
+                token = json.loads(body)["scan_id"]
+                self.assertEqual(server._active["scan"], 1)
+                sk = self._raw_stream_until(s.port, f"/api/scans/{token}/events",
+                                            b"event: scan_step")
+                self.assertIsNotNone(sk, "no scan_step streamed")
+                sk.close()                               # client disconnects mid-stream
+                self._wait_slot_zero("scan")
+
+    def test_slot_freed_when_client_disconnects_at_branch_prompt(self):
+        # The hardest case: a silent phase. A multi-branch local repo makes the scan
+        # emit branch_prompt and then block waiting for a choice. A disconnect there
+        # must still free the slot (the watcher wakes the branch wait).
+        repo_dir = self._two_branch_repo()
+        if repo_dir is None:
+            self.skipTest("git not available")
+        try:
+            with _Server() as s:
+                _, body = s.request("POST", "/api/scans",
+                                    headers={"Content-Type": "application/json"},
+                                    body=json.dumps({"path": repo_dir,
+                                                     "branch_select": True}))
+                token = json.loads(body)["scan_id"]
+                sk = self._raw_stream_until(s.port, f"/api/scans/{token}/events",
+                                            b"event: branch_prompt")
+                self.assertIsNotNone(sk, "no branch_prompt streamed")
+                sk.close()                               # disconnect while it waits
+                self._wait_slot_zero("scan")
+        finally:
+            shutil.rmtree(repo_dir, ignore_errors=True)
+
+    @staticmethod
+    def _flag_within(event, timeout):
+        return event.wait(timeout)
+
+    @staticmethod
+    def _two_branch_repo():
+        d = tempfile.mkdtemp(prefix="sbvf_branchtest_")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        def git(*args):
+            return subprocess.run(["git", "-C", d, *args], env=env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if subprocess.run(["git", "init", d], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode != 0:
+                shutil.rmtree(d, ignore_errors=True)
+                return None
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                fh.write("import os\nos.system(input())\n")     # a finding to scan
+            git("add", "-A")
+            git("commit", "-m", "init")
+            git("branch", "feature")
+            return d
+        except (OSError, FileNotFoundError):
+            shutil.rmtree(d, ignore_errors=True)
+            return None
 
 
 class TestCredentialScrubbing(unittest.TestCase):

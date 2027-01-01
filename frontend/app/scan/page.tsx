@@ -38,6 +38,9 @@ export default function ScanPage() {
   const [status, setStatus] = useState("Idle — choose a project and press Scan");
   const [phase, setPhase] = useState<Phase>("idle");
   const [scanning, setScanning] = useState(false);
+  // True only once the EventSource is open — gates the Cancel button, so a click
+  // during the brief start POST can't leave a stream running with no way to cancel.
+  const [streaming, setStreaming] = useState(false);
   const [stack, setStack] = useState("—");
   const [files, setFiles] = useState(0);
   const [branchPrompt, setBranchPrompt] = useState<{ token: string; branches: string[]; current: string } | null>(null);
@@ -82,6 +85,7 @@ export default function ScanPage() {
     setStatus(remote ? "Cloning repository…" : "Scanning…");
     setPhase("live");
     setScanning(true);
+    setStreaming(false);
 
     // Start the scan with a same-origin POST, then stream it over SSE. Routing the
     // start through POST (JSON body) is what stops a cross-site GET (an <img> tag,
@@ -113,11 +117,13 @@ export default function ScanPage() {
       setStatus("Error");
       setPhase("err");
       setScanning(false);
+      setStreaming(false);
       return;
     }
 
     const es = new EventSource(eventsUrl);
     esRef.current = es;
+    setStreaming(true);   // stream is live — the Cancel button can now appear
 
     es.addEventListener("branch_prompt", (e) => {
       const d = parse<{ token: string; branches: string[]; current: string }>(e);
@@ -158,6 +164,7 @@ export default function ScanPage() {
         setPhase("err");
       }
       setScanning(false);
+      setStreaming(false);
       es.close();
     });
     es.addEventListener("scan_error", (e) => {
@@ -166,14 +173,32 @@ export default function ScanPage() {
       setStatus("Error");
       setPhase("err");
       setScanning(false);
+      setStreaming(false);
       es.close();
     });
     es.onerror = () => {
       setStatus((s) => (s === "Completed" ? s : "Stream ended"));
       setPhase((p) => (p === "done" ? p : "err"));
       setScanning(false);
+      setStreaming(false);
       es.close();
     };
+  }
+
+  // Cancel a running scan: closing the EventSource disconnects the proxy, which
+  // aborts the upstream request so the backend stops the scan and frees its slot
+  // (no separate cancel endpoint needed). Also clear any open branch prompt so the
+  // dropdown does not stay live against a token the backend has dropped.
+  function cancel() {
+    esRef.current?.close();
+    esRef.current = null;
+    setBranchPrompt(null);
+    setAwaitingBranch(false);
+    setChosenBranch("");
+    setScanning(false);
+    setStreaming(false);
+    setStatus("Cancelled");
+    setPhase("idle");
   }
 
   // The moment a branch is chosen, resume the paused scan and lock the dropdown.
@@ -290,6 +315,14 @@ export default function ScanPage() {
           </svg>
           {scanning ? "Scanning…" : "Scan code"}
         </button>
+        {streaming && (
+          <button className="btn btn-ghost" onClick={cancel} title="Stop this scan and free its slot">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M6 6h12v12H6z" />
+            </svg>
+            Cancel
+          </button>
+        )}
       </div>
 
       <div className="kpis">

@@ -40,6 +40,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     upstream = await fetch(target, {
       headers: passCookie(req, { accept: "text/event-stream" }),
       cache: "no-store",
+      // Tie the upstream connection to the client's: when the browser disconnects
+      // (tab close, navigate, EventSource.close()), Next aborts req.signal, which
+      // aborts this fetch and closes the socket to the backend. Without it an
+      // abandoned SSE scan keeps streaming to a gone client and holds its slot.
+      signal: req.signal,
     });
   } catch {
     return new Response(
@@ -102,6 +107,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
         accept: "text/event-stream",
       }),
       body,
+      // As in GET: a client disconnect aborts the upstream stream so an abandoned
+      // agents/run SSE does not keep running for a gone browser.
+      signal: req.signal,
     });
   } catch {
     return new Response(

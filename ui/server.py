@@ -13,6 +13,8 @@ import functools
 import json
 import os
 import re
+import select
+import socket
 import sys
 import threading
 import time
@@ -146,6 +148,19 @@ def allowed_host_names() -> set:
 
 class BadRequest(Exception):
     """A query/body parameter failed validation -> HTTP 400."""
+
+
+class ClientGone(BaseException):
+    """The SSE client disconnected mid-scan. Raised so a scan stops promptly —
+    during a silent phase too (clone, branch prompt) — and its execution slot is
+    freed, instead of running to completion for a browser that has gone away.
+
+    Deliberately a ``BaseException``, not an ``Exception``: it is raised from the
+    ``on_step`` callback deep inside the analyzers / OSV / slopsquat / confirm code,
+    which wrap their work in broad ``except Exception`` handlers (and cannot import
+    this UI-layer type to re-raise it). Subclassing ``BaseException`` lets it pass
+    straight through those handlers to ``_scan_stream`` without being swallowed,
+    the way ``KeyboardInterrupt`` does."""
 
 
 def _int_param(qs, name, default, lo, hi):
@@ -517,6 +532,38 @@ class UIHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload.encode("utf-8"))
         self.wfile.flush()
 
+    def _watch_client_gone(self, gone: "threading.Event", stop: "threading.Event"):
+        """Background poll that sets *gone* as soon as the SSE client's socket
+        closes, so a scan notices a disconnect within ~0.5s even in a silent phase
+        (a clone or the branch prompt) — not only on its next write. ``MSG_PEEK``
+        reads without consuming bytes and touches only the read side of the socket,
+        so it needs no lock with the writer. *stop* ends the watcher when the stream
+        finishes normally."""
+        conn = self.connection
+        while not stop.is_set():
+            try:
+                readable, _, _ = select.select([conn], [], [], 0.5)
+            except (OSError, ValueError):       # socket already closed/invalid
+                gone.set()
+                return
+            if stop.is_set():
+                return
+            if not readable:
+                continue
+            try:
+                peek = conn.recv(1, socket.MSG_PEEK)
+            except (BlockingIOError, InterruptedError):
+                continue
+            except OSError:
+                gone.set()
+                return
+            if peek == b"":                     # EOF -> peer closed
+                gone.set()
+                return
+            # Unexpected client->server data on an SSE GET: MSG_PEEK leaves it in the
+            # buffer, so select would stay readable and spin. Pace with a short wait.
+            stop.wait(0.5)
+
     def _json(self, obj, code=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -809,7 +856,17 @@ class UIHandler(BaseHTTPRequestHandler):
 
         self._start_sse()
 
+        # Notice a disconnected client within ~0.5s — in a silent phase too — so the
+        # scan stops and its slot frees instead of running on for a gone browser.
+        gone = threading.Event()
+        stop_watch = threading.Event()
+        watcher = threading.Thread(target=self._watch_client_gone,
+                                   args=(gone, stop_watch), daemon=True)
+        watcher.start()
+
         def on_step(step):
+            if gone.is_set():
+                raise ClientGone()
             self._sse("scan_step", {"kind": step.kind, "text": step.text,
                                     "data": step.data})
 
@@ -837,13 +894,16 @@ class UIHandler(BaseHTTPRequestHandler):
                           f"{', all branches' if all_branches else ''}) ...",
                           "data": {"repo": url}})
                 try:
-                    clone_dir = clone_repo(url, all_branches=all_branches)
+                    clone_dir = clone_repo(url, all_branches=all_branches, abort=gone)
                 except RuntimeError as exc:
+                    if gone.is_set():           # the clone was cancelled, not broken
+                        raise ClientGone()
                     self._sse("scan_error", {"message": str(exc)})
                     return
                 self._sse("scan_step", {"kind": "clone", "text":
                           "Clone complete (the clone is deleted afterwards)", "data": {}})
-                res = self._resolve_branch(clone_dir, want_select, want_branch, local=False)
+                res = self._resolve_branch(clone_dir, want_select, want_branch,
+                                           local=False, gone=gone)
                 if res is None:                  # aborted; error already streamed
                     return
                 branch_label, target, _ = res
@@ -858,7 +918,8 @@ class UIHandler(BaseHTTPRequestHandler):
                 # A local git working tree can offer its branches too; the user's
                 # checkout is never switched (other branches are exported read-only).
                 if (want_select or want_branch) and is_git_repo(target):
-                    res = self._resolve_branch(target, want_select, want_branch, local=True)
+                    res = self._resolve_branch(target, want_select, want_branch,
+                                               local=True, gone=gone)
                     if res is None:
                         return
                     branch_label, target, export_dir = res
@@ -895,6 +956,8 @@ class UIHandler(BaseHTTPRequestHandler):
                     osv_findings, osv_report = scan_lockfiles(
                         target, maven_resolve=want_maven_resolve,
                         maven_transitive=want_maven_transitive, on_step=on_step)
+                except ClientGone:
+                    raise                      # a disconnect must stop the scan
                 except Exception as exc:
                     osv_findings, osv_report = [], {"error": str(exc)}
                 result["osv"] = osv_report
@@ -937,6 +1000,8 @@ class UIHandler(BaseHTTPRequestHandler):
                           "Packagist (network) ...", "data": {}})
                 try:
                     slop_findings, slop_report = scan_declared(target, on_step=on_step)
+                except ClientGone:
+                    raise                      # a disconnect must stop the scan
                 except Exception as exc:
                     slop_findings, slop_report = [], {"error": str(exc)}
                 result["slopsquat"] = slop_report
@@ -969,10 +1034,18 @@ class UIHandler(BaseHTTPRequestHandler):
                 except (ValueError, TargetUnreachable) as exc:
                     self._sse("scan_step", {"kind": "confirm", "text":
                               f"Live confirmation skipped: {exc}", "data": {}})
+                except ClientGone:
+                    raise                      # a disconnect must stop the scan
                 except Exception as exc:   # never lose the static result over confirm
                     self._sse("scan_step", {"kind": "confirm", "text":
                               f"Live confirmation failed (static results kept): {exc}",
                               "data": {}})
+
+            # A client that left during a quiet network lookup (OSV / slopsquat)
+            # emits no step there, so catch it before we persist and send: a
+            # cancelled scan must not land in History or bill a scan_done.
+            if gone.is_set():
+                raise ClientGone()
 
             # AI-risk profile lens (pure reporting over the final findings) so the
             # dashboard shows the same tiers as `scan_code --ai-profile`. Computed
@@ -998,20 +1071,24 @@ class UIHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._sse("scan_done", result)
-        except (BrokenPipeError, ConnectionResetError):
+        except ClientGone:
+            pass                    # client disconnected; stop quietly, slot frees
+        except ConnectionError:     # BrokenPipe/Reset/Aborted: the write found it gone
             pass
         except Exception as exc:  # surface analyzer errors to the dashboard
             try:
                 self._sse("scan_error", {"message": str(exc)})
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 pass
         finally:
+            stop_watch.set()
+            watcher.join(timeout=1)
             if clone_dir:
                 remove_tree(clone_dir)
             if export_dir:
                 remove_tree(export_dir)
 
-    def _resolve_branch(self, repo_dir, want_select, want_branch, local):
+    def _resolve_branch(self, repo_dir, want_select, want_branch, local, gone=None):
         """Decide which branch of the git repo at *repo_dir* to scan.
 
         Returns ``(branch_label, scan_target, cleanup_dir)`` or ``None`` after
@@ -1066,10 +1143,20 @@ class UIHandler(BaseHTTPRequestHandler):
             _PENDING_BRANCH[token] = {"queue": q, "branches": set(branches)}
         self._sse("branch_prompt", {"token": token, "branches": branches,
                                     "current": current})
+        # Poll in short slices (rather than one long blocking get) so a client that
+        # disconnects while the prompt is open is noticed within ~0.5s and the slot
+        # is freed, instead of holding it until the selection timeout.
+        deadline = time.monotonic() + BRANCH_SELECT_TIMEOUT
+        chosen = None
         try:
-            chosen = q.get(timeout=BRANCH_SELECT_TIMEOUT)
-        except Empty:
-            chosen = None
+            while time.monotonic() < deadline:
+                if gone is not None and gone.is_set():
+                    raise ClientGone()
+                try:
+                    chosen = q.get(timeout=0.5)
+                    break
+                except Empty:
+                    continue
         finally:
             with _PENDING_LOCK:
                 _PENDING_BRANCH.pop(token, None)

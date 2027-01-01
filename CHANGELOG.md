@@ -34,6 +34,19 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ### Fixed
 
+- **An abandoned dashboard scan now frees its slot within ~5s (and a Cancel
+  button).** Scanning through the Next.js proxy (`:3000`), closing the tab left
+  the scan running to completion and holding one of the limited concurrency slots —
+  it worked only when the browser hit the API directly (`:8080`). The proxy route
+  (`frontend/app/api/[...path]/route.ts`) now passes `signal: req.signal` on the
+  upstream GET/POST, so a client disconnect aborts the upstream request and closes
+  the backend socket. The backend (`ui/server.py`) adds a per-scan watcher that
+  peeks the client socket and stops the scan within ~0.5s of a disconnect **even in
+  a silent phase** — a clone (killed via a new optional `abort` event on
+  `clone_repo`) or the branch-selection prompt — instead of only noticing on its
+  next write; its slot frees in the stream's `finally`. The scan page gains a
+  **Cancel** button (shown while a scan runs) that closes the stream and clears any
+  open branch prompt. The CLI clone path is unchanged (`abort` defaults to `None`).
 - **MCP server reads the scan subprocess as UTF-8.** The companion to the
   `scan_code` fix below: the MCP server captures the child scan's stdout with
   `subprocess.run(text=True)`, which on a default Windows console decoded the
