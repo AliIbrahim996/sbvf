@@ -150,10 +150,17 @@ class BadRequest(Exception):
     """A query/body parameter failed validation -> HTTP 400."""
 
 
-class ClientGone(Exception):
+class ClientGone(BaseException):
     """The SSE client disconnected mid-scan. Raised so a scan stops promptly —
     during a silent phase too (clone, branch prompt) — and its execution slot is
-    freed, instead of running to completion for a browser that has gone away."""
+    freed, instead of running to completion for a browser that has gone away.
+
+    Deliberately a ``BaseException``, not an ``Exception``: it is raised from the
+    ``on_step`` callback deep inside the analyzers / OSV / slopsquat / confirm code,
+    which wrap their work in broad ``except Exception`` handlers (and cannot import
+    this UI-layer type to re-raise it). Subclassing ``BaseException`` lets it pass
+    straight through those handlers to ``_scan_stream`` without being swallowed,
+    the way ``KeyboardInterrupt`` does."""
 
 
 def _int_param(qs, name, default, lo, hi):
@@ -544,14 +551,18 @@ class UIHandler(BaseHTTPRequestHandler):
             if not readable:
                 continue
             try:
-                if conn.recv(1, socket.MSG_PEEK) == b"":   # EOF -> peer closed
-                    gone.set()
-                    return
+                peek = conn.recv(1, socket.MSG_PEEK)
             except (BlockingIOError, InterruptedError):
                 continue
             except OSError:
                 gone.set()
                 return
+            if peek == b"":                     # EOF -> peer closed
+                gone.set()
+                return
+            # Unexpected client->server data on an SSE GET: MSG_PEEK leaves it in the
+            # buffer, so select would stay readable and spin. Pace with a short wait.
+            stop.wait(0.5)
 
     def _json(self, obj, code=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1029,6 +1040,12 @@ class UIHandler(BaseHTTPRequestHandler):
                     self._sse("scan_step", {"kind": "confirm", "text":
                               f"Live confirmation failed (static results kept): {exc}",
                               "data": {}})
+
+            # A client that left during a quiet network lookup (OSV / slopsquat)
+            # emits no step there, so catch it before we persist and send: a
+            # cancelled scan must not land in History or bill a scan_done.
+            if gone.is_set():
+                raise ClientGone()
 
             # AI-risk profile lens (pure reporting over the final findings) so the
             # dashboard shows the same tiers as `scan_code --ai-profile`. Computed

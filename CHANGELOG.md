@@ -35,7 +35,7 @@ How releases are cut is described in [Releasing](README.md#releasing).
 ### Fixed
 
 - **An abandoned dashboard scan now frees its slot within ~5s (and a Cancel
-  button).** Scanning through the Next.js dev proxy (`:3000`), closing the tab left
+  button).** Scanning through the Next.js proxy (`:3000`), closing the tab left
   the scan running to completion and holding one of the limited concurrency slots —
   it worked only when the browser hit the API directly (`:8080`). The proxy route
   (`frontend/app/api/[...path]/route.ts`) now passes `signal: req.signal` on the

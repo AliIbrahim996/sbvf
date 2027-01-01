@@ -572,20 +572,75 @@ class TestScanCancel(unittest.TestCase):
         self.assertTrue(flag["aborted"])
         self.assertTrue(proc.killed)
 
+    def test_clone_repo_aborts_and_cleans_up(self):
+        # Real clone_repo with a pre-set abort: the watcher kills the (stubbed)
+        # git within ~0.5s, clone_repo raises, and the temp dir is removed — so a
+        # disconnected dashboard clone cannot hang or leak a directory. _kill_tree
+        # is patched to proc.kill() so the test never signals a real process tree.
+        from unittest import mock
+
+        class _BlockingPopen:
+            def __init__(self, *a, **k):
+                self.pid = -1
+                self.returncode = None
+                self._killed = threading.Event()
+                # clone_repo passes the destination as the last argv element.
+                self.dest = a[0][-1] if a and isinstance(a[0], (list, tuple)) else None
+            def poll(self):
+                return -9 if self._killed.is_set() else None
+            def communicate(self, timeout=None):
+                if not self._killed.wait(timeout if timeout else 9999):
+                    raise subprocess.TimeoutExpired("git", timeout)
+                self.returncode = -9
+                return ("", "")
+            def kill(self):
+                self._killed.set()
+
+        holder = {}
+        def make(*a, **k):
+            holder["proc"] = _BlockingPopen(*a, **k)
+            return holder["proc"]
+
+        abort = threading.Event()
+        abort.set()
+        t0 = time.time()
+        with mock.patch.object(repo.subprocess, "Popen", side_effect=make), \
+             mock.patch.object(repo, "_kill_tree", lambda p: p.kill()):
+            with self.assertRaises(RuntimeError):
+                repo.clone_repo("https://github.com/o/r", abort=abort)
+        self.assertLess(time.time() - t0, 5.0, "aborted clone did not return promptly")
+        self.assertIsNotNone(holder.get("proc"))
+        self.assertFalse(os.path.exists(holder["proc"].dest), "temp clone dir leaked")
+
     def test_slot_freed_when_client_disconnects_midstream(self):
-        # End to end: start a scan, read its first streamed event, then drop the
-        # socket. The slot must free without waiting for the scan to finish.
-        with _Server() as s:
-            _, body = s.request("POST", "/api/scans",
-                                headers={"Content-Type": "application/json"},
-                                body=json.dumps({"sample": "php_native"}))
-            token = json.loads(body)["scan_id"]
-            self.assertEqual(server._active["scan"], 1)
-            sk = self._raw_stream_until(s.port, f"/api/scans/{token}/events",
-                                        b"event: scan_step")
-            self.assertIsNotNone(sk, "no scan_step streamed")
-            sk.close()                                   # client disconnects mid-stream
-            self._wait_slot_zero("scan")
+        # End to end: start a scan that keeps emitting for far longer than the
+        # assertion window, read its first event, then drop the socket. The slot
+        # must free promptly — not after the (long) scan would have finished. A fast
+        # bundled sample would end within the window and make this vacuous, so stand
+        # in a slow emitter for scan_path.
+        import types
+        from unittest import mock
+
+        def slow_scan_path(target, on_step=None):
+            end = time.time() + 20
+            while time.time() < end:
+                if on_step:
+                    on_step(types.SimpleNamespace(kind="file", text="scanning…", data={}))
+                time.sleep(0.05)
+            return {"findings": [], "counts": {}, "files_scanned": 0, "root": target}
+
+        with mock.patch.object(server, "scan_path", slow_scan_path):
+            with _Server() as s:
+                _, body = s.request("POST", "/api/scans",
+                                    headers={"Content-Type": "application/json"},
+                                    body=json.dumps({"sample": "php_native"}))
+                token = json.loads(body)["scan_id"]
+                self.assertEqual(server._active["scan"], 1)
+                sk = self._raw_stream_until(s.port, f"/api/scans/{token}/events",
+                                            b"event: scan_step")
+                self.assertIsNotNone(sk, "no scan_step streamed")
+                sk.close()                               # client disconnects mid-stream
+                self._wait_slot_zero("scan")
 
     def test_slot_freed_when_client_disconnects_at_branch_prompt(self):
         # The hardest case: a silent phase. A multi-branch local repo makes the scan

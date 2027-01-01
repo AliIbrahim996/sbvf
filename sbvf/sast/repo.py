@@ -200,29 +200,45 @@ def _tree_size_over(path: str, cap_bytes: int) -> bool:
     return False
 
 
+def _kill_tree(proc) -> None:
+    """Kill *proc* and its descendants. ``git clone`` spawns helper processes
+    (git-remote-https, askpass, …) that can inherit the stdout/stderr pipes, so
+    killing only the direct child can leave ``communicate()`` blocked on a pipe the
+    grandchildren still hold. On Windows use ``taskkill /T`` for the whole tree; on
+    POSIX the group is killed (the clone starts its own session — see clone_repo)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), 9)   # SIGKILL the process group
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def _watch_clone(proc, path: str, cap_bytes: int, flag: dict,
                  stop: "threading.Event", abort=None) -> None:
-    """Kill *proc* when its clone dir *path* grows past *cap_bytes* (sets
-    ``flag['over']``) or when *abort* — an optional ``threading.Event`` signalling
-    that the client has gone away — is set (sets ``flag['aborted']``). With
-    *cap_bytes* 0 the size check is skipped; with *abort* None only the size cap
-    applies (the CLI path)."""
+    """Kill *proc* (and its children) when its clone dir *path* grows past
+    *cap_bytes* (sets ``flag['over']``) or when *abort* — an optional
+    ``threading.Event`` signalling that the client has gone away — is set (sets
+    ``flag['aborted']``). With *cap_bytes* 0 the size check is skipped; with *abort*
+    None only the size cap applies (the CLI path)."""
     while not stop.wait(0.5):
         if proc.poll() is not None:
             return
         if abort is not None and abort.is_set():
             flag["aborted"] = True
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            _kill_tree(proc)
             return
         if cap_bytes and _tree_size_over(path, cap_bytes):
             flag["over"] = True
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            _kill_tree(proc)
             return
 
 
@@ -265,10 +281,16 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
            "--", clean, dest]
     # Run under Popen (not subprocess.run) so a background watcher can kill the
     # clone the moment it exceeds the size cap, instead of only bounding it by time.
+    # When an *abort* is in play, start the clone in its own process group/session
+    # on POSIX so the watcher can kill the whole tree (git's helpers included); the
+    # CLI path (abort None) keeps the default group so Ctrl+C still reaches git.
+    popen_kw = {}
+    if abort is not None and os.name != "nt":
+        popen_kw["start_new_session"] = True
     try:
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True)
+                                text=True, **popen_kw)
     except FileNotFoundError:
         remove_tree(dest)
         raise RuntimeError("git is not installed or not on PATH")
