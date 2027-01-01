@@ -10,7 +10,9 @@
 #      runners are air-gapped.
 #
 # Optional variables: SBVF_FAIL_ON (none|low|medium|high|critical, default none),
-# SBVF_BASELINE (path to a baseline file), SBVF_MAX_INLINE (default 25).
+# SBVF_BASELINE (path to a baseline file), SBVF_MAX_INLINE (default 25),
+# SBVF_MIN_CONFIDENCE (possible|likely|proven, default possible: comment inline only
+# at/above this confidence, moving the rest to the summary; 'likely' is the useful one).
 
 sbvf-review:
   stage: test
@@ -24,6 +26,7 @@ sbvf-review:
   script:
     - pip install --quiet "git+https://github.com/AliIbrahim996/sbvf.git@${SBVF_REF}"
     - |
-      args=(. --fail-on "$SBVF_FAIL_ON" --max-inline "${SBVF_MAX_INLINE:-25}")
+      args=(. --fail-on "$SBVF_FAIL_ON" --max-inline "${SBVF_MAX_INLINE:-25}"
+            --min-confidence "${SBVF_MIN_CONFIDENCE:-possible}")
       if [ -n "$SBVF_BASELINE" ]; then args+=(--baseline "$SBVF_BASELINE"); fi
       sbvf-review "${args[@]}"

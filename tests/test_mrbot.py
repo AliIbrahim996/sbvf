@@ -139,6 +139,81 @@ class TestMrBotCore(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# --min-confidence: route below-threshold findings to the summary, show confidence
+# ---------------------------------------------------------------------------
+class TestMinConfidence(unittest.TestCase):
+    def test_comment_shows_confidence_label(self):
+        # a taint flow (no rule) -> likely; a pattern rule -> possible
+        self.assertIn("likely confidence", mrbot.render_finding_comment(_finding()))
+        self.assertIn("possible confidence",
+                      mrbot.render_finding_comment(_finding(rule="php.eval")))
+
+    def test_below_threshold_routes_to_summary_not_inline(self):
+        taint = _finding(file="a.php", line=3, code="q1()")            # likely
+        rule = _finding(file="a.php", line=4, code="q2()", rule="php.x")  # possible
+        plan = mrbot.plan_comments([taint, rule], {"a.php": {3, 4}}, set(),
+                                   min_confidence="likely")
+        self.assertEqual([i["finding"]["code"] for i in plan["inline"]], ["q1()"])
+        self.assertEqual([f["code"] for f in plan["extra"]], ["q2()"])
+        self.assertEqual(plan["below_threshold"], 1)
+
+    def test_below_threshold_does_not_consume_an_inline_slot(self):
+        # a 'possible' critical listed first must NOT take the single slot at min=likely;
+        # the 'likely' low gets it even though its severity is lower.
+        crit = _finding(severity="critical", line=3, code="c()", rule="php.x")   # possible
+        low = _finding(severity="low", line=4, code="d()")                       # likely
+        plan = mrbot.plan_comments([crit, low], {"a.php": {3, 4}}, set(),
+                                   max_inline=1, min_confidence="likely")
+        self.assertEqual([i["finding"]["code"] for i in plan["inline"]], ["d()"])
+        self.assertEqual([f["code"] for f in plan["extra"]], ["c()"])
+
+    def test_below_threshold_already_commented_counts_as_already(self):
+        rule = _finding(rule="php.x")                                  # possible
+        fp = finding_fingerprint(rule)
+        plan = mrbot.plan_comments([rule], {"a.php": {3}}, {fp}, min_confidence="likely")
+        self.assertEqual((plan["inline"], plan["extra"], plan["already"]), ([], [], 1))
+        self.assertEqual(plan["below_threshold"], 0)                   # skipped before routing
+
+    def test_confirmed_finding_is_proven_and_passes_every_threshold(self):
+        confirmed = _finding(rule="php.x", dynamic={"confirmed": True})  # evidence wins -> proven
+        for mc in ("possible", "likely", "proven"):
+            plan = mrbot.plan_comments([confirmed], {"a.php": {3}}, set(), min_confidence=mc)
+            self.assertEqual(len(plan["inline"]), 1, mc)
+        self.assertIn("proven confidence", mrbot.render_finding_comment(confirmed))
+
+    def test_same_fingerprint_twins_post_the_qualifying_one(self):
+        # identical flow (same fingerprint) but different confidence: at min=likely the
+        # qualifying 'likely' twin is commented, the 'possible' twin counts as already.
+        likely = _finding(confidence="likely")
+        possible = _finding(confidence="possible")
+        self.assertEqual(finding_fingerprint(likely), finding_fingerprint(possible))
+        plan = mrbot.plan_comments([possible, likely], {"a.php": {3}}, set(),
+                                   min_confidence="likely")
+        self.assertEqual(len(plan["inline"]), 1)
+        self.assertEqual(plan["inline"][0]["finding"]["confidence"], "likely")
+        self.assertEqual(plan["already"], 1)
+
+    def test_summary_has_confidence_column_and_threshold_note(self):
+        rule = _finding(rule="php.x")                                  # possible -> below likely
+        plan = mrbot.plan_comments([rule], {"a.php": {3}}, set(), min_confidence="likely")
+        s = mrbot.render_summary([rule], plan["extra"], posted=0, already=0,
+                                 min_confidence="likely",
+                                 below_threshold=plan["below_threshold"])
+        self.assertIn("| Severity | Confidence | Location | Issue |", s)
+        self.assertIn("| possible ", s)
+        self.assertIn("below the `likely` confidence threshold", s)
+
+    def test_default_possible_keeps_routing_and_adds_no_note(self):
+        taint = _finding(line=3, code="q1()")
+        rule = _finding(line=99, code="q2()", rule="php.x")            # off a changed line
+        plan = mrbot.plan_comments([taint, rule], {"a.php": {3}}, set())  # default: possible
+        self.assertEqual(len(plan["inline"]), 1)                       # taint inline
+        self.assertEqual(plan["below_threshold"], 0)                   # nothing below 'possible'
+        s = mrbot.render_summary([taint, rule], plan["extra"], posted=1, already=0)
+        self.assertNotIn("confidence threshold", s)
+
+
+# ---------------------------------------------------------------------------
 # Fake GitHub + GitLab API
 # ---------------------------------------------------------------------------
 class _Fake(BaseHTTPRequestHandler):
@@ -378,6 +453,17 @@ class TestGitHubFlow(_Harness):
         self.assertEqual(self.run_gh("--fail-on", "high"), 1)
         self.assertEqual(self.run_gh("--fail-on", "critical"), 0)
 
+    def test_min_confidence_routes_to_summary_but_gate_still_fires(self):
+        # the SQLi is a traced flow (likely); at --min-confidence proven it is below
+        # threshold, so nothing is commented inline, it is listed in the summary, and
+        # --fail-on high still exits 1 because the gate sees every finding.
+        self.assertEqual(self.run_gh("--fail-on", "high", "--min-confidence", "proven"), 1)
+        self.assertEqual(self.st["gh_inline"], [])                       # no inline comment
+        self.assertEqual(self.st["reviews"], [])
+        body = self.st["gh_issue"][0]["body"]
+        self.assertIn("vuln.php:3", body)                                # listed in the summary
+        self.assertIn("below the `proven` confidence threshold", body)
+
     def test_readonly_token_warns_but_does_not_fail(self):
         self.st["forbid"] = True                                 # e.g. a fork pull request
         self.assertEqual(self.run_gh(), 0)
@@ -395,6 +481,30 @@ class TestGitHubFlow(_Harness):
         self.assertEqual(self.run_bot(env, "--platform", "github", "--dry-run"), 0)
         self.assertEqual(self.st["requests"], [])
         self.assertIn('"inline"', self.last_out)
+
+
+class TestGitHubMinConfidenceE2E(_Harness):
+    """A changed file adds both a traced SQLi (likely) and an md5() weak-hash
+    (a pattern rule -> possible). At --min-confidence likely the SQLi is commented
+    inline and the weak-hash is routed to the summary, through the real CLI."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.root, "crypto.php"), "w") as fh:
+            fh.write("<?php\n$h = md5($x);\n")           # weak_crypto, rule -> possible
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "crypto")
+        self.st["valid"] = {("vuln.php", 3), ("crypto.php", 2)}
+
+    def test_likely_comments_flow_inline_and_routes_rule_to_summary(self):
+        code = self.run_bot(self.gh_env, "--platform", "github", "--min-confidence", "likely")
+        self.assertEqual(code, 0)
+        inline_paths = [c["path"] for c in self.st["gh_inline"]]
+        self.assertEqual(inline_paths, ["vuln.php"])          # the SQLi (likely) only
+        body = self.st["gh_issue"][0]["body"]
+        self.assertIn("crypto.php:2", body)                   # the md5 (possible) listed
+        self.assertIn("| possible ", body)
+        self.assertIn("below the `likely` confidence threshold", body)
 
 
 class TestGitHubSubdir(_Harness):

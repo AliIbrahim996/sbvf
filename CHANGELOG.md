@@ -43,6 +43,19 @@ How releases are cut is described in [Releasing](README.md#releasing).
   Totals, severities, exit codes, `--fail-on`, fingerprints, baseline and SARIF are
   unchanged — nothing is hidden, third-party findings are only moved and labelled.
 
+- **MR/PR review bot: `--min-confidence` (and a confidence label on every comment).**
+  `sbvf-review --min-confidence likely` now comments inline only on findings at or
+  above that confidence and moves the lower-confidence ones into the summary table —
+  they are **not dropped**, and the `--fail-on` gate still considers every finding, so
+  a gate failure is never hidden by the filter (subject to the summary's 50-row cap).
+  This differs on purpose from `scan_code --min-confidence`, which hides
+  lower-confidence findings entirely. The bot runs no live confirmation, so `proven`
+  normally routes everything to the summary — `likely` is the useful setting. Each
+  inline comment and the summary table now show the finding's confidence (`proven` /
+  `likely` / `possible`), and the GitHub Action and GitLab template expose a matching
+  `min-confidence` input. Default `possible` applies no confidence filter: routing and
+  exit codes are unchanged, and only the label and summary column are new.
+
 ### Changed
 
 - **Dashboard server split into smaller modules (internal; no behaviour change).**

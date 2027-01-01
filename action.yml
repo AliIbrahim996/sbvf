@@ -17,6 +17,9 @@ inputs:
   max-inline:
     description: "Maximum inline comments per run; the rest are listed in the summary."
     default: "25"
+  min-confidence:
+    description: "Only comment inline on findings at or above this confidence: possible | likely | proven. Lower-confidence findings move to the summary (not dropped); the fail-on gate still sees them. The bot runs no live confirmation, so 'proven' normally routes everything to the summary — 'likely' is the useful setting."
+    default: "possible"
   github-token:
     description: "Token used to comment. Needs pull-requests: write."
     default: ${{ github.token }}
@@ -38,7 +41,9 @@ runs:
         SBVF_FAIL_ON: ${{ inputs.fail-on }}
         SBVF_BASELINE: ${{ inputs.baseline }}
         SBVF_MAX_INLINE: ${{ inputs.max-inline }}
+        SBVF_MIN_CONFIDENCE: ${{ inputs.min-confidence }}
       run: |
-        args=("$SBVF_PATH" --fail-on "$SBVF_FAIL_ON" --max-inline "$SBVF_MAX_INLINE")
+        args=("$SBVF_PATH" --fail-on "$SBVF_FAIL_ON" --max-inline "$SBVF_MAX_INLINE"
+              --min-confidence "$SBVF_MIN_CONFIDENCE")
         if [ -n "$SBVF_BASELINE" ]; then args+=(--baseline "$SBVF_BASELINE"); fi
         python -m sbvf.review_bot "${args[@]}"
