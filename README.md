@@ -1078,9 +1078,12 @@ line under **`## [Unreleased]`**, so the next release's notes accrue as work mer
 3. Open a `Release X.Y.Z` PR into `main` from a `release/X.Y.Z` branch and merge it.
 
 On merge, `.github/workflows/release-on-merge.yml` sees the new `__version__` has no
-tag yet and then, for that commit: builds and smoke-tests the sdist/wheel, **creates
+tag yet and then, for that commit: builds and smoke-tests the sdist/wheel, generates
+the [CycloneDX](https://cyclonedx.org/) SBOMs (`scripts/make_sbom.py`; the same script
+runs in CI on every PR, so a broken SBOM is caught before a tag exists), **creates
 the `X.Y.Z` tag and publishes the GitHub Release** (notes = that version's
-`CHANGELOG.md` section) with the attested artifacts attached, **publishes to PyPI
+`CHANGELOG.md` section) with the attested sdist/wheel **and the two SBOMs** attached,
+**publishes to PyPI
 via Trusted Publishing** (OIDC, no token) with [PEP 740](https://peps.python.org/pep-0740/)
 attestations, and finally **publishes `server.json` to the official MCP Registry**
 (`.github/workflows/publish-mcp.yml` — it waits for the new version to go live on PyPI,
@@ -1095,8 +1098,14 @@ via **Actions → Publish to MCP Registry → Run workflow**.
 
 **Manual fallback.** `.github/workflows/release.yml` writes the Release notes for a
 hand-pushed tag (`git tag X.Y.Z && git push origin X.Y.Z`) but does **not** publish to
-PyPI or the MCP Registry — upload by hand with `py -3.12 -m build && py -3.12 -m twine
-upload dist/*`, then dispatch `publish-mcp.yml` (or run `mcp-publisher publish`).
+PyPI or the MCP Registry, nor attach the sdist/wheel or SBOMs — upload by hand with
+`py -3.12 -m build && py -3.12 -m twine upload dist/*`, then dispatch `publish-mcp.yml`
+(or run `mcp-publisher publish`).
+
+**Verifying a release.** Since 1.23.0 each released wheel and sdist carries a GitHub
+build-provenance attestation (separate from the PyPI PEP 740 one); verify it with
+`gh attestation verify provenra-X.Y.Z-py3-none-any.whl --repo AliIbrahim996/sbvf`.
+See [`SECURITY.md`](SECURITY.md) for the disclosure policy and scope.
 
 Automated PyPI publishing requires a one-time Trusted Publisher setup on PyPI — see
 [`PUBLISHING.md`](PUBLISHING.md). The MCP Registry publish needs no setup (OIDC, and the

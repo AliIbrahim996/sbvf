@@ -89,6 +89,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Build sdist + wheel
         run: |
           set -euo pipefail
@@ -136,6 +142,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # After dist/ is captured: the SBOM step installs the [all] dependency tree
+      # and an npx tool tree into this job, so it must not run while dist/ is still
+      # being assembled. A failure here still blocks `release`, so nothing is tagged.
+      - name: Build the SBOMs
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Kept OUT of dist/: the publish job uploads all of dist/ to PyPI, and a
+          # stray .json there would fail that upload after the tag already exists.
+          python -m pip install cyclonedx-bom==7.2.0
+          python -m venv "$RUNNER_TEMP/sbomenv"
+          "$RUNNER_TEMP/sbomenv/bin/python" -m pip install --quiet --upgrade pip
+          "$RUNNER_TEMP/sbomenv/bin/python" -m pip install --quiet \
+            "dist/provenra-${VERSION}-py3-none-any.whl[all]"
+          python scripts/make_sbom.py --env "$RUNNER_TEMP/sbomenv" \
+            --frontend frontend --out sbom --version "$VERSION"
+          ls -l sbom
+
+      - name: Upload the SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: tag and publish the GitHub Release
     needs: [decide, build]
@@ -155,10 +188,18 @@ jobs:
           name: dist
           path: dist
 
+      - name: Download the SBOMs
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: sbom
+
       - name: Attest build provenance for the release assets
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: "dist/*"
+          subject-path: |
+            dist/*
+            sbom/*
 
       - name: Extract this version's CHANGELOG section
         env:
@@ -197,7 +238,9 @@ jobs:
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$VERSION" --notes-file RELEASE_NOTES.md \
             "dist/provenra-${VERSION}-py3-none-any.whl" \
-            "dist/provenra-${VERSION}.tar.gz"
+            "dist/provenra-${VERSION}.tar.gz" \
+            "sbom/provenra-${VERSION}.cdx.json" \
+            "sbom/provenra-dashboard-${VERSION}.cdx.json"
           echo "Published release $VERSION."
 
   publish:
