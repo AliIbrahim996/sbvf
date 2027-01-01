@@ -389,5 +389,64 @@ class TestRepositorySqlShape(unittest.TestCase):
         self.assertEqual(inserted - declared, set())
 
 
+class TestAuditHelper(unittest.TestCase):
+    """No database needed: pin the _audit(cur, ...) contract the in-transaction
+    callers depend on — a single six-column activity_log INSERT on the caller's
+    cursor, with scan_id left NULL when omitted, and no commit of its own."""
+
+    AUDIT_SQL = "INSERT INTO activity_log"
+
+    class _RecCursor:
+        """A cursor-only recorder — has no commit/rollback, so if _audit tried to
+        commit it would raise AttributeError."""
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=None):
+            self.calls.append((sql, params))
+
+    def test_audit_writes_one_six_column_row_null_scan_id_by_default(self):
+        import re
+        from unittest import mock
+        cur = self._RecCursor()
+        with mock.patch.object(store.repository, "_jsonb", side_effect=lambda v: v):
+            ret = store.repository._audit(cur, "x.done", entity_type="chat",
+                                          entity_id=42, actor="agent:qa",
+                                          details={"model": "m"})
+        self.assertIsNone(ret)
+        self.assertEqual(len(cur.calls), 1)                 # exactly one statement
+        sql, params = cur.calls[0]
+        self.assertIn(self.AUDIT_SQL, sql)
+        cols = [c.strip() for c in
+                re.search(r"activity_log\s*\((.*?)\)", sql, re.S).group(1).split(",")]
+        self.assertEqual(cols,
+                         ["scan_id", "entity_type", "entity_id", "action", "actor", "details"])
+        self.assertEqual(re.search(r"VALUES\s*\((.*?)\)", sql, re.S).group(1).count("%s"), 6)
+        row = dict(zip(cols, params))
+        self.assertIsNone(row["scan_id"])                   # omitted -> NULL
+        self.assertEqual((row["entity_type"], row["entity_id"], row["action"],
+                          row["actor"], row["details"]),
+                         ("chat", 42, "x.done", "agent:qa", {"model": "m"}))
+
+    def test_delete_scan_audits_with_null_scan_id(self):
+        import re
+        from unittest import mock
+        cur = _FakeCursor(lambda kind, sql: None)
+        cur.rowcount = 1                                    # a row was deleted
+        with mock.patch.object(store.repository.db, "get_pool",
+                               return_value=_FakePool(cur)), \
+                mock.patch.object(store.repository, "_jsonb", side_effect=lambda v: v):
+            ok = store.repository.delete_scan(77)
+        self.assertTrue(ok)
+        sql, params = next(c for c in cur.calls if self.AUDIT_SQL in c[0])
+        cols = [c.strip() for c in
+                re.search(r"activity_log\s*\((.*?)\)", sql, re.S).group(1).split(",")]
+        row = dict(zip(cols, params))
+        self.assertIsNone(row["scan_id"])                   # FK trap: scan row is gone
+        self.assertEqual(row["entity_id"], 77)              # id kept on the entity
+        self.assertEqual(row["action"], "scan.deleted")
+        self.assertEqual(row["details"], {"id": 77})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

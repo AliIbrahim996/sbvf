@@ -56,6 +56,23 @@ def _jsonb(value: Any):
     return Jsonb(value if value is not None else {})
 
 
+def _audit(cur, action: str, *, entity_type: str, entity_id: Optional[int],
+           actor: str, scan_id: Optional[int] = None,
+           details: Optional[Dict] = None) -> None:
+    """Append one ``activity_log`` row on the CALLER's cursor (no commit of its own).
+
+    The audit entry therefore shares the caller's transaction: it stays atomic with
+    the entity it records and can reference a row inserted earlier in the same
+    transaction (an ``entity_id`` just ``RETURNING``-ed, say). This is why the
+    in-transaction callers use it directly instead of :func:`log_activity`, which
+    opens its own connection and commits. ``scan_id`` is left NULL when omitted
+    (the column is nullable); pass it only when the row still exists."""
+    cur.execute(
+        """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+        (scan_id, entity_type, entity_id, action, actor, _jsonb(details or {})))
+
+
 # Finding.to_dict() keys -> findings columns (column name, dict key).
 _FINDING_COLS = [
     ("vuln", "vuln"), ("cwe", "cwe"), ("severity", "severity"), ("title", "title"),
@@ -106,13 +123,10 @@ def save_scan(conn, result: Dict, *, target: str = "", scan_type: str = "sample"
         if rows:
             cur.executemany(sql, rows)
 
-        cur.execute(
-            """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                       VALUES (%s,'scan',%s,%s,'system',%s)""",
-            (scan_id, scan_id, "scan.created" if status == "completed" else "scan.failed",
-             _jsonb({"findings": len(findings), "root": result.get("root", ""),
-                     "scan_type": scan_type, "error": error})),
-        )
+        _audit(cur, "scan.created" if status == "completed" else "scan.failed",
+               entity_type="scan", entity_id=scan_id, actor="system", scan_id=scan_id,
+               details={"findings": len(findings), "root": result.get("root", ""),
+                        "scan_type": scan_type, "error": error})
     conn.commit()
     return scan_id
 
@@ -211,11 +225,10 @@ def delete_scan(conn, scan_id: int, *, owner_id: Optional[int] = None,
             cur.execute("DELETE FROM scans WHERE id = %s", (scan_id,))
         deleted = cur.rowcount > 0
         if deleted:
-            # scan row is gone; log with scan_id NULL, id in details.
-            cur.execute(
-                """INSERT INTO activity_log (entity_type, entity_id, action, actor, details)
-                           VALUES ('scan',%s,'scan.deleted','ui',%s)""",
-                (scan_id, _jsonb({"id": scan_id})))
+            # scan row is gone; log with scan_id NULL (do NOT pass scan_id= here, or
+            # the FK to the just-deleted row would fail), keeping the id in details.
+            _audit(cur, "scan.deleted", entity_type="scan", entity_id=scan_id,
+                   actor="ui", details={"id": scan_id})
     conn.commit()
     return deleted
 
@@ -224,11 +237,11 @@ def delete_scan(conn, scan_id: int, *, owner_id: Optional[int] = None,
 def log_activity(conn, action: str, *, scan_id: Optional[int] = None, entity_type: str = "system",
                  entity_id: Optional[int] = None, actor: str = "system",
                  details: Optional[Dict] = None) -> bool:
-    """Append an audit row. Safe no-op when persistence is off."""
-    conn.execute(
-        """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                   VALUES (%s,%s,%s,%s,%s,%s)""",
-        (scan_id, entity_type, entity_id, action, actor, _jsonb(details or {})))
+    """Append an audit row in its own transaction. Safe no-op when persistence is
+    off. In-transaction callers use :func:`_audit` on their own cursor instead, so
+    the audit row commits atomically with the entity it records."""
+    _audit(conn, action, entity_type=entity_type, entity_id=entity_id, actor=actor,
+           scan_id=scan_id, details=details)
     conn.commit()
     return True
 
@@ -289,15 +302,11 @@ def save_agent_run(conn, scan_id: int, agent: str, provider: str, model: str, *,
              _jsonb(details or {})),
         )
         run_id = cur.fetchone()[0]
-        cur.execute(
-            """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                       VALUES (%s,'agent',%s,%s,%s,%s)""",
-            (scan_id, run_id,
-             "agent.run.finished" if status == "completed" else "agent.run.failed",
-             f"agent:{agent}",
-             _jsonb({"provider": provider, "model": model, "error": error,
-                     **(details or {})})),
-        )
+        _audit(cur, "agent.run.finished" if status == "completed" else "agent.run.failed",
+               entity_type="agent", entity_id=run_id, actor=f"agent:{agent}",
+               scan_id=scan_id,
+               details={"provider": provider, "model": model, "error": error,
+                        **(details or {})})
     conn.commit()
     return run_id
 
@@ -337,12 +346,10 @@ def save_assessment(scan_id: int, finding_idx: int, *, finding_id: Optional[int]
                      rationale, rem_summary, rem, _jsonb(agents)),
                 )
                 assessment_id = cur.fetchone()[0]
-                cur.execute(
-                    """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                       VALUES (%s,'finding',%s,'finding.assessed',%s,%s)""",
-                    (scan_id, finding_id, f"agent:{'+'.join(agents)}",
-                     _jsonb({"finding_idx": finding_idx, "agents": agents})),
-                )
+                _audit(cur, "finding.assessed", entity_type="finding",
+                       entity_id=finding_id, actor=f"agent:{'+'.join(agents)}",
+                       scan_id=scan_id,
+                       details={"finding_idx": finding_idx, "agents": agents})
             conn.commit()
         return assessment_id
     except Exception as exc:
@@ -479,12 +486,9 @@ def save_chat_message(conn, role: str, content: str, *, scan_id: Optional[int] =
         )
         msg_id = cur.fetchone()[0]
         if role == "assistant":
-            cur.execute(
-                """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                           VALUES (%s,'chat',%s,'qa.answered',%s,%s)""",
-                (scan_id, msg_id, f"agent:qa:{provider}" if provider else "agent:qa",
-                 _jsonb({"model": model})),
-            )
+            _audit(cur, "qa.answered", entity_type="chat", entity_id=msg_id,
+                   actor=f"agent:qa:{provider}" if provider else "agent:qa",
+                   scan_id=scan_id, details={"model": model})
     conn.commit()
     return msg_id
 
@@ -505,11 +509,9 @@ def save_chat_exchange(conn, question: str, answer: str, *, scan_id: Optional[in
                        VALUES (%s,'assistant',%s,%s,%s,%s) RETURNING id""",
             (scan_id, answer, provider, model, _jsonb({"sources": sources or []})))
         msg_id = cur.fetchone()[0]
-        cur.execute(
-            """INSERT INTO activity_log (scan_id, entity_type, entity_id, action, actor, details)
-                       VALUES (%s,'chat',%s,'qa.answered',%s,%s)""",
-            (scan_id, msg_id, f"agent:qa:{provider}" if provider else "agent:qa",
-             _jsonb({"model": model})))
+        _audit(cur, "qa.answered", entity_type="chat", entity_id=msg_id,
+               actor=f"agent:qa:{provider}" if provider else "agent:qa",
+               scan_id=scan_id, details={"model": model})
     conn.commit()
     return True
 
@@ -587,10 +589,8 @@ def create_user(username: str, password: str, *, role: Optional[str] = None) -> 
                     conn.rollback()
                     return None
                 user = _user_dict(cur.fetchone())
-                cur.execute(
-                    """INSERT INTO activity_log (entity_type, entity_id, action, actor, details)
-                       VALUES ('user',%s,'user.created',%s,%s)""",
-                    (user["id"], username, _jsonb({"role": role})))
+                _audit(cur, "user.created", entity_type="user", entity_id=user["id"],
+                       actor=username, details={"role": role})
             conn.commit()
         return user
     except Exception as exc:
