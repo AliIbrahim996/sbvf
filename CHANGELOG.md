@@ -57,6 +57,16 @@ How releases are cut is described in [Releasing](README.md#releasing).
   an AST comparison of all 58 definitions); this is a pure relocation to make the
   units smaller and is the first of several such splits.
 
+- **Dashboard route handlers split out (internal; no behaviour change).** Following
+  the split above, the endpoint handlers move out of `ui/server.py` into three
+  mixins: `ui/auth_routes.py` (`AuthMixin`: register / login / logout), `ui/scan_routes.py`
+  (`ScanRoutesMixin`: the stored-scan list / get / export / delete) and `ui/ai_routes.py`
+  (`AiRoutesMixin`: the activity log, AI-provider status, a scan's AI analysis, the
+  streaming agents run, Q&A and chat history). `ui/server.py` keeps routing, the
+  request/auth gate, the session/scope and JSON/SSE primitives, the scan/benchmark
+  job registration and `main` — down from 660 to ~420 lines. All definitions are
+  AST-identical to before the move; the route-to-handler table is unchanged.
+
 ### Fixed
 
 - **A strict digit-validation `if` guard no longer reads as a false positive.**
