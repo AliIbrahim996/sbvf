@@ -749,7 +749,13 @@ sbvf-review . --fail-on high                                 # in CI
 It defaults to **comment-only**; `--fail-on high` (or `medium` / `low` / `critical`)
 also fails the job while a new finding at or above that severity remains. Other flags:
 `--baseline FILE` (also suppress known findings), `--max-inline N` (default 25; the
-rest are listed in the summary), `--diff-by file`, `--require-post`.
+rest are listed in the summary), `--min-confidence likely` (comment inline only on
+findings at or above that confidence and move the rest to the summary — they are
+**not dropped**, and `--fail-on` still sees them, unlike `scan_code --min-confidence`
+which hides them; the bot runs no live confirmation, so `proven` normally routes
+everything to the summary — `likely` is the useful setting), `--diff-by file`,
+`--require-post`. Every inline comment and the summary row show the finding's
+confidence (`proven` / `likely` / `possible`).
 
 **GitHub** — use the composite action (needs `fetch-depth: 0` and `pull-requests: write`):
 

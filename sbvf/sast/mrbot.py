@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from typing import Dict, List, Optional, Set, Tuple
 
-from .model import SEVERITY_RANK
+from .model import CONFIDENCE_RANK, SEVERITY_RANK, confidence_of
 from .sarif import finding_fingerprint
 
 FP_MARK = "<!-- sbvf:fp={fp} -->"
@@ -61,7 +61,8 @@ def render_finding_comment(f: Dict) -> str:
     sev = str(f.get("severity", "")).upper() or "FINDING"
     title = f.get("title") or f.get("vuln", "finding")
     cwe = f.get("cwe", "")
-    out = [f"**{sev} — {title}**" + (f" ({cwe})" if cwe else ""), ""]
+    conf = confidence_of(f)
+    out = [f"**{sev} · {conf} confidence — {title}**" + (f" ({cwe})" if cwe else ""), ""]
     if f.get("source") and f.get("sink"):
         out.append(f"Untrusted input from `{_inline(f['source'])}` reaches `{_inline(f['sink'])}`.")
     elif f.get("message"):
@@ -89,12 +90,14 @@ def severity_counts(findings: List[Dict]) -> Dict[str, int]:
 
 
 def render_summary(findings: List[Dict], extra: List[Dict], posted: int, already: int,
-                   *, via: str = "") -> str:
+                   *, via: str = "", min_confidence: str = "possible",
+                   below_threshold: int = 0) -> str:
     """The single summary comment (edited in place on later runs).
 
     *findings* is every new finding in the change; *extra* is the subset that could
-    not be commented inline (not on a changed line, over the inline cap, or rejected
-    by the platform) and is therefore listed here.
+    not be commented inline (not on a changed line, over the inline cap, below
+    *min_confidence*, or rejected by the platform) and is therefore listed here.
+    *below_threshold* is how many of those were routed here purely by confidence.
     """
     c = severity_counts(findings)
     lines = [SUMMARY_MARK, "### SBVF security scan", ""]
@@ -112,13 +115,17 @@ def render_summary(findings: List[Dict], extra: List[Dict], posted: int, already
             notes.append(f"{len(extra)} listed below")
         if notes:
             lines.append("; ".join(notes) + ".")
+        if below_threshold:
+            lines.append(f"{below_threshold} below the `{min_confidence}` confidence "
+                         f"threshold — listed here, not commented inline.")
     if extra:
-        lines += ["", "| Severity | Location | Issue |", "|---|---|---|"]
+        lines += ["", "| Severity | Confidence | Location | Issue |", "|---|---|---|---|"]
         for f in extra[:MAX_SUMMARY_ROWS]:
-            lines.append(f"| {f.get('severity', '')} | `{_inline(f.get('file', ''))}:{f.get('line', '')}` "
+            lines.append(f"| {f.get('severity', '')} | {confidence_of(f)} "
+                         f"| `{_inline(f.get('file', ''))}:{f.get('line', '')}` "
                          f"| {_inline(f.get('title') or f.get('vuln', ''))} |")
         if len(extra) > MAX_SUMMARY_ROWS:
-            lines.append(f"| … | | {len(extra) - MAX_SUMMARY_ROWS} more not shown |")
+            lines.append(f"| … | | | {len(extra) - MAX_SUMMARY_ROWS} more not shown |")
     if via:
         lines += ["", f"<sub>{via}</sub>"]
     return "\n".join(lines)
@@ -129,7 +136,8 @@ def render_summary(findings: List[Dict], extra: List[Dict], posted: int, already
 # ---------------------------------------------------------------------------
 def plan_comments(findings: List[Dict], changed: Dict[str, Set[int]],
                   existing_fps: Set[str], max_inline: int = 25, prefix: str = "",
-                  vendored: Optional[Dict[str, str]] = None) -> Dict:
+                  vendored: Optional[Dict[str, str]] = None,
+                  min_confidence: str = "possible") -> Dict:
     """Split *findings* into inline comments to post and a summary-only remainder.
 
     A finding is skipped if its fingerprint is already in *existing_fps* (or was
@@ -142,15 +150,32 @@ def plan_comments(findings: List[Dict], changed: Dict[str, Set[int]],
     first-party findings claim the limited inline slots BEFORE any third-party
     (bundled-library) finding — a stable sort, so severity order is kept within
     each group and nothing is dropped, only moved to the summary.
+
+    *min_confidence* (one of :data:`sbvf.sast.model.CONFIDENCE_LEVELS`) routes any
+    finding below that confidence to the summary instead of an inline comment — it
+    never claims an inline slot and is never dropped. Unlike ``scan_code
+    --min-confidence`` (which hides lower-confidence findings entirely) the bot keeps
+    every finding. The bot runs only a static scan, so ``"proven"`` (which needs a
+    live confirmation) normally routes everything to the summary; ``"likely"`` is the
+    useful setting. The default ``"possible"`` applies no confidence filter: routing
+    is unchanged and only the comment's confidence label is new.
     """
     from .vendored import group_rank
     vendored = vendored or {}
-    # stable sort: proven -> first-party -> third-party, keeping severity order within each
-    findings = sorted(findings, key=lambda f: group_rank(f, vendored))
+    limit = CONFIDENCE_RANK[min_confidence]
+
+    def _below(f: Dict) -> bool:
+        return CONFIDENCE_RANK[confidence_of(f)] > limit
+
+    # stable sort: proven -> first-party -> third-party, keeping severity order within
+    # each; below-threshold findings sort last within a group, so if two findings share
+    # a fingerprint the qualifying one is seen (and commented) first.
+    findings = sorted(findings, key=lambda f: (group_rank(f, vendored), _below(f)))
     inline: List[Dict] = []
     extra: List[Dict] = []
     seen = set(existing_fps)
     already = 0
+    below_threshold = 0
     for f in findings:
         fp = finding_fingerprint(f)
         if fp in seen:
@@ -159,12 +184,16 @@ def plan_comments(findings: List[Dict], changed: Dict[str, Set[int]],
         seen.add(fp)
         rel = str(f.get("file", "")).replace("\\", "/")
         line = int(f.get("line", 0) or 0)
-        if line in changed.get(rel, set()) and len(inline) < max_inline:
+        if _below(f):
+            below_threshold += 1
+            extra.append(f)
+        elif line in changed.get(rel, set()) and len(inline) < max_inline:
             inline.append({"finding": f, "path": prefix + rel, "line": line,
                            "body": render_finding_comment(f)})
         else:
             extra.append(f)
-    return {"inline": inline, "extra": extra, "already": already}
+    return {"inline": inline, "extra": extra, "already": already,
+            "below_threshold": below_threshold}
 
 
 def exit_code(findings: List[Dict], fail_on: str) -> int:

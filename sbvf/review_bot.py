@@ -35,6 +35,7 @@ from typing import Callable, Dict, Optional, Tuple
 from .sast import scan_path
 from .sast.baseline import apply_baseline, load_baseline
 from .sast.diffscan import changed_lines, filter_result, git_diff
+from .sast.model import CONFIDENCE_LEVELS
 from .sast.mrbot import (ApiError, FAIL_ON_CHOICES, exit_code, plan_comments,
                          render_summary, repo_prefix)
 from .sast.mrbot_platforms import GitHubAdapter, GitLabAdapter
@@ -129,6 +130,13 @@ def main(argv=None) -> int:
                     "(default none = comment only)")
     ap.add_argument("--max-inline", type=int, default=25,
                     help="max inline comments per run; the rest go in the summary (default 25)")
+    ap.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="possible",
+                    help="only comment inline on findings at/above this confidence: "
+                    "'likely' (traced source->sink flow) or 'possible' (pattern/heuristic). "
+                    "Lower-confidence findings move to the summary, not dropped, and the "
+                    "--fail-on gate still sees them. The bot runs no live confirmation, so "
+                    "'proven' normally routes everything to the summary -- 'likely' is the "
+                    "useful setting. Default 'possible' applies no filter")
     ap.add_argument("--pr", type=int, help="pull/merge request number (overrides the CI env)")
     ap.add_argument("--api-url", help="API base URL (overrides the CI env; self-hosted)")
     ap.add_argument("--dry-run", action="store_true",
@@ -172,18 +180,27 @@ def main(argv=None) -> int:
     result = filter_result(result, changed, by=args.diff_by)
     findings = result["findings"]
     gate = exit_code(findings, args.fail_on)
-    print(f"[*] {len(findings)} new finding(s) in {len(changed)} changed file(s) vs {base[:12]}")
+    conf_note = (f"; inline confidence >= {args.min_confidence}"
+                 if args.min_confidence != "possible" else "")
+    print(f"[*] {len(findings)} new finding(s) in {len(changed)} changed file(s) "
+          f"vs {base[:12]}{conf_note}")
 
     posted, rejected, post_error = 0, [], None
     try:
         adapter = None if args.dry_run else make()
         existing = adapter.existing_fingerprints() if adapter else set()
         plan = plan_comments(findings, changed, existing, args.max_inline,
-                              repo_prefix(root), vendored=result.get("vendored_files"))
+                              repo_prefix(root), vendored=result.get("vendored_files"),
+                              min_confidence=args.min_confidence)
         if adapter:
             posted, rejected = adapter.post_inline(plan["inline"])
-        extra = plan["extra"] + [i["finding"] for i in rejected]
-        summary = render_summary(findings, extra, posted, plan["already"], via=VIA)
+        # Rejected anchors met the confidence threshold, so list them before the
+        # below-threshold rows, which can be numerous and would otherwise push a
+        # rejected finding past the summary's row cap.
+        extra = [i["finding"] for i in rejected] + plan["extra"]
+        summary = render_summary(findings, extra, posted, plan["already"], via=VIA,
+                                 min_confidence=args.min_confidence,
+                                 below_threshold=plan["below_threshold"])
         if adapter:
             adapter.upsert_summary(summary, create=bool(findings))
     except ConfigError as exc:
@@ -191,8 +208,9 @@ def main(argv=None) -> int:
         return 2
     except ApiError as exc:
         post_error = exc
-        plan = {"inline": [], "extra": findings, "already": 0}
-        summary = render_summary(findings, findings, 0, 0, via=VIA)
+        plan = {"inline": [], "extra": findings, "already": 0, "below_threshold": 0}
+        summary = render_summary(findings, findings, 0, 0, via=VIA,
+                                 min_confidence=args.min_confidence)
 
     if args.dry_run:
         print(json.dumps({"inline": [{"path": i["path"], "line": i["line"], "body": i["body"]}
