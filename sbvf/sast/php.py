@@ -565,13 +565,26 @@ class PhpAnalyzer:
 
     @staticmethod
     def _split_args(s: str):
-        """Split a call's argument list on top-level commas (quote/paren aware)."""
+        """Split a call's argument list on top-level commas (quote/paren aware).
+
+        Backslash escapes inside a quoted string are honoured (both characters
+        kept, the pair skipped) so an escaped quote — ``"a\\", b"`` — does not end
+        the string early and let the comma inside it split the argument. This
+        matches the escape handling in ``_top_level_index``/``_blank_strings``;
+        without taint or an escape the split is unchanged."""
         args, depth, buf, quote = [], 0, [], None
-        for ch in s:
+        i, n = 0, len(s)
+        while i < n:
+            ch = s[i]
             if quote:
                 buf.append(ch)
+                if ch == "\\" and i + 1 < n:   # escaped char: keep both, skip the pair
+                    buf.append(s[i + 1])
+                    i += 2
+                    continue
                 if ch == quote:
                     quote = None
+                i += 1
                 continue
             if ch in "'\"":
                 quote = ch
@@ -582,8 +595,10 @@ class PhpAnalyzer:
             elif ch == "," and depth == 0:
                 args.append("".join(buf).strip())
                 buf = []
+                i += 1
                 continue
             buf.append(ch)
+            i += 1
         if "".join(buf).strip():
             args.append("".join(buf).strip())
         return args

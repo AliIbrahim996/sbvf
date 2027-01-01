@@ -9,6 +9,19 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Fixed
+
+- **PHP (default lexer): a sink argument containing an escaped quote no longer hides
+  the finding.** The lexer-path argument splitter (`_split_args`) toggled quote state
+  without honouring backslash escapes, so an escaped quote inside a string — e.g.
+  `mysqli_query($c, "SELECT \"a, b\" FROM t WHERE id=" . $_GET['id'])` — ended the
+  string early and let the comma inside it split the call, after which the wrong
+  (untainted) argument was inspected and the SQL injection was missed. `_split_args`
+  now skips escaped character pairs, matching `_top_level_index`/`_blank_strings`. The
+  tree-sitter path was already correct (it had a test; the lexer path did not). No
+  change to any real-app result (DVWA 86, Yii 97 findings unchanged); regression test
+  added for both parsers.
+
 ### Changed
 
 - **Third-party benchmark snapshot refreshed (docs only; SBVF 1.24.0).** Re-ran both
