@@ -32,6 +32,7 @@ jobs:
           - test_framework
           - test_sast
           - test_store
+          - test_store_fallback
           - test_agents
           - test_ui_server
           - test_auth
