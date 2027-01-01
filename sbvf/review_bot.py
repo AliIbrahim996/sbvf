@@ -178,7 +178,8 @@ def main(argv=None) -> int:
     try:
         adapter = None if args.dry_run else make()
         existing = adapter.existing_fingerprints() if adapter else set()
-        plan = plan_comments(findings, changed, existing, args.max_inline, repo_prefix(root))
+        plan = plan_comments(findings, changed, existing, args.max_inline,
+                              repo_prefix(root), vendored=result.get("vendored_files"))
         if adapter:
             posted, rejected = adapter.post_inline(plan["inline"])
         extra = plan["extra"] + [i["finding"] for i in rejected]

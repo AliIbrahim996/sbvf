@@ -78,6 +78,20 @@ class TestMrBotCore(unittest.TestCase):
         plan = mrbot.plan_comments(fs, {"a.php": {1, 2, 3, 4}}, set(), max_inline=2)
         self.assertEqual((len(plan["inline"]), len(plan["extra"])), (2, 2))
 
+    def test_plan_gives_inline_slots_to_first_party_before_third_party(self):
+        # Two third-party library findings come first in the list, then two
+        # first-party ones. With only 2 inline slots, the first-party findings
+        # must claim them — the library findings overflow to the summary.
+        lib = [_finding(file="vendor/lib/x.php", line=i, code=f"l{i}()") for i in (1, 2)]
+        own = [_finding(file="app/ctrl.php", line=i, code=f"o{i}()") for i in (3, 4)]
+        changed = {"vendor/lib/x.php": {1, 2}, "app/ctrl.php": {3, 4}}
+        vendored = {"vendor/lib/x.php": "third-party library: vendor/lib"}
+        plan = mrbot.plan_comments(lib + own, changed, set(), max_inline=2,
+                                   vendored=vendored)
+        inline_files = {c["finding"]["file"] for c in plan["inline"]}
+        self.assertEqual(inline_files, {"app/ctrl.php"})         # first-party won the slots
+        self.assertEqual({f["file"] for f in plan["extra"]}, {"vendor/lib/x.php"})
+
     def test_exit_code_thresholds(self):
         high, low = [_finding(severity="high")], [_finding(severity="low")]
         self.assertEqual([mrbot.exit_code(high, x) for x in ("none", "low", "medium", "high", "critical")],

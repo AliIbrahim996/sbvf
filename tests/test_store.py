@@ -104,6 +104,23 @@ class TestStoreRoundTrip(unittest.TestCase):
         self.assertNotIn("osv", by_vuln["sqli"])     # stripped when empty
         store.repository.delete_scan(scan_id)
 
+    def test_vendored_map_round_trip(self):
+        """The scan's third-party (`vendored_files`) map survives save -> get;
+        it is absent when nothing was classified (content-derived, so it cannot
+        be recomputed from the DB once the scanned tree is gone)."""
+        result = _sample_result()
+        result["vendored_files"] = {"web/js/jquery.js": "third-party library (banner)"}
+        scan_id = store.repository.save_scan(result, scan_type="local")
+        self.assertIsInstance(scan_id, int)
+        scan = store.repository.get_scan(scan_id)
+        self.assertEqual(scan.get("vendored_files"),
+                         {"web/js/jquery.js": "third-party library (banner)"})
+        store.repository.delete_scan(scan_id)
+
+        plain_id = store.repository.save_scan(_sample_result(), scan_type="local")
+        self.assertNotIn("vendored_files", store.repository.get_scan(plain_id))  # absent when empty
+        store.repository.delete_scan(plain_id)
+
 
 @unittest.skipUnless(_HAS_DB and _HAS_PSYCOPG,
                      "needs DATABASE_URL + psycopg (persistence layer)")
@@ -286,6 +303,7 @@ class TestRepositorySqlShape(unittest.TestCase):
     def test_scans_insert_columns_placeholders_and_params_agree(self):
         res = _sample_result()
         res["osv"] = {"queried": 2, "advisories": 1, "truncated": False}
+        res["vendored_files"] = {"web/js/jquery.js": "third-party library (banner)"}
         script = lambda kind, sql: (9,) if kind == "one" else None
         _, cur, re = self._run(lambda: store.repository.save_scan(res), script)
         sql, params = next((c for c in cur.calls if "INSERT INTO scans" in c[0]))
@@ -296,6 +314,27 @@ class TestRepositorySqlShape(unittest.TestCase):
         self.assertEqual(len(params), placeholders)
         self.assertIn("osv", cols)                        # scan-level OSV report persisted
         self.assertEqual(params[cols.index("osv")], res["osv"])
+        self.assertIn("vendored", cols)                   # third-party map persisted
+        self.assertEqual(params[cols.index("vendored")], res["vendored_files"])
+
+    def test_schema_declares_every_inserted_scans_column(self):
+        import re
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "sbvf", "store", "schema.sql")
+        with open(path, encoding="utf-8") as fh:
+            ddl = fh.read()
+        body = re.search(r"CREATE TABLE IF NOT EXISTS scans \((.*?)\n\);", ddl, re.S).group(1)
+        declared = {ln.split()[0] for ln in body.splitlines()
+                    if ln.strip() and not ln.strip().startswith("--")}
+        declared |= set(re.findall(r"ALTER TABLE scans ADD COLUMN IF NOT EXISTS (\w+)", ddl))
+        res = _sample_result()
+        res["vendored_files"] = {"x": "y"}
+        script = lambda kind, sql: (1,) if kind == "one" else None
+        _, cur, re2 = self._run(lambda: store.repository.save_scan(res), script)
+        sql, _ = next((c for c in cur.calls if "INSERT INTO scans" in c[0]))
+        inserted = {c.strip() for c in
+                    re2.search(r"INSERT INTO scans\s*\((.*?)\)", sql, re2.S).group(1).split(",")}
+        self.assertEqual(inserted - declared, set())
 
     def test_unconfirmed_finding_stores_an_empty_object(self):
         script = lambda kind, sql: (7,) if kind == "one" else None
@@ -314,9 +353,11 @@ class TestRepositorySqlShape(unittest.TestCase):
         def script(kind, sql):
             if "FROM scans" in sql:
                 # columns: id, created_at, display_root, scan_type, frameworks,
-                # files_scanned, counts, status, duration_ms, error, owner_id, osv
+                # files_scanned, counts, status, duration_ms, error, owner_id, osv,
+                # vendored
                 return (1, datetime.datetime(2026, 12, 10), "root", "sample", {}, 1, {},
-                        "completed", 5, None, None, {})
+                        "completed", 5, None, None, {},
+                        {"lib/x.js": "third-party library (banner)"})
             if "FROM findings" in sql:
                 cols = [c.strip() for c in re.search(r"SELECT\s+(.*?)\s+FROM findings",
                                                      sql, re.S).group(1).split(",")]
@@ -332,6 +373,8 @@ class TestRepositorySqlShape(unittest.TestCase):
         self.assertEqual(first["confidence"], "proven")       # survives a reload now
         self.assertNotIn("dynamic", second)                     # API shape unchanged
         self.assertEqual(second["confidence"], "likely")
+        self.assertEqual(scan["vendored_files"],                 # third-party map rehydrated
+                         {"lib/x.js": "third-party library (banner)"})
 
     def test_schema_declares_every_inserted_findings_column(self):
         import re

@@ -128,7 +128,8 @@ def render_summary(findings: List[Dict], extra: List[Dict], posted: int, already
 # Planning and gating
 # ---------------------------------------------------------------------------
 def plan_comments(findings: List[Dict], changed: Dict[str, Set[int]],
-                  existing_fps: Set[str], max_inline: int = 25, prefix: str = "") -> Dict:
+                  existing_fps: Set[str], max_inline: int = 25, prefix: str = "",
+                  vendored: Optional[Dict[str, str]] = None) -> Dict:
     """Split *findings* into inline comments to post and a summary-only remainder.
 
     A finding is skipped if its fingerprint is already in *existing_fps* (or was
@@ -136,7 +137,16 @@ def plan_comments(findings: List[Dict], changed: Dict[str, Set[int]],
     changed lines and the cap isn't reached, and is otherwise listed in the summary.
     *prefix* is the scanned directory's path inside the repository (``''`` at the
     repo root) so the inline ``path`` is repo-relative, as the platforms require.
+
+    *vendored* (the scan's ``vendored_files`` map) reorders the scan so proven and
+    first-party findings claim the limited inline slots BEFORE any third-party
+    (bundled-library) finding — a stable sort, so severity order is kept within
+    each group and nothing is dropped, only moved to the summary.
     """
+    from .vendored import group_rank
+    vendored = vendored or {}
+    # stable sort: proven -> first-party -> third-party, keeping severity order within each
+    findings = sorted(findings, key=lambda f: group_rank(f, vendored))
     inline: List[Dict] = []
     extra: List[Dict] = []
     seen = set(existing_fps)

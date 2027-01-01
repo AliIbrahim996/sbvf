@@ -201,9 +201,23 @@ def _summarise(report: dict, title: str) -> str:
                  "does that.")
     lines.append("")
 
+    # Order proven first, then first-party, then third-party (bundled libraries),
+    # BEFORE the TOP_FINDINGS cut — so library noise never pushes a first-party
+    # finding out of the capped list. Within a group, sort by severity/confidence.
+    from .sast.vendored import group_rank, severity_tally
+    vendored = report.get("vendored_files", {}) or {}
+
+    third = [f for f in findings if group_rank(f, vendored) == 2]
+    if third:
+        lines.append(f"_{len(third)} finding(s) ({severity_tally(third)}) are in bundled "
+                     f"third-party libraries (sorted last; some may fall past the list "
+                     f"below — fix by updating the library, not your code)._")
+        lines.append("")
+
     ordered = sorted(
         findings,
-        key=lambda f: (_SEV_ORDER.get(f.get("severity", "low"), 5),
+        key=lambda f: (group_rank(f, vendored),
+                       _SEV_ORDER.get(f.get("severity", "low"), 5),
                        _CONF_ORDER.get(f.get("confidence", "possible"), 5),
                        f.get("file", ""), f.get("line", 0)),
     )
@@ -220,7 +234,8 @@ def _summarise(report: dict, title: str) -> str:
     remaining = len(ordered) - TOP_FINDINGS
     if remaining > 0:
         lines.append("")
-        lines.append(f"…and {remaining} more (showing the {TOP_FINDINGS} most severe). "
+        lines.append(f"…and {remaining} more not shown ({TOP_FINDINGS} listed, "
+                     f"first-party before third-party, then by severity). "
                      f"Run `sbvf-scan` with `--json`/`--sarif` for the full report.")
     return "\n".join(lines)
 
