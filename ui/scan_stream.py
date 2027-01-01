@@ -73,6 +73,11 @@ class ScanStreamMixin:
         Any local folder is accepted while the dashboard is bound to localhost;
         if it is exposed on a network interface, local scans are confined to the
         project tree so it cannot be used to read arbitrary files.
+
+        This is the orchestrator: it parses *params*, resolves the target (clone /
+        local-branch export / bundled sample), runs the SAST scan, then the opt-in
+        stages (OSV, slopsquat, live confirm, AI-risk) and persistence. Each stage
+        is a helper below; the control flow and streamed events are unchanged.
         """
         sample = params.get("sample", "")
         custom = (params.get("path", "") or "").strip()
@@ -106,214 +111,30 @@ class ScanStreamMixin:
             self._sse("scan_step", {"kind": step.kind, "text": step.text,
                                     "data": step.data})
 
-        clone_dir = None          # a clone to delete afterwards
-        export_dir = None         # a local-branch export to delete afterwards
-        branch_label = ""
-        display_root = ""         # what to show as the report's root
+        cleanup = []              # temp dirs (clone / branch export) to delete, appended
+                                  # the moment they exist so a later disconnect still frees them
         try:
-            if custom and is_repo_url(custom):
-                try:
-                    url = normalize_repo_url(custom)
-                except RepoURLError as exc:
-                    hosts = ", ".join(allowed_hosts().values())
-                    self._sse("scan_error", {"message": f"{exc}. Accepted: a local "
-                                             f"folder or a {hosts} repository URL."})
-                    return
-                if uses_credentials(url):
-                    host = urllib.parse.urlparse(url).hostname or ""
-                    self._sse("scan_step", {"kind": "clone", "text":
-                              f"Using your machine's git credentials for {host}",
-                              "data": {}})
-                # Resolve the branch BEFORE cloning: `git ls-remote` lists branches
-                # without downloading them, so we then shallow-clone only the chosen
-                # branch instead of fetching the tip of every branch.
-                # chosen_branch -> what to clone (None = the remote's default branch);
-                # branch_label -> what to display (the branch name, default included).
-                chosen_branch = None
-                if want_select or want_branch:
-                    self._sse("scan_step", {"kind": "clone", "data": {"repo": url},
-                              "text": f"Listing branches of {url} ..."})
-                    try:
-                        branches, default = list_remote_branches(url, abort=gone)
-                    except RuntimeError as exc:
-                        if gone.is_set():
-                            raise ClientGone()
-                        self._sse("scan_error", {"message": str(exc)})
-                        return
-                    if want_branch:
-                        # A named branch must really be a branch; otherwise `--branch`
-                        # would also accept a tag, and a typo gets the misleading
-                        # "Is the repository public?" hint.
-                        if branches and want_branch not in branches:
-                            self._sse("scan_error", {"message":
-                                      f"branch '{want_branch}' not found in {url}"})
-                            return
-                        chosen_branch = want_branch
-                        branch_label = want_branch
-                    elif len(branches) <= 1:      # nothing to choose
-                        # Clone the remote's default (no --branch, so an oddly named
-                        # lone branch still works), but label it with its name.
-                        branch_label = branches[0] if branches else ""
-                    else:
-                        chosen = self._await_branch_choice(branches, default, gone)
-                        if chosen is None:        # timed out; error already streamed
-                            return
-                        chosen_branch = chosen
-                        branch_label = chosen
-                label = f", branch {chosen_branch}" if chosen_branch else ""
-                self._sse("scan_step", {"kind": "clone", "text":
-                          f"Cloning {url} (shallow, depth 1{label}) ...",
-                          "data": {"repo": url}})
-                try:
-                    clone_dir = clone_repo(url, branch=chosen_branch, abort=gone)
-                except (RepoURLError, RuntimeError) as exc:
-                    if gone.is_set():           # the clone was cancelled, not broken
-                        raise ClientGone()
-                    self._sse("scan_error", {"message": str(exc)})
-                    return
-                self._sse("scan_step", {"kind": "clone", "text":
-                          "Clone complete (the clone is deleted afterwards)", "data": {}})
-                if branch_label:
-                    self._sse("scan_step", {"kind": "clone",
-                              "data": {"branch": branch_label}, "text":
-                              f"On branch '{branch_label}' - starting static analysis"})
-                else:
-                    self._sse("scan_step", {"kind": "clone", "data": {},
-                              "text": "Starting static analysis ..."})
-                target = clone_dir
-                display_root = url
-            elif custom:
-                target = os.path.abspath(os.path.expanduser(custom))
-                error = self._local_target_error(target)
-                if error:
-                    self._sse("scan_error", {"message": error})
-                    return
-                display_root = custom
-                # A local git working tree can offer its branches too; the user's
-                # checkout is never switched (other branches are exported read-only).
-                if (want_select or want_branch) and is_git_repo(target):
-                    res = self._resolve_branch(target, want_select, want_branch,
-                                               gone=gone)
-                    if res is None:
-                        return
-                    branch_label, target, export_dir = res
-            else:
-                target = os.path.join(SAST_DIR, sample if sample in SAST_SAMPLES
-                                      else "php_native")
+            resolved = self._resolve_target(custom, sample, want_select,
+                                            want_branch, gone, cleanup)
+            if resolved is None:              # error already streamed
+                return
+            target, display_root, branch_label = resolved
 
             started = time.monotonic()
             result = scan_path(target, on_step=on_step)
             if branch_label:
                 result["root"] = f"{display_root} @ {branch_label}"
                 result["branch"] = branch_label
-            elif clone_dir:
-                result["root"] = url
+            elif is_repo_url(custom):         # a clone with no branch label
+                result["root"] = display_root
 
-            # Optional known-CVE dependency lookup (opt-in network, off by default).
-            # Mirrors scan_code's --osv: fold advisories into the finding set and
-            # re-derive counts so every surface treats them uniformly. A lookup
-            # failure is recorded in result["osv"]["error"] and never masquerades
-            # as "no advisories".
             if want_osv:
-                from sbvf.sast.osv import scan_lockfiles
-                from sbvf.sast.engine import counts_of_dicts
-                maven_note = (" with Maven transitive-tree walk" if want_maven_transitive
-                              else " with Maven version resolution" if want_maven_resolve
-                              else "")
-                self._sse("scan_step", {"kind": "osv", "text":
-                          f"Looking up pinned dependencies against OSV.dev (network)"
-                          f"{maven_note} ...", "data": {}})
-                # scan_lockfiles records network failures in report["error"], but a
-                # malformed lockfile could still raise; like the confirm block below,
-                # never lose the static result over the advisory lookup.
-                try:
-                    osv_findings, osv_report = scan_lockfiles(
-                        target, maven_resolve=want_maven_resolve,
-                        maven_transitive=want_maven_transitive, on_step=on_step)
-                except ClientGone:
-                    raise                      # a disconnect must stop the scan
-                except Exception as exc:
-                    osv_findings, osv_report = [], {"error": str(exc)}
-                result["osv"] = osv_report
-                if osv_report.get("error"):
-                    self._sse("scan_step", {"kind": "osv", "text":
-                              f"OSV lookup failed ({osv_report['error']}); "
-                              f"no advisory data in this scan.", "data": {}})
-                else:
-                    result["findings"].extend(osv_findings)
-                    result["counts"] = counts_of_dicts(result["findings"])
-                    # Surface what the Maven resolver added, when it ran.
-                    mvn = osv_report.get("maven") if want_maven_resolve else None
-                    if isinstance(mvn, dict):
-                        bits = []
-                        if mvn.get("resolved"):
-                            bits.append(f"{mvn['resolved']} direct version(s) resolved")
-                        if mvn.get("transitive"):
-                            bits.append(
-                                f"{mvn['transitive']} transitive "
-                                f"({mvn.get('pinned', 0)} pinned, "
-                                f"{mvn.get('mediated', 0)} mediated)")
-                        if bits:
-                            tail = (" (tree partly walked)" if mvn.get("truncated")
-                                    else "")
-                            self._sse("scan_step", {"kind": "osv", "text":
-                                      "Maven: " + "; ".join(bits) + tail + ".",
-                                      "data": {}})
-
-            # Optional dependency-hallucination check (opt-in network, off by
-            # default). Mirrors scan_code's --slopsquat: declared dependency names
-            # are checked against PyPI/npm/Packagist; nonexistent names (hallucinated_dependency)
-            # and typo-squat lookalikes (suspicious_dependency) are folded into the
-            # finding set and counts re-derived. These populate the AI-risk panel's
-            # AI-specific tier. A failure never loses the static result.
+                self._osv_stage(result, target, want_maven_resolve,
+                                want_maven_transitive, on_step)
             if want_slopsquat:
-                from sbvf.sast.slopsquat import scan_declared
-                from sbvf.sast.engine import counts_of_dicts
-                self._sse("scan_step", {"kind": "slopsquat", "text":
-                          "Checking declared dependency names against PyPI / npm / "
-                          "Packagist (network) ...", "data": {}})
-                try:
-                    slop_findings, slop_report = scan_declared(target, on_step=on_step)
-                except ClientGone:
-                    raise                      # a disconnect must stop the scan
-                except Exception as exc:
-                    slop_findings, slop_report = [], {"error": str(exc)}
-                result["slopsquat"] = slop_report
-                if slop_report.get("error"):
-                    self._sse("scan_step", {"kind": "slopsquat", "text":
-                              f"Dependency-hallucination check failed "
-                              f"({slop_report['error']}); no data in this scan.",
-                              "data": {}})
-                else:
-                    result["findings"].extend(slop_findings)
-                    result["counts"] = counts_of_dicts(result["findings"])
-
-            # Optional live confirmation: drive the search against a running
-            # instance of the app at a local base URL the user provides. This only
-            # sends requests to that URL (it never launches code), and Target
-            # refuses non-local hosts. Failure here must not lose the static result.
+                self._slopsquat_stage(result, target, on_step)
             if confirm:
-                self._sse("scan_step", {"kind": "confirm", "text":
-                          f"Confirming findings against {confirm} "
-                          f"(connecting to your running app) ...", "data": {}})
-                try:
-                    summary = confirm_findings(
-                        result["findings"], confirm,
-                        routes=extract_routes(target), on_step=on_step)
-                    self._sse("scan_step", {"kind": "confirm", "text":
-                              f"Live confirmation: {summary['confirmed']} of "
-                              f"{summary['attempted']} probe(s) reproduced, "
-                              f"confirming {summary['findings']} finding(s) against "
-                              f"the running app.", "data": summary})
-                except (ValueError, TargetUnreachable) as exc:
-                    self._sse("scan_step", {"kind": "confirm", "text":
-                              f"Live confirmation skipped: {exc}", "data": {}})
-                except ClientGone:
-                    raise                      # a disconnect must stop the scan
-                except Exception as exc:   # never lose the static result over confirm
-                    self._sse("scan_step", {"kind": "confirm", "text":
-                              f"Live confirmation failed (static results kept): {exc}",
-                              "data": {}})
+                self._confirm_stage(result, target, confirm, on_step)
 
             # A client that left during a quiet network lookup (OSV / slopsquat)
             # emits no step there, so catch it before we persist and send: a
@@ -321,29 +142,8 @@ class ScanStreamMixin:
             if gone.is_set():
                 raise ClientGone()
 
-            # AI-risk profile lens (pure reporting over the final findings) so the
-            # dashboard shows the same tiers as `scan_code --ai-profile`. Computed
-            # here, server-side, from the authoritative Python catalog — no finding
-            # is added or mutated, and a failure never breaks the scan.
-            try:
-                from sbvf.sast.ai_risk import ai_risk_profile
-                result["ai_risk"] = ai_risk_profile(result)
-            except Exception:
-                pass
-
-            # Persist the scan (best-effort; a DB failure must not break the stream).
-            try:
-                scan_type = ("repo" if (custom and is_repo_url(custom))
-                             else "local" if custom else "sample")
-                scan_id = store.repository.save_scan(
-                    result, target=(custom or sample),
-                    scan_type=scan_type,
-                    duration_ms=int((time.monotonic() - started) * 1000),
-                    owner_id=params.get("owner_id"))
-                if scan_id is not None:
-                    result["scan_id"] = scan_id
-            except Exception:
-                pass
+            self._attach_ai_risk(result)
+            self._persist_scan(result, params, custom, sample, started)
             self._sse("scan_done", result)
         except ClientGone:
             pass                    # client disconnected; stop quietly, slot frees
@@ -357,19 +157,283 @@ class ScanStreamMixin:
         finally:
             stop_watch.set()
             watcher.join(timeout=1)
-            if clone_dir:
-                remove_tree(clone_dir)
-            if export_dir:
-                remove_tree(export_dir)
+            for temp_dir in cleanup:
+                remove_tree(temp_dir)
 
-    def _resolve_branch(self, repo_dir, want_select, want_branch, gone=None):
+    # ---- target resolution ----------------------------------------------------
+
+    def _resolve_target(self, custom, sample, want_select, want_branch, gone, cleanup):
+        """Resolve what to scan into ``(target, display_root, branch_label)``.
+
+        Returns ``None`` after streaming a ``scan_error`` so the caller stops. Any
+        temp directory (a clone, or a local-branch export) is appended to *cleanup*
+        the moment it exists, so a disconnect afterwards still deletes it.
+        """
+        if custom and is_repo_url(custom):
+            return self._resolve_remote(custom, want_select, want_branch, gone, cleanup)
+        if custom:
+            return self._resolve_local(custom, want_select, want_branch, gone, cleanup)
+        target = os.path.join(SAST_DIR, sample if sample in SAST_SAMPLES
+                              else "php_native")
+        return target, "", ""
+
+    def _resolve_remote(self, custom, want_select, want_branch, gone, cleanup):
+        """Clone a remote repository (the chosen branch only) and return its target."""
+        try:
+            url = normalize_repo_url(custom)
+        except RepoURLError as exc:
+            hosts = ", ".join(allowed_hosts().values())
+            self._sse("scan_error", {"message": f"{exc}. Accepted: a local "
+                                     f"folder or a {hosts} repository URL."})
+            return None
+        if uses_credentials(url):
+            host = urllib.parse.urlparse(url).hostname or ""
+            self._sse("scan_step", {"kind": "clone", "text":
+                      f"Using your machine's git credentials for {host}",
+                      "data": {}})
+        choice = self._choose_remote_branch(url, want_select, want_branch, gone)
+        if choice is None:                # error/timeout already streamed
+            return None
+        chosen_branch, branch_label = choice
+        label = f", branch {chosen_branch}" if chosen_branch else ""
+        self._sse("scan_step", {"kind": "clone", "text":
+                  f"Cloning {url} (shallow, depth 1{label}) ...",
+                  "data": {"repo": url}})
+        try:
+            clone_dir = clone_repo(url, branch=chosen_branch, abort=gone)
+        except (RepoURLError, RuntimeError) as exc:
+            if gone.is_set():           # the clone was cancelled, not broken
+                raise ClientGone()
+            self._sse("scan_error", {"message": str(exc)})
+            return None
+        cleanup.append(clone_dir)       # protected from here on, even if a step below fails
+        self._sse("scan_step", {"kind": "clone", "text":
+                  "Clone complete (the clone is deleted afterwards)", "data": {}})
+        if branch_label:
+            self._sse("scan_step", {"kind": "clone",
+                      "data": {"branch": branch_label}, "text":
+                      f"On branch '{branch_label}' - starting static analysis"})
+        else:
+            self._sse("scan_step", {"kind": "clone", "data": {},
+                      "text": "Starting static analysis ..."})
+        return clone_dir, url, branch_label
+
+    def _choose_remote_branch(self, url, want_select, want_branch, gone):
+        """Pick the branch to clone for a remote repo.
+
+        Resolve the branch BEFORE cloning: ``git ls-remote`` lists branches without
+        downloading them, so we then shallow-clone only the chosen branch instead of
+        fetching the tip of every branch. Returns ``(chosen, label)`` where *chosen*
+        is the branch to clone (``None`` = the remote's default branch) and *label*
+        is what to display; returns bare ``None`` after streaming a ``scan_error`` or
+        on a selection timeout. ``(None, label)`` is a valid default-branch choice —
+        distinct from the ``None`` stop signal.
+        """
+        if not (want_select or want_branch):
+            return None, ""
+        self._sse("scan_step", {"kind": "clone", "data": {"repo": url},
+                  "text": f"Listing branches of {url} ..."})
+        try:
+            branches, default = list_remote_branches(url, abort=gone)
+        except RuntimeError as exc:
+            if gone.is_set():
+                raise ClientGone()
+            self._sse("scan_error", {"message": str(exc)})
+            return None
+        if want_branch:
+            # A named branch must really be a branch; otherwise `--branch` would also
+            # accept a tag, and a typo gets the misleading "Is the repository public?"
+            # hint.
+            if branches and want_branch not in branches:
+                self._sse("scan_error", {"message":
+                          f"branch '{want_branch}' not found in {url}"})
+                return None
+            return want_branch, want_branch
+        if len(branches) <= 1:      # nothing to choose
+            # Clone the remote's default (no --branch, so an oddly named lone branch
+            # still works), but label it with its name.
+            return None, (branches[0] if branches else "")
+        chosen = self._await_branch_choice(branches, default, gone)
+        if chosen is None:          # timed out; error already streamed
+            return None
+        return chosen, chosen
+
+    def _resolve_local(self, custom, want_select, want_branch, gone, cleanup):
+        """Resolve a local folder target, optionally exporting a chosen branch."""
+        target = os.path.abspath(os.path.expanduser(custom))
+        error = self._local_target_error(target)
+        if error:
+            self._sse("scan_error", {"message": error})
+            return None
+        branch_label = ""
+        # A local git working tree can offer its branches too; the user's checkout is
+        # never switched (other branches are exported read-only).
+        if (want_select or want_branch) and is_git_repo(target):
+            # _resolve_branch appends any export it creates to *cleanup* the moment
+            # it exists (before streaming its start step), so a disconnect during
+            # that step still deletes the export.
+            res = self._resolve_branch(target, want_select, want_branch,
+                                       gone=gone, cleanup=cleanup)
+            if res is None:
+                return None
+            branch_label, target, _export_dir = res
+        return target, custom, branch_label
+
+    # ---- opt-in stages (each mutates *result* and streams its own steps) -------
+
+    def _osv_stage(self, result, target, want_maven_resolve, want_maven_transitive,
+                   on_step):
+        """Optional known-CVE dependency lookup (opt-in network, off by default).
+
+        Mirrors scan_code's --osv: fold advisories into the finding set and
+        re-derive counts so every surface treats them uniformly. A lookup failure is
+        recorded in result["osv"]["error"] and never masquerades as "no advisories".
+        """
+        from sbvf.sast.osv import scan_lockfiles
+        from sbvf.sast.engine import counts_of_dicts
+        maven_note = (" with Maven transitive-tree walk" if want_maven_transitive
+                      else " with Maven version resolution" if want_maven_resolve
+                      else "")
+        self._sse("scan_step", {"kind": "osv", "text":
+                  f"Looking up pinned dependencies against OSV.dev (network)"
+                  f"{maven_note} ...", "data": {}})
+        # scan_lockfiles records network failures in report["error"], but a malformed
+        # lockfile could still raise; like the confirm stage, never lose the static
+        # result over the advisory lookup.
+        try:
+            osv_findings, osv_report = scan_lockfiles(
+                target, maven_resolve=want_maven_resolve,
+                maven_transitive=want_maven_transitive, on_step=on_step)
+        except ClientGone:
+            raise                      # a disconnect must stop the scan
+        except Exception as exc:
+            osv_findings, osv_report = [], {"error": str(exc)}
+        result["osv"] = osv_report
+        if osv_report.get("error"):
+            self._sse("scan_step", {"kind": "osv", "text":
+                      f"OSV lookup failed ({osv_report['error']}); "
+                      f"no advisory data in this scan.", "data": {}})
+        else:
+            result["findings"].extend(osv_findings)
+            result["counts"] = counts_of_dicts(result["findings"])
+            # Surface what the Maven resolver added, when it ran.
+            mvn = osv_report.get("maven") if want_maven_resolve else None
+            if isinstance(mvn, dict):
+                self._maven_summary_step(mvn)
+
+    def _maven_summary_step(self, mvn):
+        """Stream the Maven resolver's direct/transitive counts, when it ran."""
+        bits = []
+        if mvn.get("resolved"):
+            bits.append(f"{mvn['resolved']} direct version(s) resolved")
+        if mvn.get("transitive"):
+            bits.append(
+                f"{mvn['transitive']} transitive "
+                f"({mvn.get('pinned', 0)} pinned, "
+                f"{mvn.get('mediated', 0)} mediated)")
+        if bits:
+            tail = (" (tree partly walked)" if mvn.get("truncated")
+                    else "")
+            self._sse("scan_step", {"kind": "osv", "text":
+                      "Maven: " + "; ".join(bits) + tail + ".",
+                      "data": {}})
+
+    def _slopsquat_stage(self, result, target, on_step):
+        """Optional dependency-hallucination check (opt-in network, off by default).
+
+        Mirrors scan_code's --slopsquat: declared dependency names are checked
+        against PyPI/npm/Packagist; nonexistent names (hallucinated_dependency) and
+        typo-squat lookalikes (suspicious_dependency) are folded into the finding set
+        and counts re-derived. These populate the AI-risk panel's AI-specific tier.
+        A failure never loses the static result.
+        """
+        from sbvf.sast.slopsquat import scan_declared
+        from sbvf.sast.engine import counts_of_dicts
+        self._sse("scan_step", {"kind": "slopsquat", "text":
+                  "Checking declared dependency names against PyPI / npm / "
+                  "Packagist (network) ...", "data": {}})
+        try:
+            slop_findings, slop_report = scan_declared(target, on_step=on_step)
+        except ClientGone:
+            raise                      # a disconnect must stop the scan
+        except Exception as exc:
+            slop_findings, slop_report = [], {"error": str(exc)}
+        result["slopsquat"] = slop_report
+        if slop_report.get("error"):
+            self._sse("scan_step", {"kind": "slopsquat", "text":
+                      f"Dependency-hallucination check failed "
+                      f"({slop_report['error']}); no data in this scan.",
+                      "data": {}})
+        else:
+            result["findings"].extend(slop_findings)
+            result["counts"] = counts_of_dicts(result["findings"])
+
+    def _confirm_stage(self, result, target, confirm, on_step):
+        """Optional live confirmation: drive the search against a running instance of
+        the app at a local base URL the user provides. This only sends requests to
+        that URL (it never launches code), and Target refuses non-local hosts.
+        Failure here must not lose the static result.
+        """
+        self._sse("scan_step", {"kind": "confirm", "text":
+                  f"Confirming findings against {confirm} "
+                  f"(connecting to your running app) ...", "data": {}})
+        try:
+            summary = confirm_findings(
+                result["findings"], confirm,
+                routes=extract_routes(target), on_step=on_step)
+            self._sse("scan_step", {"kind": "confirm", "text":
+                      f"Live confirmation: {summary['confirmed']} of "
+                      f"{summary['attempted']} probe(s) reproduced, "
+                      f"confirming {summary['findings']} finding(s) against "
+                      f"the running app.", "data": summary})
+        except (ValueError, TargetUnreachable) as exc:
+            self._sse("scan_step", {"kind": "confirm", "text":
+                      f"Live confirmation skipped: {exc}", "data": {}})
+        except ClientGone:
+            raise                      # a disconnect must stop the scan
+        except Exception as exc:   # never lose the static result over confirm
+            self._sse("scan_step", {"kind": "confirm", "text":
+                      f"Live confirmation failed (static results kept): {exc}",
+                      "data": {}})
+
+    def _attach_ai_risk(self, result):
+        """AI-risk profile lens (pure reporting over the final findings) so the
+        dashboard shows the same tiers as `scan_code --ai-profile`. Computed here,
+        server-side, from the authoritative Python catalog — no finding is added or
+        mutated, and a failure never breaks the scan.
+        """
+        try:
+            from sbvf.sast.ai_risk import ai_risk_profile
+            result["ai_risk"] = ai_risk_profile(result)
+        except Exception:
+            pass
+
+    def _persist_scan(self, result, params, custom, sample, started):
+        """Persist the scan (best-effort; a DB failure must not break the stream)."""
+        try:
+            scan_type = ("repo" if (custom and is_repo_url(custom))
+                         else "local" if custom else "sample")
+            scan_id = store.repository.save_scan(
+                result, target=(custom or sample),
+                scan_type=scan_type,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                owner_id=params.get("owner_id"))
+            if scan_id is not None:
+                result["scan_id"] = scan_id
+        except Exception:
+            pass
+
+    def _resolve_branch(self, repo_dir, want_select, want_branch, gone=None,
+                        cleanup=None):
         """Decide which branch of the **local** git working tree at *repo_dir* to scan.
 
         Returns ``(branch_label, scan_target, cleanup_dir)`` or ``None`` after
         streaming a ``scan_error`` so the caller stops. *branch_label* is ``""`` for
         "the default branch, no prompt". The user's checkout is never switched: the
         current branch scans in place, any other branch is exported to a temp dir
-        (returned as both *scan_target* and *cleanup_dir* for the caller to delete).
+        (returned as both *scan_target* and *cleanup_dir*). When *cleanup* is given,
+        an export is appended to it the instant it is created — before the start step
+        is streamed — so a disconnect during that step still has it deleted.
         (A remote clone resolves its branch before cloning — see ``_scan_stream`` —
         so it never reaches here.)"""
         def materialize(branch, is_current):
@@ -379,17 +443,19 @@ class ScanStreamMixin:
             any other branch is exported read-only so the checkout is untouched."""
             try:
                 if is_current:
-                    tgt, cleanup = repo_dir, None          # scan the working tree
+                    tgt, export_dir = repo_dir, None          # scan the working tree
                 else:
                     tgt = export_branch(repo_dir, branch)  # non-destructive snapshot
-                    cleanup = tgt
+                    export_dir = tgt
+                    if cleanup is not None:
+                        cleanup.append(tgt)   # protected before the step below is sent
             except (RepoURLError, RuntimeError) as exc:
                 self._sse("scan_error", {"message": str(exc)})
                 return None
             verb = "On" if is_current else "Exported"
             self._sse("scan_step", {"kind": "clone", "data": {"branch": branch},
                       "text": f"{verb} branch '{branch}' - starting static analysis"})
-            return branch, tgt, cleanup
+            return branch, tgt, export_dir
 
         if want_branch:
             current = list_branches(repo_dir)[1]

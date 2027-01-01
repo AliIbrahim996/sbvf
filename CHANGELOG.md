@@ -82,7 +82,30 @@ How releases are cut is described in [Releasing](README.md#releasing).
   and a new DB-free `tests/test_store_fallback.py` pins the shared default/logging
   contract in CI without a database.
 
+- **Scan-stream handler broken into phase helpers (internal; no behaviour change).**
+  The ~300-line `_scan_stream` in `ui/scan_stream.py` is now a short orchestrator
+  that parses the request, resolves the target, runs the SAST scan, then the opt-in
+  stages and persistence. Each phase is its own helper: `_resolve_target` dispatching
+  to `_resolve_remote` / `_resolve_local` / `_choose_remote_branch`, and
+  `_osv_stage` / `_maven_summary_step` / `_slopsquat_stage` / `_confirm_stage` /
+  `_attach_ai_risk` / `_persist_scan`. Temp directories (a clone, a branch export)
+  are tracked in one cleanup list, replacing the `clone_dir` / `export_dir` locals;
+  this split preserves the original cleanup timing (the leak fixed below rides in a
+  separate change). Control flow, lazy imports, exception ordering and every streamed
+  event are unchanged: all 29 `_sse` calls are AST-identical, and a fault-injection
+  harness comparing the old and refactored modules across 32 scenarios × every
+  `_sse`-failure point (212 runs) confirms identical events, cleanup and persistence.
+
 ### Fixed
+
+- **A local-branch export is deleted even if the client disconnects on its start
+  step.** Scanning a non-current branch of a local git repo exports it to a temp dir
+  and then streams an "Exported branch …" step; because that write can fail on a
+  client that has already gone away, and the export was only recorded for cleanup
+  *after* branch resolution returned, a disconnect on exactly that step left the temp
+  directory behind. The export is now tracked for cleanup the instant it is created,
+  so the scan's `finally` always removes it. Narrow, bounded pre-existing leak; pinned
+  by a new regression test.
 
 - **A strict digit-validation `if` guard no longer reads as a false positive.**
   A value validated by `is_numeric()`, `ctype_digit()`, or an anchored digit-only
