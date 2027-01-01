@@ -6,7 +6,9 @@ import { Advisories } from "@/components/Advisories";
 import { AiRisk } from "@/components/AiRisk";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
+import { GroupedFindings } from "@/components/GroupedFindings";
 import { Nav } from "@/components/Nav";
+import { vendoredReason } from "@/lib/vendored";
 import { ActivityIcon, BackIcon } from "@/components/icons";
 import { useAuth } from "@/lib/auth";
 import { exportPdf } from "@/lib/pdf";
@@ -245,15 +247,21 @@ export default function ScanDetail({ params }: { params: Promise<{ id: string }>
               {findings.length === 0 ? (
                 <div className="empty">No vulnerabilities were found in this scan.</div>
               ) : (
-                order.filter((i) => confFilter.visible(findings[i])).map((origIdx, pos) => (
-                  <FindingCard
-                    key={origIdx}
-                    finding={findings[origIdx]}
-                    defaultOpen={pos === 0}
-                    assessment={assessments[origIdx]}
-                    rank={rankByIdx[origIdx]}
-                  />
-                ))
+                <GroupedFindings
+                  order={order.filter((i) => confFilter.visible(findings[i]))}
+                  findings={findings}
+                  vendored={scan.vendored_files}
+                  renderCard={(origIdx, pos) => (
+                    <FindingCard
+                      key={origIdx}
+                      finding={findings[origIdx]}
+                      defaultOpen={pos === 0}
+                      assessment={assessments[origIdx]}
+                      rank={rankByIdx[origIdx]}
+                      thirdPartyReason={vendoredReason(findings[origIdx], scan.vendored_files)}
+                    />
+                  )}
+                />
               )}
             </div>
           </div>

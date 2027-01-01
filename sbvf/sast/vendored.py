@@ -59,7 +59,7 @@ _LICENCE_HINT = re.compile(
 _NOT_A_NAME = {"version", "v", "ver", "rev", "revision", "release", "build",
                "copyright", "author", "date", "updated", "since", "the", "a", "an",
                "requires", "tested", "compatible", "based", "php"}
-_SEP_TAIL = re.compile(r"[\s\-|\u2013\u2014:]+$")    # name/version separators to trim
+_SEP_TAIL = re.compile(r"[\s\-|\u2013\u2014]+$")    # name/version separators to trim (NOT ':': keeps "API: 2.0" out)
 _HEAD_BYTES = 4096
 _HEAD_LINES = 40            # a licence hint may sit anywhere in the head
 _BANNER_SCAN_LINES = 12     # the name + version line must be near the very top
@@ -76,7 +76,11 @@ def _head_lines(abspath: str) -> List[str]:
 
 def _nameish(word: str) -> bool:
     """A library-name token: has an uppercase letter or a dot (jQuery, UI, Node.js),
-    and is not a stop-word. A lower-case prose word ("from", "starting") is not."""
+    and is not a stop-word. A lower-case prose word ("from", "starting") is not, and
+    neither is a ``Label:`` key ("Version:", "API:") — a colon-terminated token marks
+    a "key: value" header line, not a library name."""
+    if word.rstrip().endswith(":"):
+        return False
     w = word.strip(".,:;()[]{}\"'")
     if not w or w.lower() in _NOT_A_NAME:
         return False

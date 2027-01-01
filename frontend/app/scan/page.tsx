@@ -5,8 +5,10 @@ import { Advisories } from "@/components/Advisories";
 import { AiRisk } from "@/components/AiRisk";
 import { ConfidenceFilter, useConfidenceFilter } from "@/components/ConfidenceFilter";
 import { FindingCard } from "@/components/FindingCard";
+import { GroupedFindings } from "@/components/GroupedFindings";
 import { Nav } from "@/components/Nav";
 import { exportPdf } from "@/lib/pdf";
+import { vendoredReason } from "@/lib/vendored";
 import { SAMPLES, type Finding, type ScanResult, type ScanStep } from "@/lib/types";
 
 const STEP_BADGE: Record<string, { cls: string; label: string }> = {
@@ -360,7 +362,23 @@ export default function ScanPage() {
           {findings.length === 0 ? (
             <div className="empty">No scan yet. Press Scan to analyze the source code.</div>
           ) : (
-            findings.filter(confFilter.visible).map((f, i) => <FindingCard key={i} finding={f} defaultOpen={i === 0} />)
+            <GroupedFindings
+              // remount only when a vendored map actually groups the list, so
+              // defaultOpen re-seeds against the grouped order; a scan with nothing
+              // vendored keeps the same flat list (and any card the user opened).
+              key={result?.vendored_files ? "grouped" : "flat"}
+              order={findings.map((_, i) => i).filter((i) => confFilter.visible(findings[i]))}
+              findings={findings}
+              vendored={result?.vendored_files}
+              renderCard={(i, pos) => (
+                <FindingCard
+                  key={i}
+                  finding={findings[i]}
+                  defaultOpen={pos === 0}
+                  thirdPartyReason={vendoredReason(findings[i], result?.vendored_files)}
+                />
+              )}
+            />
           )}
         </div>
       </div>

@@ -4426,6 +4426,9 @@ class TestVendoredClassifier(unittest.TestCase):
                      "class X {}\n",
             "y.php": "<?php\n/*\n * Plugin by us. Licensed MIT.\n"
                      " * Requires PHP 7.4.0 or newer.\n */\nfunction y(){}\n",
+            # a "Label: x.y" line (version after a colon) is not a library name
+            "z.php": "<?php\n/*\n * Our module. Licensed under MIT.\n"
+                     " * API: 2.0\n */\nfunction z(){}\n",
         }
         v = self._classify(prose, list(prose))
         self.assertEqual(v, {}, v)

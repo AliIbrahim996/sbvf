@@ -699,6 +699,27 @@ footer { margin-top: 30px; color: var(--faint); font-size: 12px; text-align: cen
 .conf-chip:hover { border-color: var(--faint); }
 .conf-note { margin: 0; font-size: 13px; color: var(--muted); }
 
+/* ---- Third-party ("vendored") grouping ---- */
+/* kept quiet (like .conf-possible) so it never outshouts a severity badge */
+.conf-badge.scope-third { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.tp-group { margin-top: 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-2); }
+.tp-summary {
+  cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding: 12px 14px; font-size: 13px; color: var(--muted);
+}
+.tp-summary::-webkit-details-marker { display: none; }
+.tp-summary::before {
+  content: "\25B8"; color: var(--faint); font-size: 11px; transition: transform .15s; flex: none;
+}
+.tp-group[open] > .tp-summary::before { transform: rotate(90deg); }
+.tp-pill {
+  flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px;
+  background: var(--surface); color: var(--muted); border: 1px solid var(--line-strong);
+}
+.tp-text { color: var(--muted); }
+.tp-body { display: flex; flex-direction: column; gap: 12px; padding: 0 14px 14px; }
+
 /* ---- Proof of exploit (live-confirmed findings) ---- */
 .panel.proof { border-color: var(--crit); }
 .eyebrow.proofhead { color: var(--crit); }
