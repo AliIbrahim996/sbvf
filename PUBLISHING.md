@@ -55,8 +55,11 @@ Automated (the normal path): a release built with the `/release` flow (see the R
 "Releasing" section) is published to PyPI by `release-on-merge.yml` via **Trusted
 Publishing** — OIDC, no token — with [PEP 740](https://peps.python.org/pep-0740/)
 attestations, and the sdist/wheel are attached to the GitHub Release with build-provenance
-attestations. This needs a **one-time Trusted Publisher** on PyPI (see below); it is
-already configured once that is done.
+attestations. Two [CycloneDX](https://cyclonedx.org/) SBOMs (the `provenra[all]` Python
+distribution and the dashboard's npm tree, from `scripts/make_sbom.py`) are attached and
+attested too — but kept out of `dist/`, so the PyPI upload stays sdist+wheel only. This
+needs a **one-time Trusted Publisher** on PyPI (see below); it is already configured once
+that is done. (The manual `release.yml` fallback attaches none of these assets.)
 
 One-time PyPI Trusted Publisher setup (owner, on pypi.org): `provenra` already exists, so
 go to the project's **Settings → Publishing → Add a new publisher (GitHub)** and enter —
