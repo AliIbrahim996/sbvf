@@ -17,22 +17,24 @@ engine, and deletes the clone. It needs network access, so it is not part of CI.
 
 ## Results
 
-**Run date:** 2026-12-16 · PHP parser: `lexer` (the stdlib default; the optional
-`sbvf[php]` tree-sitter extra finds additional PHP sinks)
+**Run date:** 2027-01-02 · SBVF 1.24.0 · PHP parser: `lexer` (the stdlib default;
+the optional `sbvf[php]` tree-sitter extra finds additional PHP sinks)
 
 | App | Commit | Stack | Classes | Found | Recall | Findings |
 |---|---|---|---|---|---|---|
 | [DVNA](https://github.com/appsecco/dvna) | `9ba473add536` | Node / Express + EJS | 5 | 5 | **1.00** | 11 |
 | [DSVW](https://github.com/stamparm/DSVW) | `9ca3c9acf3de` | Python (single file) | 6 | 6 | **1.00** | 16 |
-| [DVWA](https://github.com/digininja/DVWA) | `5c41a21910ff` | PHP | 5 | 2 | **0.40** | 84 |
+| [DVWA](https://github.com/digininja/DVWA) | `5c41a21910ff` | PHP | 5 | 3 | **0.60** | 86 |
 | [Juice Shop](https://github.com/juice-shop/juice-shop) | `9fdb1f8f09d1` | Node / TypeScript | 1 | 1 | **1.00** | 43 |
-| **Aggregate** | | | **17** | **14** | **0.82** | 154 |
+| **Aggregate** | | | **17** | **15** | **0.88** | 156 |
 
 All of each app's documented classes that fall in SBVF's taxonomy are scored; a
 class SBVF cannot find is counted as a miss whatever the cause. DVWA's recall is
-0.40 because SBVF misses three of its five classes — two to a cross-file-taint
-limitation and one to a missing PHP sink (both detailed below). That is a real
-number on real code, not a tuned one.
+0.60 because SBVF misses two of its five classes, both to a cross-file-taint
+limitation (detailed below). A third class, PHP open redirect, was missed in the
+earlier snapshot (recall 0.40) and is now found after a PHP open-redirect sink was
+added — a fix this benchmark itself surfaced, so it is improvement against a known
+gap, not a result on an unseen app (see the follow-ups).
 
 ### Labeled true/false positives (self-labeling apps)
 
@@ -45,7 +47,7 @@ all of Juice Shop's are scored as class recall.)
 
 | App | True positives | False positives | How the app labels itself |
 |---|---|---|---|
-| DVWA | 8 / 12 vulnerable files | 1 / 4 fixed files | `source/{low,medium,high}.php` are vulnerable; `impossible.php` is the fixed version |
+| DVWA | 11 / 12 vulnerable files | 1 / 4 fixed files | `source/{low,medium,high}.php` are vulnerable; `impossible.php` is the fixed version |
 | Juice Shop | 2 / 2 marked lines | — (no fixed counterpart to scan) | `// vuln-code-snippet vuln-line` on vulnerable runtime lines |
 
 ## What each app contributes
@@ -54,16 +56,18 @@ all of Juice Shop's are scored as class recall.)
   `node-serialize` RCE), open redirect, XSS (EJS `<%- %>`). All five recalled.
 - **DSVW** — SQL injection, command injection, code injection, path traversal, XSS,
   open redirect. All six recalled.
-- **DVWA** — five documented classes:
+- **DVWA** — five documented classes, three found (11/12 marked-vulnerable files,
+  1/4 fixed files):
   - **command injection** (`vulnerabilities/exec/source/*`) — **found**, 3/3
     vulnerable levels.
   - **SQL injection** (`vulnerabilities/sqli` + `vulnerabilities/sqli_blind`) —
     **found**, 5/6 vulnerable levels; the miss is `sqli/source/high.php` (the
     `mysqli_stmt`-prepared variant, where SBVF reports only an info leak, not SQLi).
-  - **open redirect** (`vulnerabilities/open_redirect/source/*`) — **missed**. The
-    sink `header("location: " . $_GET['redirect'])` is right there in the leveled
-    file, but SBVF has no PHP open-redirect sink (it detects open redirect in
-    JavaScript — see DVNA — not PHP). Follow-up #1.
+  - **open redirect** (`vulnerabilities/open_redirect/source/*`) — **found**, 3/3
+    vulnerable levels. The sink `header("location: " . $_GET['redirect'])` is in the
+    leveled file; SBVF now has a PHP open-redirect sink (added after the earlier
+    snapshot flagged the gap — follow-up #1, now resolved). It previously detected
+    open redirect only in JavaScript (see DVNA).
   - **file inclusion** (`vulnerabilities/fi/`) — **missed**. `include($file)` is in
     the module's `index.php`, while `$file = $_GET['page']` is in the leveled
     fragment it `require`s; SBVF's per-file taint does not bridge the two. Follow-up
@@ -73,8 +77,8 @@ all of Juice Shop's are scored as class recall.)
     `index.php` echoes it through `dvwaHtmlEcho()`. Follow-up #3.
   - **1 false positive** on a fixed file: `exec/source/impossible.php` still flags
     command injection because SBVF does not recognise DVWA's
-    `is_numeric`-on-exploded-octets validation as a sanitizer (sibling of the known
-    `preg_match` if-guard gap). Follow-up #2.
+    `is_numeric`-on-exploded-octets validation as a sanitizer (a shape the digit-guard
+    recogniser added in follow-up #2 does not yet cover).
 - **Juice Shop** — SQL injection at the two runtime lines Juice Shop marks itself,
   `routes/login.ts:34` and `routes/search.ts:23` (string-interpolated
   `sequelize.query`); SBVF's findings land on exactly those lines. Juice Shop's
@@ -93,22 +97,32 @@ all of Juice Shop's are scored as class recall.)
 - **Precision is not claimed on the unlabelled apps (DVNA/DSVW).** Their code is not
   exhaustively labelled, so a finding with no matching documented class may be a real,
   undocumented bug rather than a false positive.
-- **"Findings" is a rough noise signal, not a false-positive count.** DVWA's 84 is
+- **"Findings" is a rough noise signal, not a false-positive count.** DVWA's 86 is
   high because the repo ships every vulnerability at four difficulty levels across
   ~20 modules and includes a "View Source" feature that echoes module source (which
   itself trips the XSS rule) — none of that is a precision measurement.
 
 ## Known gaps surfaced by this benchmark (follow-ups)
 
-1. **PHP open-redirect detection** — SBVF detects open redirect in JS but not PHP;
-   add a `header("Location: " . <tainted>)` sink to the PHP analyzer.
-2. **Validation guards read as sanitizers** — `exec/source/impossible.php` (and DVWA
-   `bac/medium`) false-positive because `is_numeric` / `preg_match` guards are not
-   treated as sanitizing. Already on the backlog.
-3. **Cross-file taint** — DVWA routes file inclusion and reflected XSS through a
-   module `index.php` wrapper, so the source (`$_GET[...]` in the leveled fragment)
-   and the sink (`include` / `dvwaHtmlEcho`) are in different files. SBVF's per-file
-   taint misses both. A cross-file/call-graph pass would close this.
+These gaps were surfaced by earlier runs of this same benchmark; one has since been
+fixed and one partly fixed. The recall gain (0.40 → 0.60) is the open-redirect sink
+alone — the digit-guard work only removed false positives. Because the fix was chosen
+from a gap the benchmark exposed, the DVWA gain is improvement against a known gap on
+these apps, not a result measured on previously unseen code — read it that way when
+comparing with other tools.
+
+1. **PHP open-redirect detection** — **resolved.** SBVF now detects
+   `header("Location: " . <tainted>)` in PHP (it previously found open redirect only
+   in JS); DVWA's open-redirect class is recalled as a result.
+2. **Validation guards read as sanitizers** — **partially resolved.** `is_numeric` /
+   anchored digit-only `preg_match` if-guards are now treated as sanitizers (this
+   cleared the DVWA `bac/medium` false positive). `exec/source/impossible.php` still
+   false-positives on DVWA's `is_numeric`-on-exploded-octets validation, a shape the
+   guard recogniser does not yet cover.
+3. **Cross-file taint** — **open.** DVWA routes file inclusion and reflected XSS
+   through a module `index.php` wrapper, so the source (`$_GET[...]` in the leveled
+   fragment) and the sink (`include` / `dvwaHtmlEcho`) are in different files. SBVF's
+   per-file taint misses both. A cross-file/call-graph pass would close this.
 
 ## Comparison against free scanners (Semgrep OSS, Bandit, njsscan)
 
@@ -159,7 +173,7 @@ No tool is given an advantage another lacks:
   `p/default` gave Semgrep its highest recall there, so it is not a handicapped choice.
   `--config auto` is not used — it requires telemetry.)
 
-**Run date:** 2026-12-28 · **Semgrep** 1.189.0
+**Run date:** 2027-01-02 · **Semgrep** 1.189.0
 (`semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40`) ·
 **Bandit** 1.9.4 (`ghcr.io/pycqa/bandit/bandit@sha256:c2462cf6…`; its JSON omits its own
 version, so this is the image's) · **njsscan** v1.0.2
@@ -175,7 +189,7 @@ tool's language does not apply to that app.
 |---|---|---|---|---|---|---|---|---|---|
 | DVNA | 5 | **5/5** | 4/5 | n/a | 3/5 | 11 | 12 / 22 | n/a | 10 / 18 |
 | DSVW | 6 | **6/6** | 3/6 | 4/6 | n/a | 16 | 12 / 13 | 14 / 23 | n/a |
-| DVWA | 5 | 2/5 | 2/5 | n/a | n/a | 84 | 69 / 84 | n/a | n/a |
+| DVWA | 5 | **3/5** | 2/5 | n/a | n/a | 86 | 69 / 84 | n/a | n/a |
 | Juice Shop | 1 | **1/1** | 1/1 | n/a | n/a | 43 | 27 / 49 | n/a | n/a |
 
 Because the single-language tools cover different apps, the tools are **not** ranked
@@ -184,14 +198,18 @@ denominators match:
 
 | Comparator | Apps it covers | Classes | Comparator recall | SBVF on the same apps |
 |---|---|---|---|---|
-| Semgrep OSS | DVNA, DSVW, DVWA, Juice Shop | 17 | 10/17 (0.59) | **14/17 (0.82)** |
+| Semgrep OSS | DVNA, DSVW, DVWA, Juice Shop | 17 | 10/17 (0.59) | **15/17 (0.88)** |
 | Bandit | DSVW | 6 | 4/6 (0.67) | **6/6 (1.00)** |
 | njsscan | DVNA | 5 | 3/5 (0.60) | **5/5 (1.00)** |
 
 A caveat that keeps this honest: the two apps where a *new* tool applies (DSVW for
 Bandit, DVNA for njsscan) are exactly the two where SBVF already scores 1.00, so those
-rows flatter the gap. On **DVWA** — SBVF's weakest app (2/5) — SBVF **ties** Semgrep at
-2/5, and neither Bandit nor njsscan applies (PHP), so no new tool is shown there.
+rows flatter the gap. On **DVWA** — still SBVF's weakest app (3/5) — SBVF now leads
+Semgrep 3/5 vs 2/5, and neither Bandit nor njsscan applies (PHP). That one-class lead
+comes entirely from the PHP open-redirect sink added after an earlier run of this
+benchmark showed DVWA missing it (SBVF was 2/5, tied with Semgrep, in the previous
+snapshot); it is a gain against a gap this benchmark surfaced, not on unseen code, so
+it should not be read as a general recall edge over Semgrep on PHP.
 
 Precision (true/false positives) is only meaningful on the self-labeling apps (DVWA +
 Juice Shop), and both are PHP/TypeScript, where Bandit and njsscan are *n/a* — so the
@@ -200,8 +218,12 @@ precision table stays SBVF vs Semgrep, and **no precision claim is made on DVNA 
 
 | Tool | True positives | False positives |
 |---|---|---|
-| SBVF | 10 / 14 marked-vulnerable files | 1 / 4 fixed files |
+| SBVF | 13 / 14 marked-vulnerable files | 1 / 4 fixed files |
 | Semgrep OSS | 9 / 14 marked-vulnerable files | 1 / 4 fixed files |
+
+SBVF's row is from this run (DVWA 11/12 + Juice Shop 2/2). Semgrep's row is carried
+unchanged from the prior run: at the same pinned image digest Semgrep produced
+byte-identical findings, so its labeled precision is unchanged.
 
 What the per-app breakdown shows — checked against each tool's raw output at the missed
 sinks, not inferred:
@@ -222,23 +244,28 @@ sinks, not inferred:
   CWE-22 tag; the credit is kept but it is a URL-scheme check, not a filesystem-traversal
   detection. Bandit, a pattern linter, has no rule for DSVW's reflected **XSS** or **open
   redirect**. SBVF gets all six.
-- **DVWA** (PHP; Bandit and njsscan *n/a*) — **SBVF and Semgrep both score 2/5**, but
-  the three misses are not all the same story:
-  - **open redirect** — neither tool flags it. Semgrep fired no rule in the
-    `open_redirect/source` files, and SBVF has no PHP open-redirect sink (follow-up #1).
-    The sink is in the leveled file itself, so this is "no detector," not a cross-file
-    problem, for either tool.
-  - **file inclusion** — SBVF misses it to cross-file taint (follow-up #3). Semgrep
-    *did* fire at `vulnerabilities/fi/source/high.php:7` (`tainted-filename`) but tags it
-    **CWE-918** (SSRF), so under the shared CWE map it is not credited as
-    `file_inclusion` (CWE-98). Again the sink was detected; the CWE differs.
-  - **reflected XSS** — neither tool flags it (Semgrep fired no rule in `xss_r/`).
+- **DVWA** (PHP; Bandit and njsscan *n/a*) — **SBVF 3/5, Semgrep 2/5**; the one-class
+  difference and the two shared misses each have their own story:
+  - **open redirect** — **SBVF flags it, Semgrep does not.** Semgrep fires no rule in
+    the `open_redirect/source` files; SBVF now has a PHP open-redirect sink, added
+    after an earlier run of this benchmark showed the gap (follow-up #1). The sink is
+    in the leveled file itself, so this was "no detector," not a cross-file problem —
+    and open redirect is the one class that separates the two tools here.
+  - **file inclusion** — **both are credited as a miss, but Semgrep did detect the
+    sink.** SBVF misses it to cross-file taint (follow-up #3). Semgrep *did* fire at
+    `vulnerabilities/fi/source/high.php:7`, tagging it **CWE-918** (SSRF), so the
+    shared CWE map does not credit it as `file_inclusion` (CWE-98). Were that CWE-918
+    hit credited, Semgrep would reach 3/5 and DVWA would be a **tie** (3/5 each, on
+    different classes) — so SBVF's lead here rests entirely on the open-redirect sink,
+    not on file inclusion.
+  - **reflected XSS** — neither tool flags it (Semgrep fired no rule in `xss_r/`; SBVF
+    misses it to the same cross-file limitation as file inclusion).
   - DVWA's 4 Semgrep errors are all on non-source files (`Dockerfile`, a GitHub
     workflow, `docs/pdf.html`), so they cost no documented class.
-  The honest takeaway: SBVF's DVWA gaps are **not a unique SBVF weakness** — Semgrep OSS
-  `p/default` scores the same 2/5 — but for open redirect and reflected XSS both tools
-  simply lack a firing rule, while for file inclusion each tool detects *something* at
-  the sink and the difference is how the finding is classified.
+  The honest takeaway: SBVF's 3/5-vs-2/5 edge on DVWA is one class — the open-redirect
+  sink this benchmark prompted — and it would vanish if Semgrep's CWE-918 file-inclusion
+  hit were credited. SBVF's two remaining gaps (file inclusion, reflected XSS) are both
+  cross-file, not a unique weakness; for reflected XSS Semgrep also has no firing rule.
 - **Juice Shop** (njsscan *n/a* — no `.ts` support) — SBVF and Semgrep both find the
   SQLi at the marked lines. Semgrep reported **46 errors** on Juice Shop's TypeScript
   (`PartialParsing` and similar); parse failures lower a scanner's recall on the affected
