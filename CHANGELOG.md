@@ -43,6 +43,20 @@ How releases are cut is described in [Releasing](README.md#releasing).
   Totals, severities, exit codes, `--fail-on`, fingerprints, baseline and SARIF are
   unchanged — nothing is hidden, third-party findings are only moved and labelled.
 
+### Changed
+
+- **Dashboard server split into smaller modules (internal; no behaviour change).**
+  The 1,280-line `ui/server.py` is now three focused files: `ui/common.py` (shared
+  configuration, the registered-job/concurrency-slot bookkeeping, request-parameter
+  validators and the `requires_db` decorator), `ui/scan_stream.py` (the heavy SAST
+  scan-streaming internals and interactive branch selection, as a `ScanStreamMixin`
+  mixed into `UIHandler` ahead of `BaseHTTPRequestHandler`), and `ui/server.py`
+  itself (routing, the request/auth gate, session and JSON/SSE primitives, the
+  benchmark-run path and `main`), leaving the security gate readable in one place.
+  Every request handler, route and response is byte-for-byte the same (verified by
+  an AST comparison of all 58 definitions); this is a pure relocation to make the
+  units smaller and is the first of several such splits.
+
 ### Fixed
 
 - **A strict digit-validation `if` guard no longer reads as a false positive.**
