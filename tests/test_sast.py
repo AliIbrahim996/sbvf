@@ -1111,6 +1111,20 @@ class TestPhpSinkArgPosition(unittest.TestCase):
         src = "<?php exec(\"ls \" . $_GET['d'], $out);"
         self.assertIn("command_injection", {f.vuln for f in self._php(src)})
 
+    def test_escaped_quote_in_earlier_arg_does_not_hide_the_sink(self):
+        # An escaped quote inside a string argument must not end the string early:
+        # the comma inside "a, b" would otherwise split the call and _sink_arg would
+        # pick the wrong (untainted) piece, losing the SQLi (lexer-path regression).
+        src = ("<?php mysqli_query($c, \"SELECT \\\"a, b\\\" FROM t WHERE id=\" "
+               ". $_GET['id']);")
+        sq = [f for f in self._php(src) if f.vuln == "sqli"]
+        self.assertEqual(len(sq), 1)
+        self.assertEqual((sq[0].param, sq[0].method), ("id", "GET"))
+        # Control: an escaped quote in the query does not invent a finding when the
+        # query is a constant (tainted connection handle only).
+        safe = "<?php mysqli_query($_GET['c'], \"SELECT \\\"a, b\\\" FROM t\");"
+        self.assertEqual([f for f in self._php(safe) if f.vuln == "sqli"], [])
+
 
 class TestPhpParserMode(unittest.TestCase):
     """SBVF_PHP_PARSER selection; runs without tree-sitter installed."""
