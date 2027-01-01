@@ -176,6 +176,21 @@ export default function ScanPage() {
     };
   }
 
+  // Cancel a running scan: closing the EventSource disconnects the proxy, which
+  // aborts the upstream request so the backend stops the scan and frees its slot
+  // (no separate cancel endpoint needed). Also clear any open branch prompt so the
+  // dropdown does not stay live against a token the backend has dropped.
+  function cancel() {
+    esRef.current?.close();
+    esRef.current = null;
+    setBranchPrompt(null);
+    setAwaitingBranch(false);
+    setChosenBranch("");
+    setScanning(false);
+    setStatus("Cancelled");
+    setPhase("idle");
+  }
+
   // The moment a branch is chosen, resume the paused scan and lock the dropdown.
   async function pickBranch(branch: string) {
     if (!branchPrompt || !branch) return;
@@ -290,6 +305,14 @@ export default function ScanPage() {
           </svg>
           {scanning ? "Scanning…" : "Scan code"}
         </button>
+        {scanning && (
+          <button className="btn btn-ghost" onClick={cancel} title="Stop this scan and free its slot">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M6 6h12v12H6z" />
+            </svg>
+            Cancel
+          </button>
+        )}
       </div>
 
       <div className="kpis">

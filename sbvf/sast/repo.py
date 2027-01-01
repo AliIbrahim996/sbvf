@@ -200,13 +200,24 @@ def _tree_size_over(path: str, cap_bytes: int) -> bool:
     return False
 
 
-def _watch_clone_size(proc, path: str, cap_bytes: int, flag: dict,
-                      stop: "threading.Event") -> None:
-    """Kill *proc* if its clone dir *path* grows past *cap_bytes*; set flag['over']."""
+def _watch_clone(proc, path: str, cap_bytes: int, flag: dict,
+                 stop: "threading.Event", abort=None) -> None:
+    """Kill *proc* when its clone dir *path* grows past *cap_bytes* (sets
+    ``flag['over']``) or when *abort* — an optional ``threading.Event`` signalling
+    that the client has gone away — is set (sets ``flag['aborted']``). With
+    *cap_bytes* 0 the size check is skipped; with *abort* None only the size cap
+    applies (the CLI path)."""
     while not stop.wait(0.5):
         if proc.poll() is not None:
             return
-        if _tree_size_over(path, cap_bytes):
+        if abort is not None and abort.is_set():
+            flag["aborted"] = True
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            return
+        if cap_bytes and _tree_size_over(path, cap_bytes):
             flag["over"] = True
             try:
                 proc.kill()
@@ -215,17 +226,23 @@ def _watch_clone_size(proc, path: str, cap_bytes: int, flag: dict,
             return
 
 
-def clone_repo(url: str, timeout: int = 300, all_branches: bool = False) -> str:
+def clone_repo(url: str, timeout: int = 300, all_branches: bool = False,
+               abort=None) -> str:
     """Shallow-clone an accepted repository URL into a new temp dir; return it.
 
     The caller owns the directory and should delete it with :func:`remove_tree`.
     Raises :class:`RepoURLError` for a rejected URL and ``RuntimeError`` if the
-    clone fails (not found, private, network error, timeout).
+    clone fails (not found, private, network error, timeout, or *abort*).
 
     With *all_branches* the clone fetches the shallow tip of **every** branch
     (``--no-single-branch``) so :func:`list_branches` can offer them and
     :func:`checkout_branch` can switch to one without another network round trip;
     by default only the remote's default branch is fetched.
+
+    *abort* is an optional ``threading.Event``: when it is set the clone is killed
+    and a ``RuntimeError`` raised, so a dashboard scan whose client has disconnected
+    does not keep a possibly-large clone running. It defaults to ``None`` (the CLI
+    path), leaving the behaviour unchanged.
     """
     clean = normalize_repo_url(url)
     host = (urllib.parse.urlparse(clean).hostname or "").lower()
@@ -257,12 +274,12 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False) -> str:
         raise RuntimeError("git is not installed or not on PATH")
 
     cap_bytes = CLONE_MAX_MB * 1024 * 1024 if CLONE_MAX_MB > 0 else 0
-    oversize = {"over": False}
+    oversize = {"over": False, "aborted": False}
     stop = threading.Event()
     watcher = None
-    if cap_bytes:
-        watcher = threading.Thread(target=_watch_clone_size,
-                                   args=(proc, dest, cap_bytes, oversize, stop),
+    if cap_bytes or abort is not None:
+        watcher = threading.Thread(target=_watch_clone,
+                                   args=(proc, dest, cap_bytes, oversize, stop, abort),
                                    daemon=True)
         watcher.start()
     try:
@@ -280,6 +297,9 @@ def clone_repo(url: str, timeout: int = 300, all_branches: bool = False) -> str:
         if watcher is not None:
             watcher.join(timeout=2)
 
+    if oversize.get("aborted"):
+        remove_tree(dest)
+        raise RuntimeError(f"cloning {clean} was cancelled")
     if oversize["over"]:
         remove_tree(dest)
         raise RuntimeError(f"{clean} exceeds the {CLONE_MAX_MB} MB clone size limit "
