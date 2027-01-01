@@ -9,6 +9,23 @@ How releases are cut is described in [Releasing](README.md#releasing).
 
 ## [Unreleased]
 
+### Changed
+
+- **Third-party benchmark snapshot refreshed (docs only; SBVF 1.24.0).** Re-ran both
+  harnesses at the same pinned app commits and the same comparator image digests.
+  SBVF's DVWA recall rose **0.40 → 0.60** (2/5 → 3/5: PHP open redirect is now found;
+  file inclusion and reflected XSS remain cross-file misses), lifting the aggregate to
+  **15/17 (0.88)** and DVWA's labeled true positives to **11/12** (1/4 fixed-file FP
+  unchanged). The entire recall gain is the PHP open-redirect sink added after an
+  earlier run surfaced that gap; the digit-guard sanitizers added alongside only
+  cleared false positives (DVWA `bac/medium`) and did not change recall. The
+  comparators are unchanged — Semgrep 10/17, Bandit 4/6, njsscan 3/5 at identical
+  digests — so they serve as a control. `benchmarks/thirdparty-results.md`, the README
+  benchmark tables and the marketing site's recall figure are updated to match; the
+  README's Semgrep head-to-head figure, previously a stale 9/17 (0.53), is corrected to
+  the harness's 10/17 (0.59). The write-up now discloses that the DVWA gain is
+  improvement against a gap this benchmark itself surfaced, not a result on unseen code.
+
 ## [1.24.0] - 2027-01-02
 
 ### Added

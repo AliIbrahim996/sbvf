@@ -1207,18 +1207,20 @@ Latest run (see [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-resul
 |---|---|---|---|---|
 | [DVNA](https://github.com/appsecco/dvna) | Node / Express + EJS | 5 | 5 | 1.00 |
 | [DSVW](https://github.com/stamparm/DSVW) | Python | 6 | 6 | 1.00 |
-| [DVWA](https://github.com/digininja/DVWA) | PHP | 5 | 2 | 0.40 |
+| [DVWA](https://github.com/digininja/DVWA) | PHP | 5 | 3 | 0.60 |
 | [Juice Shop](https://github.com/juice-shop/juice-shop) | Node / TypeScript | 1 | 1 | 1.00 |
-| **Aggregate** | | **17** | **14** | **0.82** |
+| **Aggregate** | | **17** | **15** | **0.88** |
 
 Recall is over each app's **documented** classes; a class SBVF cannot find is a miss
-whatever the cause. DVWA scores 0.40 because SBVF misses three of its five classes —
-PHP open redirect (no PHP sink for it yet) and file inclusion + reflected XSS (both
-routed through a module `index.php` wrapper that SBVF's per-file taint does not
-bridge). **DVWA** and **Juice Shop** label their own code, so for the modules that
+whatever the cause. DVWA scores 0.60 because SBVF misses two of its five classes —
+file inclusion + reflected XSS (both routed through a module `index.php` wrapper that
+SBVF's per-file taint does not bridge). PHP open redirect, a former miss, is now
+detected after an earlier run of this benchmark surfaced the gap and a PHP
+open-redirect sink was added (so the gain is against a known gap, not unseen code).
+**DVWA** and **Juice Shop** label their own code, so for the modules that
 can be scored that way the harness also counts **true positives on the files the app
 marks vulnerable and false positives on the app's fixed version** — the "TP on the
-vulnerable version, FP on the fixed version" measure on a third party (DVWA: 8/12
+vulnerable version, FP on the fixed version" measure on a third party (DVWA: 11/12
 vulnerable files, 1/4 fixed files; Juice Shop: both marked lines,
 `routes/login.ts:34` and `routes/search.ts:23`). Those misses and the one false
 positive (a validation guard not read as a sanitizer) are recorded with follow-ups in
@@ -1236,15 +1238,19 @@ too; image digest-pinned, telemetry off, ruleset `p/default`):
 
 | Tool | Documented-class recall | Labeled TP | Labeled FP |
 |---|---|---|---|
-| **SBVF** | **14/17 (0.82)** | 10/14 | 1/4 |
-| Semgrep OSS 1.189.0 | 9/17 (0.53) | 9/14 | 1/4 |
+| **SBVF** | **15/17 (0.88)** | 13/14 | 1/4 |
+| Semgrep OSS 1.189.0 | 10/17 (0.59) | 9/14 | 1/4 |
 
-On **DVWA both tools score 2/5** — SBVF's DVWA gaps are not a unique weakness. This is
+On **DVWA SBVF scores 3/5 to Semgrep's 2/5** — but that one-class lead is the PHP
+open-redirect sink this benchmark prompted (SBVF tied Semgrep at 2/5 before it), and
+SBVF's two remaining DVWA gaps are cross-file misses Semgrep also fails to credit, so
+it is not a broad PHP-recall edge. This is
 recall over the classes **SBVF's taxonomy targets**, not an overall verdict on Semgrep
 (which also reported CSRF, cleartext-transmission and other findings outside that
 taxonomy, not credited here); it is ruleset-dependent, and Semgrep's parse-error counts
-are surfaced. Verified against Semgrep's raw output, a couple of its "misses" are the
-same sink detected under a neighbouring CWE (e.g. DVNA's `node-serialize` RCE tagged
-CWE-502), not a true blind spot — the full table, per-miss notes, caveats and CWE map
+are surfaced. Verified against Semgrep's raw output, one of its "misses" is the
+same sink detected under a neighbouring CWE (DVWA's file inclusion, where Semgrep
+fires at `fi/source/high.php:7` but tags it CWE-918/SSRF, which the shared map does
+not credit as CWE-98), not a true blind spot — the full table, per-miss notes, caveats and CWE map
 are in [`benchmarks/thirdparty-results.md`](benchmarks/thirdparty-results.md). Needs
 Docker + network.
