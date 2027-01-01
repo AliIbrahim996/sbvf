@@ -269,12 +269,14 @@ class ScanStreamMixin:
         # A local git working tree can offer its branches too; the user's checkout is
         # never switched (other branches are exported read-only).
         if (want_select or want_branch) and is_git_repo(target):
-            res = self._resolve_branch(target, want_select, want_branch, gone=gone)
+            # _resolve_branch appends any export it creates to *cleanup* the moment
+            # it exists (before streaming its start step), so a disconnect during
+            # that step still deletes the export.
+            res = self._resolve_branch(target, want_select, want_branch,
+                                       gone=gone, cleanup=cleanup)
             if res is None:
                 return None
-            branch_label, target, export_dir = res
-            if export_dir:
-                cleanup.append(export_dir)
+            branch_label, target, _export_dir = res
         return target, custom, branch_label
 
     # ---- opt-in stages (each mutates *result* and streams its own steps) -------
@@ -421,14 +423,17 @@ class ScanStreamMixin:
         except Exception:
             pass
 
-    def _resolve_branch(self, repo_dir, want_select, want_branch, gone=None):
+    def _resolve_branch(self, repo_dir, want_select, want_branch, gone=None,
+                        cleanup=None):
         """Decide which branch of the **local** git working tree at *repo_dir* to scan.
 
         Returns ``(branch_label, scan_target, cleanup_dir)`` or ``None`` after
         streaming a ``scan_error`` so the caller stops. *branch_label* is ``""`` for
         "the default branch, no prompt". The user's checkout is never switched: the
         current branch scans in place, any other branch is exported to a temp dir
-        (returned as both *scan_target* and *cleanup_dir* for the caller to delete).
+        (returned as both *scan_target* and *cleanup_dir*). When *cleanup* is given,
+        an export is appended to it the instant it is created — before the start step
+        is streamed — so a disconnect during that step still has it deleted.
         (A remote clone resolves its branch before cloning — see ``_scan_stream`` —
         so it never reaches here.)"""
         def materialize(branch, is_current):
@@ -438,17 +443,19 @@ class ScanStreamMixin:
             any other branch is exported read-only so the checkout is untouched."""
             try:
                 if is_current:
-                    tgt, cleanup = repo_dir, None          # scan the working tree
+                    tgt, export_dir = repo_dir, None          # scan the working tree
                 else:
                     tgt = export_branch(repo_dir, branch)  # non-destructive snapshot
-                    cleanup = tgt
+                    export_dir = tgt
+                    if cleanup is not None:
+                        cleanup.append(tgt)   # protected before the step below is sent
             except (RepoURLError, RuntimeError) as exc:
                 self._sse("scan_error", {"message": str(exc)})
                 return None
             verb = "On" if is_current else "Exported"
             self._sse("scan_step", {"kind": "clone", "data": {"branch": branch},
                       "text": f"{verb} branch '{branch}' - starting static analysis"})
-            return branch, tgt, cleanup
+            return branch, tgt, export_dir
 
         if want_branch:
             current = list_branches(repo_dir)[1]

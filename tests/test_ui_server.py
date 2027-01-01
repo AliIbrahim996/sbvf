@@ -1230,5 +1230,37 @@ class TestExportRoute(unittest.TestCase):
             self.assertEqual(status, 404)
 
 
+class TestBranchExportCleanup(unittest.TestCase):
+    """A local-branch scan exports the chosen branch to a temp dir. If the client
+    disconnects exactly on the "Exported branch ..." step, that export must still be
+    deleted — so it is appended to the scan's cleanup list the instant it is created,
+    before that step is streamed."""
+
+    def test_export_tracked_before_start_step(self):
+        from unittest import mock
+
+        class _H(scan_stream.ScanStreamMixin):
+            def _sse(self, event, data):
+                raise BrokenPipeError("client gone on the export step")
+
+            def _local_target_error(self, target):
+                return None                      # accept the folder
+
+        handler = _H()
+        cleanup = []
+        with mock.patch.object(scan_stream, "is_repo_url", lambda s: False), \
+             mock.patch.object(scan_stream, "is_git_repo", lambda t: True), \
+             mock.patch.object(scan_stream, "list_branches",
+                               lambda d: (["main", "dev"], "main")), \
+             mock.patch.object(scan_stream, "export_branch",
+                               lambda d, b: "/tmp/sbvf-export-dev"):
+            with self.assertRaises(BrokenPipeError):
+                handler._resolve_local("/repo", want_select=False, want_branch="dev",
+                                       gone=None, cleanup=cleanup)
+        self.assertIn("/tmp/sbvf-export-dev", cleanup,
+                      "the branch export must be tracked for cleanup before its "
+                      "start step is streamed, so a disconnect there still deletes it")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
