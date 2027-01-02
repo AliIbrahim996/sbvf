@@ -656,26 +656,21 @@ class PhpAnalyzer:
     @staticmethod
     def _array_value_after(s: str, start: int) -> str:
         """The value expression beginning at *start*, up to the next top-level comma
-        (quote/bracket aware), so ``'condition' => "n=" . $x`` yields ``"n=" . $x``."""
-        depth, buf, quote = 0, [], None
-        for ch in s[start:]:
-            if quote:
-                buf.append(ch)
-                if ch == quote:
-                    quote = None
-                continue
-            if ch in "'\"":
-                quote = ch
-            elif ch in "([{":
+        or closing bracket (quote/escape-aware via ``_scan_code``), so
+        ``'condition' => "n=" . $x`` yields ``"n=" . $x``."""
+        depth, end = 0, len(s)
+        for i, ch in PhpAnalyzer._scan_code(s, start):
+            if ch in "([{":
                 depth += 1
             elif ch in ")]}":
                 if depth == 0:
+                    end = i
                     break
                 depth -= 1
             elif ch == "," and depth == 0:
+                end = i
                 break
-            buf.append(ch)
-        return "".join(buf)
+        return s[start:end]
 
     def _str_tokens(self, expr: str):
         """Ordered ``('lit', text)`` / ``('dyn', expr)`` parts of a PHP string
@@ -815,19 +810,14 @@ class PhpAnalyzer:
     def _strip_enclosing_parens(val: str):
         """The inside of *val* when it is exactly one parenthesised group, else None.
         ``(a ? b : c)`` -> ``a ? b : c``; a cast ``(int)$x`` returns None because its
-        opening paren closes before the end, and so does ``(a).(b)``."""
+        opening paren closes before the end, and so does ``(a).(b)``. Quote/escape
+        handling comes from ``_scan_code``."""
         s = val.strip()
         if len(s) < 2 or s[0] != "(" or s[-1] != ")":
             return None
-        depth, quote = 0, None
-        for i, c in enumerate(s):
-            if quote:
-                if c == quote:
-                    quote = None
-                continue
-            if c in "'\"":
-                quote = c
-            elif c == "(":
+        depth = 0
+        for i, c in PhpAnalyzer._scan_code(s):
+            if c == "(":
                 depth += 1
             elif c == ")":
                 depth -= 1
@@ -1048,26 +1038,19 @@ class PhpAnalyzer:
     # without hiding a sink on the failing or pre-guard path.
 
     def _top_ops(self, expr: str):
-        """Indices of top-level ``&&`` / ``||`` in *expr* (depth 0, outside quotes)."""
-        depth, i, n, q = 0, 0, len(expr), None
-        while i < n:
-            ch = expr[i]
-            if q:
-                if ch == q and expr[i - 1] != "\\":
-                    q = None
-                i += 1
+        """Indices of top-level ``&&`` / ``||`` in *expr* (depth 0, outside string
+        literals; quote/escape handling from ``_scan_code``)."""
+        depth, skip_to = 0, -1
+        for i, ch in PhpAnalyzer._scan_code(expr):
+            if i < skip_to:
                 continue
-            if ch in "'\"":
-                q = ch
-            elif ch in "([{":
+            if ch in "([{":
                 depth += 1
             elif ch in ")]}":
                 depth -= 1
             elif depth == 0 and expr[i:i + 2] in ("&&", "||"):
                 yield i, expr[i:i + 2]
-                i += 2
-                continue
-            i += 1
+                skip_to = i + 2
 
     def _norm_subject(self, s: str) -> Optional[str]:
         """Normalise a guard subject to a bare ``$var`` or a superglobal element,
@@ -1781,9 +1764,27 @@ class PhpAnalyzer:
     # --- sink checks --------------------------------------------------------
 
     def _arg_region(self, stmt: str, open_idx: int) -> str:
-        """Return the text inside the balanced parentheses starting at *open_idx*."""
+        """Return the balanced-parenthesis group starting at *open_idx*, both parens
+        included. Parentheses inside string literals are ignored (quote/escape-aware
+        via ``_scan_code``) so a ``)`` in a string argument — ``"WHERE a=')'"`` — no
+        longer closes the region early and truncate the call's arguments.
+
+        If the parens never balance (``open_idx`` landed inside a string, or a heredoc
+        body holds a stray apostrophe) the group is taken with the old quote-blind
+        count instead, so those degenerate cases — and callers that slice raw text,
+        such as the SSTI check — behave exactly as before."""
+        tail = stmt[open_idx:]          # slice first: a negative open_idx stays a tail
+        depth = 0
+        for i, ch in PhpAnalyzer._scan_code(tail):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return tail[:i + 1]
+        # unbalanced: fall back to the previous quote-blind scan verbatim
         depth, out = 0, []
-        for ch in stmt[open_idx:]:
+        for ch in tail:
             out.append(ch)
             if ch == "(":
                 depth += 1
@@ -1803,10 +1804,12 @@ class PhpAnalyzer:
         which the argument region (and its tainted variables) is sliced.
 
         Built as the complement of ``_scan_code``: every CODE position (the quote
-        delimiters included) is kept; everything inside a literal, and each
-        backslash-escape pair, is blanked to a space."""
-        keep = {i for i, _ in PhpAnalyzer._scan_code(s)}
-        return "".join(c if i in keep else " " for i, c in enumerate(s))
+        delimiters included) keeps its character; everything inside a literal, and
+        each backslash-escape pair, is left as the space it starts as."""
+        out = [" "] * len(s)
+        for i, c in PhpAnalyzer._scan_code(s):
+            out[i] = c
+        return "".join(out)
 
     def _check_stmt(self, line, stmt, tainted, findings):
         # Match sink KEYWORDS against a copy with string contents blanked, so a

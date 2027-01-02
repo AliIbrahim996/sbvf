@@ -21,8 +21,34 @@ How releases are cut is described in [Releasing](README.md#releasing).
   tree-sitter path was already correct (it had a test; the lexer path did not). No
   change to any real-app result (DVWA 86, Yii 97 findings unchanged); regression test
   added for both parsers.
+- **PHP: a bracket or escaped character inside a string literal no longer hides a
+  finding.** Several PHP analyzer walkers scanned for brackets/operators with
+  inconsistent (or no) string-quote handling. As a result
+  `mysqli_query($c, "SELECT ... a=')' ... id=" . $_GET['id'])` had its argument region
+  truncated at the `)` inside the string (SQLi missed); `echo htmlspecialchars("Name
+  (") . $_GET['n']` had the sanitizer's region extended over the tainted tail (XSS
+  missed); `Car::model()->findAll(array('condition' => "name=\"a, b\" AND id=" .
+  $_GET['id']))` lost the tainted tail of an array-criteria value past an escaped quote
+  (SQLi missed); and `if (is_numeric($_GET['id']) && $s == "\\" || $admin) { ... }` had
+  its `||` hidden by the escaped backslash, so the guard read as a pure validation
+  chain (SQLi suppressed). All now detect correctly in both parser modes. No change to
+  any real-app result (DVWA 86, Yii 97 findings unchanged); regression tests added for
+  each, both parsers.
 
 ### Changed
+
+- **PHP analyzer: the quote/bracket walkers share one escape-aware scanner.** The
+  lexer analyzer had several functions each re-implementing "scan outside string
+  literals" with subtly different escape handling — the root of the bug above and of
+  the earlier `_split_args` one. They are now built on a single `_scan_code` generator
+  with one correct rule for string contents and backslash escapes. The three already
+  correct walkers (`_split_args`, `_top_level_index`, `_blank_strings`) were verified
+  bit-identical by replaying every call made while scanning DVWA + Yii (~34k unique
+  inputs per parser mode) plus random-string fuzzing; the remaining walkers
+  (`_arg_region`, `_strip_enclosing_parens`, `_array_value_after`, `_top_ops`) changed
+  only where a bracket or escape sits inside a string literal, which is the fix above.
+  The raw-source scanners (`_statements` and the `_compute_*_ranges` body matchers) and
+  the string-interpolation tokenizer (`_str_tokens`) are deliberately left as they are.
 
 - **Third-party benchmark snapshot refreshed (docs only; SBVF 1.24.0).** Re-ran both
   harnesses at the same pinned app commits and the same comparator image digests.

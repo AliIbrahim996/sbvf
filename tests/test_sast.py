@@ -592,6 +592,13 @@ class TestYii1SqlSources(unittest.TestCase):
         src = ("<?php\n$c = new CDbCriteria;\n$c->addCondition(\"n=\" . $_GET['n']);\n")
         self.assertTrue(self._sqli(src))
 
+    def test_criteria_array_escaped_quote_in_condition_value(self):
+        # An escaped quote inside an array criteria's condition value must not end the
+        # string early (which dropped the tainted concatenation and hid the SQLi).
+        src = ("<?php\nCar::model()->findAll(array('condition' => "
+               "\"name=\\\"a, b\\\" AND id=\" . $_GET['id']));\n")
+        self.assertTrue(self._sqli(src))
+
     def test_cdbcriteria_parameterized_is_clean(self):
         src = ("<?php\n$c = new CDbCriteria;\n"
                "$c->condition = \"n=:n\";\n$c->params = array(':n' => $_GET['n']);\n")
@@ -1124,6 +1131,29 @@ class TestPhpSinkArgPosition(unittest.TestCase):
         # query is a constant (tainted connection handle only).
         safe = "<?php mysqli_query($_GET['c'], \"SELECT \\\"a, b\\\" FROM t\");"
         self.assertEqual([f for f in self._php(safe) if f.vuln == "sqli"], [])
+
+    def test_paren_inside_string_arg_does_not_truncate_the_sink(self):
+        # A ')' inside a string argument must not close the call's parenthesis
+        # region early — that dropped the concatenated tainted tail and hid the SQLi.
+        src = ("<?php mysqli_query($c, \"SELECT * FROM t WHERE a=')' AND id=\" "
+               ". $_GET['id']);")
+        sq = [f for f in self._php(src) if f.vuln == "sqli"]
+        self.assertEqual(len(sq), 1)
+        self.assertEqual((sq[0].param, sq[0].method), ("id", "GET"))
+
+    def test_paren_inside_sanitizer_string_does_not_swallow_taint(self):
+        # A '(' inside the sanitizer's own string argument must not extend its region
+        # across the concatenated tainted value, which would wrongly mark it clean.
+        src = "<?php echo htmlspecialchars(\"Name (\") . $_GET['n'];"
+        self.assertIn("xss", {f.vuln for f in self._php(src)})
+
+    def test_escaped_char_in_or_guard_does_not_suppress_the_sink(self):
+        # The '||' makes the guard non-sanitizing (taint can reach the body via the
+        # $admin branch), so the SQLi must fire. An escaped backslash before the '||'
+        # must not hide it and let the guard read as a pure && validation chain.
+        src = ("<?php if (is_numeric($_GET['id']) && $s == \"\\\\\" || $admin) "
+               "{ mysqli_query($c, \"SELECT * FROM t WHERE id=\" . $_GET['id']); }")
+        self.assertIn("sqli", {f.vuln for f in self._php(src)})
 
 
 class TestPhpParserMode(unittest.TestCase):
