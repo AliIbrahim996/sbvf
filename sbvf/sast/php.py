@@ -564,43 +564,54 @@ class PhpAnalyzer:
         return None
 
     @staticmethod
-    def _split_args(s: str):
-        """Split a call's argument list on top-level commas (quote/paren aware).
+    def _scan_code(s: str, start: int = 0):
+        """Yield ``(i, s[i])`` for each character of *s* at or after *start* that is
+        part of the CODE — outside the CONTENTS of ``'...'`` / ``"..."`` string
+        literals. Both quote delimiters of a literal ARE yielded (they bound code);
+        the characters inside it, and each backslash-escape pair, are skipped, so an
+        escaped quote does not end the literal early. Scanning begins at *start* with
+        no string open, so a caller that resumes mid-statement sees exactly the quote
+        state the old per-walker loops did when they started at an offset.
 
-        Backslash escapes inside a quoted string are honoured (both characters
-        kept, the pair skipped) so an escaped quote — ``"a\\", b"`` — does not end
-        the string early and let the comma inside it split the argument. This
-        matches the escape handling in ``_top_level_index``/``_blank_strings``;
-        without taint or an escape the split is unchanged."""
-        args, depth, buf, quote = [], 0, [], None
-        i, n = 0, len(s)
+        This is the one low-level scan the quote/bracket walkers below share; each
+        keeps its own bracket set, depth and stop rule. It is NOT a PHP lexer: it
+        runs on statement text the lexer (`_statements`) has already produced —
+        comments stripped — and treats a heredoc body that text may still contain as
+        ordinary code, exactly as the escape-aware walkers already did."""
+        i, n = start, len(s)
         while i < n:
             ch = s[i]
-            if quote:
-                buf.append(ch)
-                if ch == "\\" and i + 1 < n:   # escaped char: keep both, skip the pair
-                    buf.append(s[i + 1])
-                    i += 2
-                    continue
-                if ch == quote:
-                    quote = None
+            if ch == "'" or ch == '"':
+                yield i, ch                        # opening quote (code)
+                q = ch
                 i += 1
+                while i < n and s[i] != q:
+                    i += 2 if s[i] == "\\" else 1   # skip an escape pair as a unit
+                if i < n:
+                    yield i, q                     # closing quote (code)
+                    i += 1
                 continue
-            if ch in "'\"":
-                quote = ch
-            elif ch in "([{":
+            yield i, ch
+            i += 1
+
+    @staticmethod
+    def _split_args(s: str):
+        """Split a call's argument list on top-level commas (quote/paren aware,
+        backslash escapes honoured — see ``_scan_code``). An escaped quote inside a
+        string argument does not end it early, so a comma inside that string cannot
+        split the call."""
+        args, depth, last = [], 0, 0
+        for i, ch in PhpAnalyzer._scan_code(s):
+            if ch in "([{":
                 depth += 1
             elif ch in ")]}":
                 depth -= 1
             elif ch == "," and depth == 0:
-                args.append("".join(buf).strip())
-                buf = []
-                i += 1
-                continue
-            buf.append(ch)
-            i += 1
-        if "".join(buf).strip():
-            args.append("".join(buf).strip())
+                args.append(s[last:i].strip())
+                last = i + 1
+        tail = s[last:].strip()
+        if tail:
+            args.append(tail)
         return args
 
     def _call_args(self, region: str):
@@ -846,35 +857,24 @@ class PhpAnalyzer:
         """Index of the first *ch* at bracket/quote depth 0 at or after *start*, or
         None. ``?`` and ``??`` are not matched when looking for ``?``; with
         skip_qmarks, each intervening top-level ``?`` consumes one later ``:`` (so a
-        nested ternary's colon is skipped)."""
-        depth, i, n, quote, pending = 0, start, len(expr), None, 0
-        while i < n:
-            c = expr[i]
-            if quote:
-                if c == "\\":          # backslash escape inside a quoted string
-                    i += 2
-                    continue
-                if c == quote:
-                    quote = None
-                i += 1
-                continue
-            if c in "'\"":
-                quote = c
-            elif c in "([{":
+        nested ternary's colon is skipped). String contents and backslash escapes are
+        skipped by ``_scan_code``; a ``??``/``::`` pair is stepped over via the
+        previous-character look-back."""
+        depth, pending = 0, 0
+        for i, c in PhpAnalyzer._scan_code(expr, start):
+            if c in "([{":
                 depth += 1
             elif c in ")]}":
                 depth -= 1
             elif depth == 0:
                 if ch == "?" and c == "?":
                     if expr[i:i + 2] == "??" or (i > start and expr[i - 1] == "?"):
-                        i += 2 if expr[i:i + 2] == "??" else 1
                         continue
                     return i
                 if ch == ":" and c == ":":
                     # ``::`` is a scope-resolution operator (Foo::bar), not a ternary
-                    # colon — skip both characters.
+                    # colon — step over both characters.
                     if expr[i:i + 2] == "::" or (i > start and expr[i - 1] == ":"):
-                        i += 2 if expr[i:i + 2] == "::" else 1
                         continue
                 if skip_qmarks and c == "?" and expr[i:i + 2] != "??":
                     pending += 1
@@ -883,7 +883,6 @@ class PhpAnalyzer:
                         pending -= 1
                     else:
                         return i
-            i += 1
         return None
 
     @staticmethod
@@ -1801,27 +1800,13 @@ class PhpAnalyzer:
         this copy so a keyword inside a string literal — the word "include" in a log
         message, say — is not mistaken for a real sink; because the length is
         preserved, a match's offsets still index into the original statement, from
-        which the argument region (and its tainted variables) is sliced."""
-        out = list(s)
-        i, n = 0, len(s)
-        while i < n:
-            c = s[i]
-            if c in ("'", '"'):
-                q = c
-                i += 1
-                while i < n and s[i] != q:
-                    if s[i] == "\\":                 # skip an escaped char
-                        out[i] = " "
-                        if i + 1 < n:
-                            out[i + 1] = " "
-                        i += 2
-                        continue
-                    out[i] = " "
-                    i += 1
-                i += 1                               # past the closing quote
-            else:
-                i += 1
-        return "".join(out)
+        which the argument region (and its tainted variables) is sliced.
+
+        Built as the complement of ``_scan_code``: every CODE position (the quote
+        delimiters included) is kept; everything inside a literal, and each
+        backslash-escape pair, is blanked to a space."""
+        keep = {i for i, _ in PhpAnalyzer._scan_code(s)}
+        return "".join(c if i in keep else " " for i, c in enumerate(s))
 
     def _check_stmt(self, line, stmt, tainted, findings):
         # Match sink KEYWORDS against a copy with string contents blanked, so a
